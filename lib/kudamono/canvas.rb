@@ -11,11 +11,40 @@ module Kudamono
     Cell = Data.define(:char, :style)
     PLAIN = Style.new
     BLANK = Cell.new(" ", PLAIN)
-    # ASCII cells by style, then character: shared so that diff can tell by identity
-    # that most cells have not changed.
-    CELLS = {}
-    MAX_CACHED_STYLES = 256
-    private_constant :CELLS, :MAX_CACHED_STYLES
+
+    # Cells by style, then character: shared so that diff can tell by identity that
+    # most cells have not changed.
+    class CellCache
+      MAX_STYLES = 256
+      MAX_CELLS = 16_384
+
+      def initialize
+        clear
+      end
+
+      def for(style)
+        @styles.fetch(style) do
+          clear if @styles.size >= MAX_STYLES
+          @styles[style] = {}
+        end
+      end
+
+      # `cells` is what `for` gave; after a clear it still works, but is forgotten.
+      def add(cells, char, style)
+        clear if @size >= MAX_CELLS
+        @size += 1
+        cells[char] = Cell.new(char.freeze, style)
+      end
+
+      private
+
+      def clear
+        @styles = {}
+        @size = 0
+      end
+    end
+    CELLS = CellCache.new
+    private_constant :CellCache, :CELLS
 
     attr_reader :width, :height
 
@@ -28,15 +57,9 @@ module Kudamono
 
     def write(x, y, text, style = PLAIN)
       text = Width.clean(text).tr("\n", " ")
-      return write_ascii(x, y, text, style) if text.ascii_only?
+      return write_narrow(x, y, text, style) if Width.narrow?(text)
 
-      text.each_grapheme_cluster do |cluster|
-        size = Width.of_cluster(cluster)
-        next if size.zero?
-
-        place(x, y, cluster, size, style)
-        x += size
-      end
+      write_clusters(x, y, text, style)
     end
 
     def clip(rect)
@@ -91,8 +114,8 @@ module Kudamono
 
     private
 
-    # Every ASCII character is one column, so the clip is worked out only once.
-    def write_ascii(x, y, text, style)
+    # Every character is one column, so the clip is worked out only once.
+    def write_narrow(x, y, text, style)
       return unless y >= @clip.y && y < @clip.y + @clip.height
 
       first = [x, @clip.x].max
@@ -100,21 +123,40 @@ module Kudamono
       return unless first < last
 
       row = @rows[y]
-      cells = cached_cells(style)
+      cells = CELLS.for(style)
       text[first - x, last - first].each_char.with_index(first) do |char, column|
         if row[column].equal?(BLANK) && row[column + 1]&.char != ""
-          row[column] = cells[char] ||= Cell.new(char.freeze, style)
+          row[column] = cells[char] || CELLS.add(cells, char, style)
         else
           put(column, y, char, style)
         end
       end
     end
 
-    def cached_cells(style)
-      CELLS.fetch(style) do
-        CELLS.clear if CELLS.size >= MAX_CACHED_STYLES
-        CELLS[style] = {}
+    def write_clusters(x, y, text, style)
+      cells = CELLS.for(style)
+      text.each_grapheme_cluster do |cluster|
+        size = Width.of_cluster(cluster)
+        next if size.zero?
+
+        if blank?(x, y, size)
+          row = @rows[y]
+          row[x] = cells[cluster] || CELLS.add(cells, cluster, style)
+          row[x + 1] = cells[""] || CELLS.add(cells, +"", style) if size == 2
+        else
+          place(x, y, cluster, size, style)
+        end
+        x += size
       end
+    end
+
+    # Whether a cluster can go straight in: inside the clip, with nothing to repair.
+    def blank?(x, y, size)
+      return false unless y >= @clip.y && y < @clip.y + @clip.height
+      return false unless x >= @clip.x && x + size <= @clip.x + @clip.width
+
+      row = @rows[y]
+      row[x].equal?(BLANK) && (size == 1 || row[x + 1].equal?(BLANK)) && row[x + size]&.char != ""
     end
 
     def place(x, y, cluster, size, style)

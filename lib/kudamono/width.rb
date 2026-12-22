@@ -14,11 +14,18 @@ module Kudamono
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
     UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
+    # Characters that are each their own cluster and one column wide: Latin, Greek,
+    # Cyrillic, punctuation, arrows, maths, box drawing and blocks.
+    NARROW = /\A[\n\x20-\x7E\u00A0-\u00AC\u00AE-\u02FF\u0370-\u0482\u048A-\u052F\u1E00-\u1FFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2190-\u22FF\u2500-\u25FC]*\z/
+    # Widths of clusters longer than one byte, which are slow to work out.
+    WIDTHS = {}
+    MAX_CACHED_WIDTHS = 4096
+    private_constant :WIDTHS, :MAX_CACHED_WIDTHS
 
     module_function
 
     def of(string)
-      return string.size if string.ascii_only?
+      return string.size if narrow?(string)
 
       string.each_grapheme_cluster.sum { |cluster| of_cluster(cluster) }
     end
@@ -26,6 +33,24 @@ module Kudamono
     def of_cluster(cluster)
       return 1 if cluster.bytesize == 1 # ASCII, by far the most common
 
+      WIDTHS[cluster] || cache_width(cluster)
+    end
+
+    # Whether every character is one column, so that String#size is the width.
+    def narrow?(string)
+      return true if string.ascii_only?
+
+      # Other encodings and broken strings would make match? raise.
+      string.encoding == Encoding::UTF_8 && string.valid_encoding? && string.match?(NARROW)
+    end
+
+    def cache_width(cluster)
+      width = measure(cluster)
+      WIDTHS.clear if WIDTHS.size >= MAX_CACHED_WIDTHS
+      WIDTHS[cluster] = width
+    end
+
+    def measure(cluster)
       return 2 if cluster.match?(EMOJI_SEQUENCE)
 
       cluster.each_char.sum { |char| of_char(char) }.clamp(0, 2)
@@ -53,7 +78,7 @@ module Kudamono
 
     def truncate(string, columns)
       text = clean(string)
-      return text[0, columns.clamp(0, text.size)] if text.ascii_only?
+      return text[0, columns.clamp(0, text.size)] if narrow?(text)
 
       used = 0
       text.each_grapheme_cluster.take_while { |c| (used += of_cluster(c)) <= columns }.join

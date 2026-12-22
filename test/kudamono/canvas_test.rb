@@ -146,4 +146,99 @@ class CanvasTest < Test::Unit::TestCase
     expected = styles.map { |style| "#{style}a" }.join
     assert_equal "\e[0m\e[2J\e[1;1H#{expected}\e[0m", c.diff(nil)
   end
+
+  # What a first paint sends for a single row.
+  def painted(text) = "\e[0m\e[2J\e[1;1H#{text}\e[0m"
+
+  test "narrow text over either half of a wide character blanks the other" do
+    left = canvas(4, 1)
+    left.write(1, 0, "世")
+    left.write(1, 0, "é")
+    assert_equal painted("\e[0m é  "), left.diff(nil)
+    right = canvas(4, 1)
+    right.write(1, 0, "世")
+    right.write(2, 0, "é")
+    assert_equal painted("\e[0m  é "), right.diff(nil)
+  end
+
+  test "narrow text keeps the painted background unless it sets one" do
+    c = canvas(3, 1)
+    c.write(0, 0, "   ", Kudamono::Style.new(bg: :blue))
+    c.write(0, 0, "é", Kudamono::Style.new(fg: :red))
+    c.write(1, 0, "б", Kudamono::Style.new(bg: :green))
+    c.write(1, 0, "─")
+    assert_equal painted("\e[0;31;44mé\e[0;42m─\e[0;44m "), c.diff(nil)
+  end
+
+  test "narrow text is cut at every clip edge" do
+    c = canvas(5, 3)
+    c.clip(Rect.new(1, 1, 3, 1)) { 3.times { |y| c.write(0, y, "áβгдé") } }
+    assert_equal "\n βгд\n", c.to_s
+    c.write(-2, 0, "áβгдéжз")
+    c.write(5, 2, "é")
+    assert_equal "гдéжз\n βгд\n", c.to_s
+  end
+
+  test "wide text over blanks fills two cells each" do
+    c = canvas(6, 1)
+    c.write(1, 0, "世🍎")
+    assert_equal painted("\e[0m 世\e[1;4H🍎\e[1;6H "), c.diff(nil)
+  end
+
+  test "wide text over narrow text replaces both columns" do
+    c = canvas(5, 1)
+    c.write(0, 0, "abcde")
+    c.write(1, 0, "世")
+    assert_equal "a世de", c.to_s
+  end
+
+  test "wide text just before a wide character, or across two, leaves no orphan" do
+    before = canvas(5, 1)
+    before.write(2, 0, "界")
+    before.write(0, 0, "世")
+    assert_equal "世界", before.to_s
+    across = canvas(6, 1)
+    across.write(0, 0, "世界")
+    across.write(1, 0, "語")
+    assert_equal " 語", across.to_s
+    assert_equal painted("\e[0m 語\e[1;4H   "), across.diff(nil)
+  end
+
+  test "wide text keeps the painted background" do
+    c = canvas(4, 1)
+    c.write(0, 0, "    ", Kudamono::Style.new(bg: :blue))
+    c.write(1, 0, "世", Kudamono::Style.new(fg: :red))
+    assert_equal painted("\e[0;44m \e[0;31;44m世\e[1;4H\e[0;44m "), c.diff(nil)
+  end
+
+  test "wide text is cut at every clip edge" do
+    c = canvas(6, 3)
+    c.clip(Rect.new(1, 1, 4, 1)) { 3.times { |y| c.write(0, y, "世界語") } }
+    assert_equal "\n  界\n", c.to_s
+    assert_equal "\e[0m\e[2J\e[1;1H\e[0m      \e[2;1H  界\e[2;5H  \e[3;1H      \e[0m", c.diff(nil)
+  end
+
+  test "combining and joined sequences stay in their cells" do
+    family = "👨\u200D👩\u200D👧"
+    c = canvas(5, 1)
+    c.write(0, 0, "e\u0301#{family}a\u200Bb")
+    assert_equal "e\u0301#{family}ab", c.to_s
+    assert_equal painted("\e[0me\u0301#{family}\e[1;4Hab"), c.diff(nil)
+  end
+
+  test "more distinct characters than any cache holds are all drawn right" do
+    wide = (0x4E00...0x9E00).map { |code| code.chr(Encoding::UTF_8) }
+    narrow = (0x400...0x480).map { |code| code.chr(Encoding::UTF_8) }.grep_v(/\p{Mn}|\p{Me}/)
+    2.times do
+      wide.each_slice(5000) do |slice|
+        c = canvas(slice.size * 2, 1)
+        c.write(0, 0, slice.join)
+        assert_equal slice.join, c.to_s
+      end
+      c = canvas(narrow.size, 1)
+      c.write(0, 0, narrow.join)
+      assert_equal narrow.join, c.to_s
+    end
+  end
 end
+

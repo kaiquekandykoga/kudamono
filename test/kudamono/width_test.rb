@@ -103,4 +103,54 @@ class WidthTest < Test::Unit::TestCase
     assert_equal "a b", W.clean(dirty)
     assert_equal "a\tb\e", dirty
   end
+
+  test "combining and joined sequences are measured and cut as one cluster" do
+    family = "👨\u200D👩\u200D👧"
+    assert_equal 4, W.of("e\u0301a#{family}")
+    assert_equal "e\u0301", W.truncate("e\u0301a", 1)
+    assert_equal "a", W.truncate("a#{family}", 2)
+    assert_equal "a#{family}", W.truncate("a#{family}b", 3)
+    assert_equal "ç", W.truncate("ç\u00ADã", 1).delete("\u00AD")
+  end
+
+  test "measures and cuts narrow text outside ascii" do
+    assert_equal 6, W.of("ação─→")
+    assert_equal "сло", W.truncate("слово", 3)
+    assert_equal "ação", W.truncate("ação", 9)
+    assert_equal "", W.truncate("ação", -1)
+  end
+
+  test "of treats other encodings and invalid bytes as it always has" do
+    assert_equal 2, W.of("é!".encode(Encoding::ISO_8859_1))
+    assert_equal 3, W.of("é!".b)
+    assert_equal 2, W.of("a\xFF")
+    assert_raise(Encoding::CompatibilityError) { W.of("é!".encode(Encoding::UTF_16LE)) }
+  end
+
+  test "more distinct clusters than the cache holds are all measured right" do
+    2.times do
+      (0x4E00...0x6300).each { |code| assert_equal 2, W.of_cluster(code.chr(Encoding::UTF_8)) }
+      (0x400...0x430).each { |code| assert_equal 1, W.of_cluster(code.chr(Encoding::UTF_8)) }
+    end
+  end
+
+  test "every narrow character is one cluster and one column" do
+    accepted = (0..0x3FFFF).reject { |code| code.between?(0xD800, 0xDFFF) }
+                           .map { |code| code.chr(Encoding::UTF_8) }.grep(W::NARROW)
+    assert_operator accepted.size, :>, 2000
+    accepted.delete("\n")
+    wrong = accepted.reject do |char|
+      W.of_cluster(char) == 1 && "a#{char}#{char}a".each_grapheme_cluster.count == 4
+    end
+    assert_equal [], wrong
+    assert_equal accepted.size, accepted.join.each_grapheme_cluster.count
+    assert_equal accepted.size, accepted.reverse.join.each_grapheme_cluster.count
+  end
+
+  test "narrow text excludes what joins, combines, hides or takes two columns" do
+    ["e\u0301", "\u200D", "\u00AD", "\u200B", "\u0483", "\u2028", "\u25FD", "世", "🍎", "\u231A"].each do |text|
+      assert_false W.narrow?(text), text.dump
+    end
+    assert_true W.narrow?("ação слово αβγ │─┼· →≤\n")
+  end
 end
