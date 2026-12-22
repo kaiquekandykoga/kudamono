@@ -26,4 +26,12 @@ class StateTest < Test::Unit::TestCase
     state.items << 2
     assert_equal({ items: [["a"]], map: { key: "v" } }, defaults)
   end
+
+  test "set defaults are copied" do
+    defaults = { picked: Set[1], nested: [Set[2]] }
+    state = Kudamono::State.new(defaults)
+    state.picked << 3
+    state.nested[0] << 4
+    assert_equal({ picked: Set[1], nested: [Set[2]] }, defaults)
+  end
 end

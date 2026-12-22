@@ -14,7 +14,7 @@ module Kudamono
         @memory = memory
         @on_enter = on_enter
         @placeholder = Width.clean(placeholder).tr("\n", " ")
-        @mask = mask == true ? "•" : mask && mask.to_s.each_grapheme_cluster.first
+        @mask = mask && mask_glyph(mask)
         @value = Width.clean(@state[@key])
         @chars = @value.grapheme_clusters
         # The cursor belongs to the text it was left in: the app has changed it.
@@ -76,6 +76,12 @@ module Kudamono
         true
       end
 
+      # Never nothing, which would leave the text to be read.
+      def mask_glyph(mask)
+        chosen = first_visible(Width.clean(mask).grapheme_clusters) unless mask == true
+        chosen || "•"
+      end
+
       def glyphs
         @chars.map { |char| @mask || char.tr("\r\n", " ") }
       end
@@ -93,7 +99,7 @@ module Kudamono
 
       def draw_placeholder(canvas, rect)
         canvas.write(rect.x, rect.y, Width.truncate(@placeholder, rect.width), style.merge(dim: true))
-        draw_cursor(canvas, rect.x, rect.y, @placeholder.each_grapheme_cluster.first) if focused
+        draw_cursor(canvas, rect.x, rect.y, @placeholder.grapheme_clusters) if focused
       end
 
       def draw_value(canvas, rect)
@@ -103,16 +109,21 @@ module Kudamono
         return unless focused
 
         column = rect.x + Width.of(shown[first...cursor].join)
-        draw_cursor(canvas, column, rect.y, shown[cursor])
+        draw_cursor(canvas, column, rect.y, shown.drop(cursor))
       end
 
-      def draw_cursor(canvas, column, row, char)
-        canvas.write(column, row, char || " ", style.merge(reverse: true))
+      def draw_cursor(canvas, column, row, rest)
+        canvas.write(column, row, under_cursor(rest), style.with(reverse: !style.reverse))
       end
+
+      # A zero width glyph has no cell to show the cursor in.
+      def under_cursor(rest) = first_visible(rest) || " "
+
+      def first_visible(glyphs) = glyphs.find { |glyph| Width.of(glyph).positive? }
 
       # The first glyph to show so that the cursor fits in `columns`.
       def scroll(shown, columns)
-        room = columns - (shown[cursor] ? Width.of(shown[cursor]) : 1)
+        room = columns - Width.of(under_cursor(shown.drop(cursor)))
         used = Width.of(shown.take(cursor).join)
         first = 0
         while first < cursor && used > room

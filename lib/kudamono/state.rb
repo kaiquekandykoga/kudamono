@@ -8,7 +8,7 @@ module Kudamono
       case value
       when Array then value.map { |item| copy(item) }
       when Hash then value.dup.transform_values! { |item| copy(item) }
-      when String then value.dup
+      when String, Set then value.dup
       else value
       end
     end

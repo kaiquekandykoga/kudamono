@@ -111,8 +111,8 @@ screen is drawn. It doesn't matter what made the change: an `input` edits the
 state too, so this is also how to follow what is typed in one.
 
 - Values are compared, so `state.items << item` is a change, and assigning an
-  equal value is not. A change inside an object that is not a string, array or
-  hash goes unnoticed.
+  equal value is not. A change inside an object that is not a string, array,
+  hash or set goes unnoticed.
 - Several changes to a state before the block runs count as one.
 - With an array of names, the block runs once for each that changed.
 - A block may change the state, which runs the blocks for what it changed. If

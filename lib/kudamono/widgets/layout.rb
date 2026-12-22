@@ -16,8 +16,9 @@ module Kudamono
       def initialize(gap: 0, border: nil, title: nil, padding: 0, **options)
         super(**options)
         @gap = gap
-        @title = title && Width.clean(title).tr("\n", " ")
-        border ||= :single if @title
+        border ||= :single if title
+        title &&= Width.clean(title).tr("\n", " ")
+        @title = title unless title&.empty?
         @border = border && BORDERS.fetch(border) { raise ArgumentError, "unknown border #{border.inspect}" }.chars
         @inset = padding + (@border ? 1 : 0)
         @children = []
@@ -39,7 +40,20 @@ module Kudamono
 
       def frame = @inset * 2
 
+      # A child's own size limits it, but never takes it out of its cell.
+      def within(own, cell) = own ? [own, cell].min : cell
+
       def gaps = @gap * [children.size - 1, 0].max
+
+      # Cuts each size to what is left of `total` after the ones before it.
+      def limit(sizes, total, gap)
+        used = 0
+        sizes.map do |size|
+          size = size.clamp(0, [total - used, 0].max)
+          used += size + gap
+          size
+        end
+      end
 
       # Sizes along the main axis: fixed or natural first, then the leftover
       # goes to the growing children in proportion to their weights.

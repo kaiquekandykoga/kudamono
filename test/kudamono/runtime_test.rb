@@ -624,4 +624,19 @@ class RuntimeTest < AppTestCase
     end
     assert_equal :restored, terminal.state
   end
+
+  test "the view is not run again after a timer quits" do
+    runs = 0
+    screen = start do
+      every(1) { quit }
+      view do
+        runs += 1
+        label "x"
+      end
+    end
+    before = runs
+    screen.advance(1)
+    assert_false screen.running?
+    assert_equal before, runs
+  end
 end

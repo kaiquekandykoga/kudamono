@@ -5,6 +5,31 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Wrapping no longer joins two words when the spaces between them don't fit on the line.
+- A `vertical` measures a child whose `width:` is larger than the space at the width it
+  is drawn with, so its last lines are not cut off.
+- Children of a `horizontal`, and the columns of a `grid`, are limited to the space that
+  is left. Before, long text ran past the edge instead of wrapping, and right borders
+  and text aligned to the right could be out of sight.
+- A button with `reverse: true` shows that it has the focus, and an `input` with
+  `reverse: true` shows its cursor.
+- DCS, SOS, PM and APC sequences in text are removed whole, and so are those of two
+  characters, such as `ESC 7`. Before, all but the `ESC` was left on the screen.
+- The view no longer runs again after a timer has quit.
+- A `Set` as the default of a state is copied for each app instance, and `on(change:)`
+  notices when it is changed in place.
+- A negative `width:` or `height:` counts as 0, and no longer moves the widgets after it.
+- The cursor of an `input` can be seen on characters without a width.
+- An empty `title:` no longer leaves a hole in the border.
+- An `input` with an empty `mask:` hides its text with the default character. Before, it
+  showed it.
+- Alt with an arrow or another special key is no longer read as Escape and that key in
+  terminals that send an extra `ESC`, such as iTerm2.
+- Keys with modifiers sent as `ESC O 2 P`, such as Shift+F1 in Konsole, no longer type
+  text.
+
 ## [0.3.1]
 
 ### Fixed

@@ -175,4 +175,36 @@ class LayoutTest < WidgetTestCase
       assert_nothing_raised { node.natural_height(width) + node.natural_width(width) }
     end
   end
+
+  test "vertical measures a child wider than itself at the width it is drawn at" do
+    vertical = tree(W::Vertical.new, label("one two three four", width: 50), label("END"))
+    assert_equal ["one two", "three four", "END"], lines(vertical, 12, 3)
+    assert_equal 3, vertical.natural_height(12)
+  end
+
+  test "horizontal limits each child to the room left" do
+    row = tree(W::Horizontal.new, label("> > "), label("one two three four"))
+    assert_equal ["> > one two", "    three", "    four"], lines(row, 12, 3)
+    assert_equal 3, row.natural_height(12)
+    right = tree(W::Horizontal.new, label("hi", width: 50, align: :right))
+    assert_equal ["          hi"], lines(right, 12, 1)
+    full = tree(W::Horizontal.new(gap: 2), label("abcd", width: 4), label("efgh"), label("ij"))
+    assert_equal ["abcd"], lines(full, 4, 1)
+  end
+
+  test "negative sizes count as none" do
+    row = tree(W::Horizontal.new, label("gone", width: -3), label("abcdef"))
+    assert_equal ["abcdef"], lines(row, 12, 1)
+    column = tree(W::Vertical.new, label("gone", height: -1), label("abc"), label("z", grow: 1))
+    assert_equal %w[abc z], lines(column, 3, 2)
+    assert_equal [0, 0], [label("x", width: -2).natural_width(9), label("x", height: -2).natural_height(9)]
+  end
+
+  test "an empty title leaves the border unbroken and the width alone" do
+    ["", "\e[1m\a"].each do |title|
+      box = tree(W::Vertical.new(title: title), label("x"))
+      assert_equal ["┌────┐", "│x   │", "└────┘"], lines(box, 6, 3), title.dump
+      assert_equal 3, box.natural_width(20), title.dump
+    end
+  end
 end

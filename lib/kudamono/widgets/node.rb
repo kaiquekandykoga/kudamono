@@ -12,8 +12,9 @@ module Kudamono
         unknown = style.keys - Style.members
         raise ArgumentError, "unknown option #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
 
-        @width = width
-        @height = height
+        # A computed size can come out negative, which would pull siblings backwards.
+        @width = width && [width, 0].max
+        @height = height && [height, 0].max
         @grow = grow
         @style = Style.new(**style)
       end

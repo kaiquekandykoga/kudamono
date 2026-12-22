@@ -196,4 +196,25 @@ class KeysTest < Test::Unit::TestCase
     assert_true keys.continues_paste_end?("~")
     ["\e", "x"].each { |bytes| assert_false keys.continues_paste_end?(bytes), bytes.inspect }
   end
+
+  test "modifiers on SS3 keys are ignored" do
+    assert_equal %i[f1 up f4 f2], feed("\eO2P\eO5A\eO1;5S\eO12Q")
+    assert_equal [:alt_O, "2", "z"], feed("\eO2z")
+    assert_equal [:alt_O, "1", "2", "3", "P"], feed("\eO123P")
+    assert_equal [:alt_O, "2"], feed("\eO2")
+  end
+
+  test "an escape before a special key is a modifier, and ignored" do
+    assert_equal %i[up up delete shift_tab up f1], feed("\e\e[A\e\eOA\e\e[3~\e\e[Z\e\e[1;3A\e\eO3P")
+    assert_false keys.pending_escape?
+  end
+
+  test "an escape before anything else is still a key" do
+    assert_equal [:esc, :"alt_["], feed("\e\e[") + keys.flush
+    assert_equal [:esc], feed("\e\e[1;")
+    assert_equal [:up], feed("3A")
+    assert_equal [:esc, paste("x")], feed("\e\e[200~x\e[201~")
+    assert_equal [:esc, :alt_a], feed("\e\ea")
+    assert_equal [:esc], feed("\e\e[99~")
+  end
 end

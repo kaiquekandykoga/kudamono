@@ -228,4 +228,15 @@ class WatcherTest < AppTestCase
     end
     assert_equal "1", screen.press("x").to_s.rstrip
   end
+
+  test "in place changes to a set count" do
+    screen = start do
+      state picked: Set.new, seen: []
+      on(change: :picked) { |value, before| state.seen << [before, value.dup] }
+      on("a") { state.picked << 1 }
+      view { label "" }
+    end
+    screen.press("a")
+    assert_equal [[Set[], Set[1]]], screen.state.seen
+  end
 end

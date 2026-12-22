@@ -14,9 +14,11 @@ module Kudamono
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
     UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
-    # A whole CSI or OSC sequence, or one with intermediate bytes such as "\e(B". An
-    # OSC body stops at any ESC, which keeps matching linear on hostile text.
-    SEQUENCE = /\e(?:\[[0-?]*[ -\/]*[@-~]|\][^\a\e\n]*(?:\a|\e\\)|[ -\/]+[0-~])/
+    # A whole escape sequence: CSI; OSC; a DCS, SOS, PM or APC string ended by ST; one
+    # with intermediate bytes such as "\e(B"; or two bytes such as "\e7", whose second
+    # is not one of the introducers. A body stops at any ESC, which keeps matching
+    # linear on hostile text.
+    SEQUENCE = /\e(?:\[[0-?]*[ -\/]*[@-~]|\][^\a\e\n]*(?:\a|\e\\)|[PX^_][^\e\n]*\e\\|[ -\/]+[0-~]|[0-OQ-WYZ\\`-~])/
     # Characters that are each their own cluster and one column wide: Latin, Greek,
     # Cyrillic, punctuation, arrows, maths, box drawing and blocks.
     NARROW = /\A[\n\x20-\x7E\u00A0-\u00AC\u00AE-\u02FF\u0370-\u0482\u048A-\u052F\u1E00-\u1FFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2190-\u22FF\u2500-\u25FC]*\z/
@@ -108,13 +110,18 @@ module Kudamono
     def wrap_line(line, columns)
       lines = []
       current = +""
+      broken = false # by spaces that did not fit, once a word follows
       line.scan(/ +|[^ ]+/) do |token|
-        if of(current) + of(token) <= columns
+        # An invisible word stays where it is, even after a break.
+        if (!broken || of(token).zero?) && of(current) + of(token) <= columns
           current << token
-        elsif !token.start_with?(" ")
+        elsif token.start_with?(" ")
+          broken = !current.strip.empty?
+        else
           lines << current.rstrip unless current.strip.empty?
           *full, current = chop(token, columns)
           lines.concat(full)
+          broken = false
         end
       end
       lines << current.rstrip

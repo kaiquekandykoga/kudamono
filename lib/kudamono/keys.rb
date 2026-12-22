@@ -23,6 +23,10 @@ module Kudamono
       8 => :end, 11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5, 17 => :f6, 18 => :f7,
       19 => :f8, 20 => :f9, 21 => :f10, 23 => :f11, 24 => :f12
     }.freeze
+    # An SS3 key with modifiers, such as ESC O 2 P or ESC O 1 ; 5 A.
+    MODIFIED_SS3 = /\A\eO\d{1,2}(?:;\d{1,2})?([A-Za-z])/n
+    # A special key after one more ESC, which is how some terminals send Alt with it.
+    ESC_PREFIXED = /\A\e\e(?:\[([\d;]{0,30})([A-Z~])|O(?:\d{1,2}(?:;\d{1,2})?)?([A-Z]))/n
     LONGEST_SEQUENCE = 32
     # What a terminal puts around pasted text once asked to.
     PASTE_START = "\e[200~"
@@ -81,11 +85,20 @@ module Kudamono
     def escape
       case @buffer.getbyte(1)
       when nil then nil
-      when 0x1B then [1, :esc]
+      when 0x1B then prefixed || [1, :esc]
       when "[".ord then csi
       when "O".ord then ss3
       else alt
       end
+    end
+
+    # Only a whole sequence of a known key, so that nothing else is changed. It is
+    # looked up without `csi_key`, which would start a paste.
+    def prefixed
+      found = ESC_PREFIXED.match(@buffer) or return
+      params, final, ss3_final = found.captures
+      key = ss3_final ? SS3[ss3_final] : special(params, final)
+      [found[0].bytesize, key] if key
     end
 
     def csi
@@ -105,8 +118,10 @@ module Kudamono
       return unless params.match?(/\A[\d;]*\z/)
       return start_paste if "\e[#{params}#{final}" == PASTE_START
 
-      final == "~" ? TILDE[params.to_i] : CSI[final]
+      special(params, final)
     end
+
+    def special(params, final) = final == "~" ? TILDE[params.to_i] : CSI[final]
 
     def start_paste
       @searched = 0
@@ -154,6 +169,8 @@ module Kudamono
 
     def ss3
       final = @buffer.getbyte(2) or return
+      modified = MODIFIED_SS3.match(@buffer)
+      return [modified[0].bytesize, SS3[modified[1]]] if modified && SS3.key?(modified[1])
       return [2, :alt_O] unless final.between?(0x40, 0x7E)
 
       [3, SS3[final.chr]]

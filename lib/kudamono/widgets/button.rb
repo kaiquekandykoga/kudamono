@@ -28,7 +28,7 @@ module Kudamono
 
       def draw(canvas, rect)
         super
-        look = focused ? style.merge(reverse: true) : style
+        look = focused ? style.with(reverse: !style.reverse) : style
         canvas.write(rect.x, rect.y, face(rect.width), look)
       end
 

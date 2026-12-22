@@ -180,6 +180,41 @@ class InputTest < WidgetTestCase
     assert_equal "ab c d ", @state.draft
     assert_equal [], @sent
   end
+
+  test "the cursor of a reversed input is un-reversed" do
+    cursor = ->(**options) { paint(input(**options, reverse: true), 6, 1).send(:rows)[0].map { |cell| cell.style.reverse } }
+    assert_equal [false, true, true, true, true, true], cursor.call
+    @state.draft = "ab"
+    assert_equal [true, true, false, true, true, true], cursor.call
+    @state.draft = ""
+    assert_equal [false, true, true, true, true, true], cursor.call(placeholder: "hint")
+  end
+
+  test "a cursor on a zero width cluster is drawn on the next visible glyph" do
+    @state.draft = "a\u200Bb"
+    press(:home, :right)
+    assert_equal "a[b]", shown
+    @state.draft = "a\u200B"
+    press(:home, :right)
+    assert_equal "a[ ]", shown
+    @state.draft = "ab\u200B世"
+    press(:home, :right, :right)
+    assert_equal "b[世]", shown(3)
+  end
+
+  test "a placeholder beginning with a zero width cluster still has a cursor" do
+    assert_equal "[h]int", shown(placeholder: "\u200Bhint")
+  end
+
+  test "a mask with nothing to see still hides the text" do
+    @state.draft = "ab"
+    ["", "\a", "\u200B", "\e[31m"].each do |mask|
+      assert_equal "••[ ]", shown(mask: mask), mask.dump
+    end
+    assert_equal "**[ ]", shown(mask: "*-")
+    assert_equal "**[ ]", shown(mask: "\u200B*")
+    assert_equal "ab[ ]", shown(mask: false)
+  end
 end
 
 class InputCursorTest < AppTestCase

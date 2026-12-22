@@ -121,4 +121,22 @@ class LabelTest < WidgetTestCase
     assert_equal [["e\u0301", style(fg: :red)], ["x\u{1F468}\u200D\u{1F469}", style(fg: :green)],
                   ["y", style(fg: :blue)]], runs(node, 5)
   end
+
+  test "a coloured label breaks where spaces were dropped" do
+    node = label("\e[31mab  \e[32mc")
+    assert_equal [["ab", style(fg: :red)], [" ", style]], runs(node, 3, 2, 0)
+    assert_equal [["c", style(fg: :green)], ["  ", style]], runs(node, 3, 2, 1)
+  end
+
+  test "string sequences in a coloured text leave nothing behind" do
+    text = "\e[31ma\ePq\e\\b\e_G\e\\c"
+    assert_equal [["abc", style(fg: :red)]], runs(label(text), 3)
+    assert_equal Kudamono::Width.clean(text), Kudamono::Ansi.parse(text).map(&:first).join
+  end
+
+  test "two byte sequences in a coloured text leave nothing behind" do
+    text = "\e[31ma\e7b\e=c"
+    assert_equal [["abc", style(fg: :red)]], runs(label(text), 3)
+    assert_equal Kudamono::Width.clean(text), Kudamono::Ansi.parse(text).map(&:first).join
+  end
 end

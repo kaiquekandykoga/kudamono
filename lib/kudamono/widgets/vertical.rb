@@ -17,14 +17,14 @@ module Kudamono
       def inner_width(max) = children.map { |child| child.natural_width(max) }.max || 0
 
       def inner_height(width)
-        children.sum { |child| child.natural_height(child.width || width) } + gaps
+        children.sum { |child| child.natural_height(within(child.width, width)) } + gaps
       end
 
       def draw_children(canvas, rect)
-        heights = share(rect.height, :height) { |child| child.natural_height(child.width || rect.width) }
+        heights = share(rect.height, :height) { |child| child.natural_height(within(child.width, rect.width)) }
         top = rect.y - scroll(heights, rect.height)
         children.zip(heights) do |child, height|
-          child.render(canvas, Rect.new(rect.x, top, [child.width || rect.width, rect.width].min, height))
+          child.render(canvas, Rect.new(rect.x, top, within(child.width, rect.width), height))
           top += height + @gap
         end
       end

@@ -192,4 +192,24 @@ class WidthTest < Test::Unit::TestCase
     assert_equal "ok", W.truncate("\e[32mokay\e[0m", 2)
     assert_equal ["ok go"], W.wrap("\e[32mok\e[0m go", 5)
   end
+
+  test "spaces dropped for not fitting still break the line" do
+    assert_equal ["ab", "c"], W.wrap("ab  c", 3)
+    assert_equal ["ab", "cde", "f"], W.wrap("ab  cde f", 3)
+    assert_equal ["abc"], W.wrap("abc ", 3)
+    assert_equal ["ab"], W.wrap("     ab", 4)
+    assert_equal ["ab"], W.wrap("ab   ", 3)
+  end
+
+  test "clean removes whole DCS, SOS, PM and APC strings ended by ST" do
+    assert_equal "abcde", W.clean("a\ePq#0;2\e\\b\e_Gf=1\e\\c\e^x\e\\d\eXz\e\\e")
+    assert_equal "Pab", W.clean("\ePa\ab")
+    assert_equal "Pab", W.clean("\ePab")
+    assert_equal "_a\nb", W.clean("\e_a\nb\e\\")
+  end
+
+  test "clean removes whole two byte sequences" do
+    assert_equal "abcdef", W.clean("\e7a\e8b\e=c\e>d\eMe\ecf")
+    assert_equal "ab", W.clean("a\e0\eO\eQ\eW\eY\eZ\e\\\e`\e~b")
+  end
 end

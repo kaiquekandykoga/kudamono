@@ -64,7 +64,7 @@ module Kudamono
         timer.due = now + timer.interval if timer.due <= now + EPSILON
         app.instance_exec(&timer.block)
       end
-      refresh unless due.empty?
+      refresh if !due.empty? && running?
       !due.empty?
     end
 

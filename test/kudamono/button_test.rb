@@ -44,6 +44,13 @@ class ButtonTest < WidgetTestCase
     error = assert_raise(ArgumentError) { W::Button.new("x", key: :x) }
     assert_match(/block/, error.message)
   end
+
+  test "a reversed button is un-reversed while focused" do
+    node = button(reverse: true)
+    assert_include paint(node, 8, 1).diff(nil), "\e[0;7m[ Save ]"
+    node.focused = true
+    assert_include paint(node, 8, 1).diff(nil), "\e[0m[ Save ]"
+  end
 end
 
 class ButtonAppTest < AppTestCase

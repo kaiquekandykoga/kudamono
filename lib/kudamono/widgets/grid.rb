@@ -40,7 +40,7 @@ module Kudamono
       def inner_width(max) = spread(natural_tracks(@columns, column_naturals(max)), @column_gap)
 
       def inner_height(width)
-        widths = sizes(@columns, column_naturals(width), width, @column_gap)
+        widths = column_widths(width)
         spread(natural_tracks(row_kinds, row_naturals(widths)), @row_gap)
       end
 
@@ -51,6 +51,10 @@ module Kudamono
           cells = children.drop(column).each_slice(@columns.size).map(&:first)
           cells.map { |child| child.natural_width(max) }.max || 0
         end
+      end
+
+      def column_widths(total)
+        limit(sizes(@columns, column_naturals(total), total, @column_gap), total, @column_gap)
       end
 
       def row_naturals(widths)
@@ -77,11 +81,8 @@ module Kudamono
         kinds.zip(naturals).map { |kind, natural| { grow: growing, auto: natural }.fetch(kind, kind) }
       end
 
-      # A child's own size limits it, but never takes it out of its cell.
-      def within(own, cell) = own ? [own, cell].min : cell
-
       def draw_children(canvas, rect)
-        widths = sizes(@columns, column_naturals(rect.width), rect.width, @column_gap)
+        widths = column_widths(rect.width)
         heights = sizes(row_kinds, row_naturals(widths), rect.height, @row_gap)
         tops = offsets(rect.y, heights, @row_gap)
         lefts = offsets(rect.x, widths, @column_gap)

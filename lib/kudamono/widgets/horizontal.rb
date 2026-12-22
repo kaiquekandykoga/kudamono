@@ -14,7 +14,9 @@ module Kudamono
         children.zip(widths(width)).map { |child, w| child.natural_height(w) }.max || 0
       end
 
-      def widths(total) = share(total, :width) { |child| child.natural_width(total) }
+      def widths(total)
+        limit(share(total, :width) { |child| child.natural_width(total) }, total, @gap)
+      end
 
       def draw_children(canvas, rect)
         left = rect.x

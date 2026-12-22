@@ -101,4 +101,10 @@ class GridTest < WidgetTestCase
     assert_equal 0, W::Grid.new(columns: 2).natural_height(4)
     assert_equal ["abc"], lines(grid("abcd", "e", columns: [:auto, :auto]), 3, 1)
   end
+
+  test "columns are limited to the room left, so cells wrap" do
+    node = grid("key", label("one two three four"), columns: [:auto, :auto], column_gap: 1)
+    assert_equal ["key one two", "    three", "    four"], lines(node, 12, 3)
+    assert_equal 3, node.natural_height(12)
+  end
 end
