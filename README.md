@@ -192,6 +192,10 @@ inserts it on one line, without submitting. Otherwise it goes to
 `on { |key| }`. A terminal without bracketed paste still sends pasted text as
 keys.
 
+However slowly it arrives, a paste stays in one piece. If the terminal never says
+where it ends, press Ctrl+C, an arrow or Backspace, or any key after a pause of a
+second: that ends the paste, and keys work again.
+
 ```ruby
 on(:paste) { |text| state.lines += text.lines(chomp: true) }
 ```

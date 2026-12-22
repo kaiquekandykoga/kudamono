@@ -12,12 +12,10 @@ module Kudamono
     IDLE = 0.1
     # How long the rest of an escape sequence may take, before ESC counts as a key.
     ESCAPE_WAIT = 0.1
-    # How long a paste may go without bytes, before its end marker counts as lost.
-    PASTE_WAIT = 1
-    # During a paste, a read this short after a pause this long looks typed: pasted
-    # text comes in big pieces, or in small ones that follow each other quickly.
-    KEY_BYTES = 8
+    # During a paste, only a read after a pause of KEY_GAP can be a key press, and
+    # only one of PASTE_WAIT can be a typed character: pasted text comes faster.
     KEY_GAP = 0.02
+    PASTE_WAIT = 1
     # Forgives floating point error when comparing times.
     EPSILON = 1e-9
     Schedule = Struct.new(:interval, :block, :due)
@@ -119,41 +117,41 @@ module Kudamono
     end
 
     # What the parser holds unfinished is flushed at a deadline, not on an empty
-    # read: a read also ends early for a timer.
+    # read: a read also ends early for a timer. A paste has no deadline.
     def read_keys(data, parser)
       return feed(data, parser) if data
-      return [] unless overdue?
+      return [] unless @deadline && @clock.call >= @deadline - EPSILON
 
       @deadline = nil
       parser.flush
     end
 
-    # Typed bytes don't push a paste's deadline back, or typing would keep the
-    # keyboard locked after a lost end marker; a typed Ctrl+C ends it at once.
     def feed(data, parser)
-      typed = parser.pasting? && typed?(data)
+      keys = parser.pasting? && typed?(data, parser) ? parser.flush : []
       @heard = @clock.call
-      keys = typed && (data == "\x03" || overdue?) ? parser.flush : []
       keys.concat(parser.feed(data))
-      unless typed && parser.pasting?
-        patience = patience_for(parser)
-        @deadline = (@clock.call + patience if patience)
-      end
+      @deadline = (@heard + ESCAPE_WAIT if parser.pending_escape?)
       keys
     end
 
-    def typed?(data) = data.bytesize <= KEY_BYTES && @clock.call - @heard >= KEY_GAP - EPSILON
+    def typed?(data, parser)
+      pause = @clock.call - @heard
+      return false if pause < KEY_GAP - EPSILON || parser.continues_paste_end?(data)
 
-    def overdue? = @deadline && @clock.call >= @deadline - EPSILON
-
-    # How long to wait for the rest of what the parser holds; nil if nothing.
-    def patience_for(parser)
-      if parser.pasting?
-        PASTE_WAIT
-      elsif parser.pending_escape?
-        ESCAPE_WAIT
-      end
+      key = lone_key(data)
+      !key.nil? && (!text?(key) || pause >= PASTE_WAIT - EPSILON)
     end
+
+    # The key, if `data` is exactly one whole key; a longer read can't be.
+    def lone_key(data)
+      return if data.bytesize > Keys::LONGEST_SEQUENCE
+
+      parser = Keys.new
+      found = parser.feed(data) + parser.flush # a lone ESC is a key only once flushed
+      found.first if found.size == 1 && !found.first.is_a?(Keys::Paste)
+    end
+
+    def text?(key) = key.is_a?(String) || key == :enter || key == :tab
 
     def wait
       return 0 unless @context.posts.empty?

@@ -128,6 +128,36 @@ class RuntimeTest < AppTestCase
     assert_equal [[:up, 0.1]], keys_pressed(terminal)
   end
 
+  test "an arrow or backspace after a lost end marker ends the paste at once" do
+    { "\e[A" => :up, "\x7F" => :backspace }.each do |bytes, key|
+      terminal = FakeTerminal.new([0, "\e[200~ab"], [0.1, bytes])
+      assert_equal [["ab", 0.1], [key, 0.1]], pastes_and_keys(terminal)
+    end
+  end
+
+  test "a letter after a second's pause ends a paste that lost its end marker" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [0.99, "c"], [1, "d"], [0, "e"])
+    assert_equal [["abc", 1.99], ["d", 1.99], ["e", 1.99]], pastes_and_keys(terminal)
+  end
+
+  test "an end marker split anywhere, with any pause, still ends the paste" do
+    marker = "\e[201~"
+    (1...marker.bytesize).each do |at|
+      terminal = FakeTerminal.new([0, "\e[200~ab"], [5, marker[0, at]], [5, marker[at..]], [1, nil])
+      assert_equal [["ab", 10.0]], pastes_and_keys(terminal), "split at #{at}"
+    end
+  end
+
+  test "a second escape ends a paste that lost its end marker and is then a key" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [5, "\e"], [0.1, "\e"], [0.1, nil])
+    assert_equal [["ab", 5.1], [:esc, 5.2]], pastes_and_keys(terminal)
+  end
+
+  test "a paste start marker read on its own inside a paste is not a key" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [5, "\e[200~"], [0.1, "\e[201~"])
+    assert_equal [["ab\e[200~", 5.1]], pastes_and_keys(terminal)
+  end
+
   test "waits until the next timer, at most a tenth of a second" do
     terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.05, nil])
     app = run_app(terminal) do
@@ -486,22 +516,6 @@ class RuntimeTest < AppTestCase
     app.state.got
   end
 
-  test "a paste without its end ends after a second without bytes" do
-    terminal = FakeTerminal.new([0, "\e[200~ab"], [0.5, nil], [0.49, nil], [0.01, nil], [0, "c"])
-    assert_equal [["ab", 1.0], ["c", 1.0]], pastes_and_keys(terminal)
-    assert_equal 3, terminal.output.size
-  end
-
-  test "more bytes of a paste push its deadline back, and timers don't end it" do
-    terminal = FakeTerminal.new([0, "\e[200~a"], [0.9, "bcdefghij"], [0.9, nil], [0.05, "k\e[201~"])
-    assert_equal [["abcdefghijk", 1.85]], pastes_and_keys(terminal, interval: 0.3)
-  end
-
-  test "typing after a lost paste end doesn't push its deadline back" do
-    terminal = FakeTerminal.new([0, "\e[200~ab"], *[[0.1, "x"]] * 11)
-    assert_equal [["ab#{"x" * 9}", 1.0], ["x", 1.0], ["x", 1.1]], pastes_and_keys(terminal)
-  end
-
   test "typed ctrl+c ends an unfinished paste at once and then quits" do
     terminal = FakeTerminal.new([0, "\e[200~ab\e[20"], [0.1, "\x03"], [0, "c"])
     app = run_app(terminal) do
@@ -534,9 +548,26 @@ class RuntimeTest < AppTestCase
     assert_equal [["ab", 0.05], [:esc, 0.15]], pastes_and_keys(terminal)
   end
 
-  test "the wait is shortened to the paste deadline" do
-    terminal = FakeTerminal.new([0, "\e[200~"], [0.95, nil])
+  test "a paste that stalls between big pieces stays one paste" do
+    piece = "123456789"
+    terminal = FakeTerminal.new([0, "\e[200~#{piece}"], [30, nil], [0, :wake], [30, piece], [30, :wake], [0, "\e[201~"])
+    assert_equal [[piece * 2, 90.0]], pastes_and_keys(terminal, interval: 7)
+  end
+
+  test "a paste trickling in a character at a time for seconds stays one paste" do
+    chars = ["a", "b", "\n", "\t", "é"] * 30
+    terminal = FakeTerminal.new([0, "\e[200~"], *chars.map { |char| [0.03, char] }, [0.03, "\e[201~"])
+    assert_equal [[chars.join, 4.53]], pastes_and_keys(terminal)
+  end
+
+  test "a paste in small pieces that follow each other slowly stays one paste" do
+    terminal = FakeTerminal.new([0, "\e[200~"], *[[0.1, "12345678"]] * 30, [0.1, "\e[201~"])
+    assert_equal [["12345678" * 30, 3.1]], pastes_and_keys(terminal)
+  end
+
+  test "an unfinished paste puts no deadline on the wait" do
+    terminal = FakeTerminal.new([0, "\e[200~"], [0.95, nil], [5, nil])
     run_app(terminal) { view { label "" } }
-    assert_equal [0.1, 0.1, 0.05], terminal.timeouts.map { |t| t.round(3) }
+    assert_equal [Kudamono::Runtime::IDLE] * 4, terminal.timeouts
   end
 end

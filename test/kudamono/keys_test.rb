@@ -187,4 +187,13 @@ class KeysTest < Test::Unit::TestCase
       assert_equal ["z"], feed("z")
     end
   end
+
+  test "knows whether bytes would carry on the end marker of a paste" do
+    feed("\e[200~ab")
+    ["\e", "\e[20", "\e[201~"].each { |bytes| assert_true keys.continues_paste_end?(bytes), bytes.inspect }
+    ["~", "x", "é", "\e[A", "\e[201~x"].each { |bytes| assert_false keys.continues_paste_end?(bytes), bytes.inspect }
+    feed("\e[201")
+    assert_true keys.continues_paste_end?("~")
+    ["\e", "x"].each { |bytes| assert_false keys.continues_paste_end?(bytes), bytes.inspect }
+  end
 end

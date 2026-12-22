@@ -51,6 +51,9 @@ module Kudamono
 
     def pasting? = !@searched.nil?
 
+    # Whether `bytes`, read next, could be more of the marker that ends a paste.
+    def continues_paste_end?(bytes) = PASTE_END.b.start_with?(partial_end + bytes.b)
+
     # Called when input pauses: a waiting ESC was a key press, not a prefix, and
     # an unfinished paste has lost its end marker.
     def flush
@@ -125,11 +128,16 @@ module Kudamono
 
     # Ends a paste without its end marker, of which a part may have arrived.
     def cut_paste
-      partial = (PASTE_END.bytesize - 1).downto(1).find { |size| @buffer.end_with?(PASTE_END.byteslice(0, size)) }
-      text = @buffer.byteslice(0, @buffer.bytesize - partial.to_i)
+      text = @buffer.byteslice(0, @buffer.bytesize - partial_end.bytesize)
       @buffer = +"".b
       @searched = nil
       as_paste(text)
+    end
+
+    # As much of the end marker as the buffer ends with, maybe nothing.
+    def partial_end
+      size = (PASTE_END.bytesize - 1).downto(1).find { |n| @buffer.end_with?(PASTE_END.byteslice(0, n)) }
+      PASTE_END.byteslice(0, size.to_i).b
     end
 
     def as_paste(bytes)
