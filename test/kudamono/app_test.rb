@@ -341,4 +341,176 @@ class AppTest < AppTestCase
     assert_equal "a\e[31mb", ui.state.pasted
     assert_equal ["ab", "ab"], ui.to_s.lines.map(&:rstrip)
   end
+
+  test "overlay is a view word taking layout options" do
+    screen = start(width: 10, height: 3) do
+      view do
+        overlay grow: 1, valign: :top, align: :right do
+          label "under"
+          label "top"
+        end
+      end
+    end
+    assert_equal "under  top\n\n", screen.to_s
+  end
+
+  # An input under a dialog that F1 opens and F2 closes, and a toast on top (F3).
+  def dialog_app
+    start(width: 30, height: 9) do
+      state draft: "", other: "", open: false, toast: false, pressed: []
+      on(:f1) { state.open = true }
+      on(:f2) { state.open = false }
+      on(:f3) { state.toast = !state.toast }
+      view do
+        overlay grow: 1 do
+          vertical(grow: 1) do
+            input :draft
+            input :other
+          end
+          if state.open
+            vertical title: "Sure?" do
+              button("Yes", name: :yes) { state.pressed << :yes }
+              button("No", name: :no) { state.pressed << :no }
+            end
+          end
+          label "toast" if state.toast
+        end
+      end
+    end
+  end
+
+  def focused(screen) = %i[draft other yes no deeper a b].select { |name| screen.app.focused?(name) }
+
+  test "only the topmost layer with something to focus can have focus" do
+    screen = dialog_app
+    screen.press(:f1)
+    assert_equal [:yes], focused(screen)
+    screen.press(:tab, :tab)
+    assert_equal [:yes], focused(screen)
+    screen.press(:shift_tab, :enter)
+    screen.type("x")
+    assert_equal [[:no], ""], [screen.state.pressed, screen.state.draft]
+  end
+
+  test "a layer with nothing to focus takes none away from below" do
+    screen = dialog_app
+    screen.press(:f3)
+    screen.type("x")
+    assert_equal "x", screen.state.draft
+    screen.press(:f1, :enter)
+    assert_equal [:yes], screen.state.pressed
+  end
+
+  test "focus returns to the widget that had it before a layer covered it" do
+    screen = dialog_app
+    screen.press(:tab, :f1, :f2)
+    assert_equal [:other], focused(screen)
+    screen.type("y")
+    assert_equal "y", screen.state.other
+  end
+
+  # Dialogs opened one over another, each with two buttons, inside nested layouts.
+  def stacked_app
+    start(width: 30, height: 12) do
+      state depth: 0, draft: "", other: ""
+      on(:f1) { state.depth += 1 }
+      on(:f2) { state.depth -= 1 }
+      on(:f3) do
+        state.depth = 0
+        focus :draft
+      end
+      on(:f4) { focus :other }
+      on(:f5) { focus nil }
+      view do
+        vertical do
+          overlay grow: 1 do
+            overlay grow: 1 do
+              vertical grow: 1 do
+                input :draft
+                input :other
+              end
+              horizontal { [button("a", name: :a) {}, button("b", name: :b) {}] } if state.depth > 0
+            end
+            horizontal { button("deeper", name: :deeper) {} } if state.depth > 1
+          end
+        end
+      end
+    end
+  end
+
+  test "nested overlays return focus step by step" do
+    screen = stacked_app
+    screen.press(:tab, :f1, :tab)
+    assert_equal [:b], focused(screen)
+    screen.press(:f1)
+    assert_equal [:deeper], focused(screen)
+    screen.press(:f2)
+    assert_equal [:b], focused(screen)
+    screen.press(:f2)
+    assert_equal [:other], focused(screen)
+  end
+
+  test "a focus asked for in the event that closes a layer wins over the remembered one" do
+    screen = stacked_app
+    screen.press(:tab, :f1, :f3)
+    assert_equal [:draft], focused(screen)
+    screen.press(:f1, :f2)
+    assert_equal [:draft], focused(screen)
+  end
+
+  test "focusing a covered widget takes effect when it is uncovered" do
+    screen = stacked_app
+    screen.press(:f1, :f4)
+    assert_equal [:a], focused(screen)
+    screen.press(:f2)
+    assert_equal [:other], focused(screen)
+  end
+
+  test "bindings still fire under a layer, and tab enters the top layer after a blur" do
+    screen = stacked_app
+    screen.press(:f1, :f5)
+    assert_equal [], focused(screen)
+    screen.press(:tab)
+    assert_equal [:a], focused(screen)
+    screen.press(:f4, :f1)
+    assert_equal 2, screen.state.depth
+  end
+
+  test "a remembered widget that has gone is forgotten" do
+    screen = start do
+      state gone: false, open: false, draft: "", other: ""
+      on(:f1) { state.open = !state.open }
+      on(:f2) { state.gone = true }
+      view do
+        overlay grow: 1 do
+          vertical do
+            input :draft
+            input :other unless state.gone
+          end
+          button("a", name: :a) {} if state.open
+        end
+      end
+    end
+    screen.press(:tab, :f1, :f2, :f1)
+    assert_equal [:draft], focused(screen)
+    assert_empty screen.app.kudamono.covered
+  end
+
+  test "focused? is right in the build that closes a layer" do
+    screen = start(width: 10, height: 3) do
+      state open: false, a: "", b: ""
+      on(:f1) { state.open = !state.open }
+      view do
+        label focused?(:b) ? "on b" : "off"
+        overlay do
+          vertical { [input(:a), input(:b)] }
+          button("x", name: :x) {} if state.open
+        end
+      end
+    end
+    screen.press(:tab, :f1)
+    assert_match(/\Aoff/, screen.to_s)
+    screen.press(:f1)
+    assert_match(/\Aon b/, screen.to_s)
+  end
 end

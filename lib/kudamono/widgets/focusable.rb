@@ -15,6 +15,8 @@ module Kudamono
         @key = key
         @focused = false
       end
+
+      def focusables = [self]
     end
   end
 end

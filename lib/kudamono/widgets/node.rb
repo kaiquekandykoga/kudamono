@@ -31,6 +31,9 @@ module Kudamono
       # Depth-first walk over this widget and everything inside it.
       def each(&block) = yield(self)
 
+      # The widgets in here that can have focus now.
+      def focusables = []
+
       private
 
       def content_width(_max) = 0

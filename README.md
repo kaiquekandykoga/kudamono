@@ -7,9 +7,9 @@ A compact terminal UI framework for Ruby. You declare state, key bindings,
 timers and a view; Kudamono draws the view again after every event and writes
 only what changed. It has no runtime dependencies and needs Ruby 3.2 or newer.
 
-The view is made of six primitives: the layouts `vertical`, `horizontal` and
-`grid`, and the widgets `label`, `input` and `button`. Everything else is a
-helper method that combines them.
+The view is made of seven primitives: the layouts `vertical`, `horizontal`,
+`grid` and `overlay`, and the widgets `label`, `input` and `button`. Everything
+else is a helper method that combines them.
 
 ## Install
 
@@ -54,6 +54,7 @@ More in `examples/`, run with `ruby -Ilib examples/todo.rb`:
 | `counter.rb`   | State, key bindings and buttons                               |
 | `signup.rb`    | A form: inputs aligned by a grid, buttons, moving focus       |
 | `todo.rb`      | A selectable, scrolling list made of labels                   |
+| `search.rb`    | A list filtered as you type with `on(change:)`, and a dialog in an `overlay` |
 | `dashboard.rb` | Panels, progress bars, a table and a timer                    |
 | `output.rb`    | The output of a command as it arrives: `post`, `screen` and `on(:paste)` |
 
@@ -71,6 +72,7 @@ and they may call widget words, which makes them components.
 | `title "name"`             | Terminal title                                                |
 | `state name: default, ...` | Declares state; each app instance gets its own copy           |
 | `on(*keys) { \|key\| }`      | Binds keys (or `:paste`); with no keys, catches every unhandled key |
+| `on(change: :name) { \|value, before\| }` | Runs when `state.name` has changed; see Changes to the state |
 | `every(seconds) { }`       | Timer                                                         |
 | `view { }`                 | Describes the screen from the state                           |
 | `run`                      | Takes over the terminal until `quit`; returns the app         |
@@ -94,6 +96,30 @@ example from a key:
 on(:ctrl_l) { redraw }
 ```
 
+### Changes to the state
+
+`on(change:)` takes the name of a state, or an array of names. Its block runs
+with the new value and the one before it:
+
+```ruby
+on(change: :query) { |query| state.found = search(query) }
+on(change: %i[name email]) { state.message = "" }
+```
+
+It runs after the keys, posts or timers that made the change, and before the
+screen is drawn. It doesn't matter what made the change: an `input` edits the
+state too, so this is also how to follow what is typed in one.
+
+- Values are compared, so `state.items << item` is a change, and assigning an
+  equal value is not. A change inside an object that is not a string, array or
+  hash goes unnoticed.
+- Several changes to a state before the block runs count as one.
+- With an array of names, the block runs once for each that changed.
+- A block may change the state, which runs the blocks for what it changed. If
+  that never settles, Kudamono raises an error.
+- Default values are not changes, and nothing runs after `quit`.
+- As with keys, a later block for the same name replaces the earlier one.
+
 ### Layouts
 
 The view itself is a `vertical` that fills the screen. Layouts nest freely.
@@ -103,10 +129,11 @@ The view itself is a `vertical` that fills the screen. Layouts nest freely.
 | `vertical(scroll_to: nil) { }` | Children top to bottom; `scroll_to: index` keeps that child in view when they don't all fit |
 | `horizontal { }` | Children side by side |
 | `grid(columns:, rows: []) { }` | Children in cells, left to right, then top to bottom |
+| `overlay(align: :center, valign: :center) { }` | Children on top of each other, the last one uppermost |
 
 Every layout also takes:
 
-- `gap:`: cells between children. A grid can set `column_gap:` and `row_gap:`
+- `gap:`: cells between children, except in an `overlay`. A grid can set `column_gap:` and `row_gap:`
   separately.
 - `border:`: `:single`, `:round`, `:double` or `:thick`.
 - `title:`: text on the top border; the border is `:single` unless you choose one.
@@ -123,6 +150,34 @@ grid columns: [20, :grow], rows: [1, :grow] # sizes in cells
 
 Rows that aren't listed are `:auto`. For rows to `:grow`, the grid itself needs
 a height to share, usually by giving it `grow: 1`.
+
+The first child of an `overlay` fills it, and the others float over it at their
+natural size, hiding what is below them. That makes a dialog:
+
+```ruby
+view do
+  overlay grow: 1 do
+    vertical(title: "Todo") { ... }
+    if state.confirming
+      vertical title: "Delete it?", padding: 1 do
+        button("Yes") { delete }
+        button("No") { state.confirming = false }
+      end
+    end
+  end
+end
+```
+
+- `align:` is `:left`, `:center` or `:right`, and `valign:` is `:top`, `:center`
+  or `:bottom`. They place every child that doesn't fill the overlay; nest
+  overlays to use several places at once.
+- `width:` and `height:` set the size of a child, and `grow: 1` makes one fill
+  the overlay.
+- Focus stays in the uppermost child that has an input or a button, and goes back
+  to where it was when that child goes away. A child with only labels, such as a
+  notice, doesn't take it.
+- Your key bindings still run while a dialog is open; check the state in them if
+  they shouldn't.
 
 ### Widgets
 
@@ -151,7 +206,7 @@ Every layout and widget takes:
 - `width:`, `height:`: a fixed size.
 - `grow:`: a weight for sharing the leftover space of a `vertical` or
   `horizontal`. A growing widget starts from zero size; a fixed size wins over
-  `grow`. Cells of a grid ignore it.
+  `grow`. Cells of a grid ignore it, and in an `overlay` it means to fill it.
 - `fg:`, `bg:`: `:black`, `:red`, `:green`, `:yellow`, `:blue`, `:magenta`,
   `:cyan`, `:white`, their `:bright_` forms, `0..255` or `"#rrggbb"`.
 - `bold:`, `dim:`, `italic:`, `underline:`, `reverse:`: `true` or `false`.

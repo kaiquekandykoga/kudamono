@@ -11,6 +11,8 @@ module Kudamono
 
     def grid(**options, &block) = kudamono.nest(Widgets::Grid.new(**options), &block)
 
+    def overlay(**options, &block) = kudamono.nest(Widgets::Overlay.new(**options), &block)
+
     # The block runs on Enter or Space. Without a name the button is told apart by
     # where its block is written and how many came from there before it.
     def button(label, name: nil, **options, &block)

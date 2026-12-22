@@ -10,7 +10,8 @@ module Kudamono
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
-    attr_reader :state, :blurred, :posts
+    # `covered` holds the keys that had focus before a layer covered them, newest last.
+    attr_reader :state, :blurred, :posts, :covered
     attr_accessor :focus, :quit, :redraw
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
@@ -19,6 +20,7 @@ module Kudamono
       @state = State.new(defaults)
       @focus = nil
       @blurred = false
+      @covered = []
       @quit = false
       @redraw = false
       @posts = Queue.new

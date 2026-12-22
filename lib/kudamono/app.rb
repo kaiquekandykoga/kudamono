@@ -27,9 +27,11 @@ module Kudamono
         @defaults = own_defaults.merge(defaults)
       end
 
-      # Binds keys, or every otherwise unhandled key when none are given.
-      def on(*keys, &block)
-        return @catch_all = block if keys.empty?
+      # Binds keys, or every otherwise unhandled key when none are given. With
+      # `change:`, the block runs when that state changes.
+      def on(*keys, change: nil, &block)
+        Array(change).each { |name| own_watchers[name.to_sym] = block }
+        return @catch_all = block if keys.empty? && !change
 
         keys.each { |key| own_bindings[key] = block }
       end
@@ -48,6 +50,7 @@ module Kudamono
 
       def defaults = (inherited_value(:defaults) || {}).merge(own_defaults)
       def bindings = (inherited_value(:bindings) || {}).merge(own_bindings)
+      def watchers = (inherited_value(:watchers) || {}).merge(own_watchers)
       def timers = (inherited_value(:timers) || []) + own_timers
       def catch_all = @catch_all || inherited_value(:catch_all)
 
@@ -59,6 +62,7 @@ module Kudamono
 
       def own_defaults = @defaults || {}
       def own_bindings = @bindings ||= {}
+      def own_watchers = @watchers ||= {}
       def own_timers = @timers ||= []
     end
 

@@ -5,6 +5,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `overlay`, a layout that draws its children on top of each other, for dialogs and
+  notices. Focus stays in the uppermost child that can have it, and returns to where
+  it was when that child goes away.
+- `on(change: :name) { |value, before| }`, which runs after the state called `name`
+  has changed, also when it was changed in place.
+- `examples/search.rb`, a list filtered as you type, with a dialog.
+
 ## [0.1.0]
 
 ### Added
