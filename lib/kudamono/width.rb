@@ -1,0 +1,85 @@
+# frozen_string_literal: true
+
+module Kudamono
+  # Measures and cuts text in terminal columns rather than characters.
+  module Width
+    # East Asian Wide and Fullwidth blocks; emoji come from the Unicode property.
+    WIDE = [
+      0x1100..0x115F, 0x2329..0x232A, 0x2E80..0x303E, 0x3041..0x33FF, 0x3400..0x4DBF,
+      0x4E00..0x9FFF, 0xA000..0xA4CF, 0xA960..0xA97F, 0xAC00..0xD7A3, 0xF900..0xFAFF,
+      0xFE10..0xFE19, 0xFE30..0xFE6F, 0xFF00..0xFF60, 0xFFE0..0xFFE6, 0x16FE0..0x18CFF,
+      0x1AFF0..0x1B2FF, 0x1F200..0x1F2FF, 0x20000..0x2FFFD, 0x30000..0x3FFFD
+    ].freeze
+    ZERO = /[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF]/
+    EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
+
+    module_function
+
+    def of(string)
+      string.each_grapheme_cluster.sum { |cluster| of_cluster(cluster) }
+    end
+
+    def of_cluster(cluster)
+      return 1 if cluster.bytesize == 1 # ASCII, by far the most common
+
+      return 2 if cluster.match?(EMOJI_SEQUENCE)
+
+      cluster.each_char.sum { |char| of_char(char) }.clamp(0, 2)
+    end
+
+    def of_char(char)
+      return 0 if char.match?(ZERO)
+      return 2 if char.match?(/\p{Emoji_Presentation}/)
+
+      code = char.ord
+      range = WIDE.bsearch { |r| r.end >= code }
+      range&.cover?(code) ? 2 : 1
+    end
+
+    # Makes any app value safe to draw: valid UTF-8 without control characters.
+    def clean(value)
+      text = value.to_s
+      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+      text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+      text.tr("\t", " ").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/, "")
+    end
+
+    def truncate(string, columns)
+      used = 0
+      clean(string).each_grapheme_cluster.take_while { |c| (used += of_cluster(c)) <= columns }.join
+    end
+
+    def wrap(string, columns)
+      return [] if columns <= 0
+
+      clean(string).split("\n", -1).then { |lines| lines.empty? ? [""] : lines }
+                   .flat_map { |line| wrap_line(line, columns) }
+    end
+
+    def wrap_line(line, columns)
+      lines = []
+      current = +""
+      line.scan(/ +|[^ ]+/) do |token|
+        if of(current) + of(token) <= columns
+          current << token
+        elsif !token.start_with?(" ")
+          lines << current.rstrip unless current.strip.empty?
+          *full, current = chop(token, columns)
+          lines.concat(full)
+        end
+      end
+      lines << current.rstrip
+    end
+
+    # Cuts a single word into pieces that fit; clusters wider than a line are dropped.
+    def chop(word, columns)
+      word.each_grapheme_cluster.with_object([+""]) do |cluster, pieces|
+        size = of_cluster(cluster)
+        next if size > columns
+
+        pieces << +"" if of(pieces.last) + size > columns
+        pieces.last << cluster
+      end
+    end
+  end
+end

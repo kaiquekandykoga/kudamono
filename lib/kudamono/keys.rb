@@ -1,0 +1,131 @@
+# frozen_string_literal: true
+
+module Kudamono
+  # Incremental parser from terminal input bytes to keys: a String for printable
+  # characters and a Symbol for everything else.
+  class Keys
+    CONTROL = {
+      0x00 => :ctrl_space, 0x08 => :backspace, 0x09 => :tab, 0x0D => :enter, 0x7F => :backspace,
+      0x1C => :ctrl_backslash, 0x1D => :ctrl_right_bracket, 0x1E => :ctrl_caret, 0x1F => :ctrl_underscore
+    }.freeze
+    # Final bytes shared by CSI (ESC [) and SS3 (ESC O) sequences.
+    FINALS = {
+      "A" => :up, "B" => :down, "C" => :right, "D" => :left, "H" => :home, "F" => :end,
+      "P" => :f1, "Q" => :f2, "R" => :f3, "S" => :f4
+    }.freeze
+    CSI = FINALS.merge("Z" => :shift_tab).freeze
+    SS3 = FINALS.merge("M" => :enter).freeze
+    # ESC [ number ~
+    TILDE = {
+      1 => :home, 2 => :insert, 3 => :delete, 4 => :end, 5 => :page_up, 6 => :page_down, 7 => :home,
+      8 => :end, 11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5, 17 => :f6, 18 => :f7,
+      19 => :f8, 20 => :f9, 21 => :f10, 23 => :f11, 24 => :f12
+    }.freeze
+    LONGEST_SEQUENCE = 32
+
+    def initialize
+      @buffer = +"".b
+    end
+
+    def feed(bytes)
+      @buffer << bytes.b
+      keys = []
+      while (size, key = parse)
+        @buffer = @buffer.byteslice(size..)
+        keys << key if key
+      end
+      keys
+    end
+
+    # Called when input pauses: a waiting ESC was a key press, not a prefix.
+    def flush
+      return [] unless @buffer.start_with?("\e")
+
+      pending = @buffer
+      @buffer = +"".b
+      case pending
+      when "\e[" then [:"alt_["]
+      when "\eO" then [:alt_O]
+      when /\A\e[\[O]/n then []
+      else [:esc, *feed(pending.byteslice(1..))]
+      end
+    end
+
+    private
+
+    # Returns [bytes used, key or nil], or nil when more bytes are needed.
+    def parse
+      byte = @buffer.getbyte(0) or return
+      byte == 0x1B ? escape : control(byte) || character
+    end
+
+    def escape
+      case @buffer.getbyte(1)
+      when nil then nil
+      when 0x1B then [1, :esc]
+      when "[".ord then csi
+      when "O".ord then ss3
+      else alt
+      end
+    end
+
+    def csi
+      params = @buffer.byteslice(2..)[/\A[\x20-\x3F]*/n]
+      size = params.bytesize + 2
+      return [size, nil] if size > LONGEST_SEQUENCE
+
+      final = @buffer.getbyte(size) or return
+      return [size, nil] unless final.between?(0x40, 0x7E)
+
+      [size + 1, csi_key(params, final.chr)]
+    end
+
+    def csi_key(params, final)
+      return unless params.match?(/\A[\d;]*\z/)
+
+      final == "~" ? TILDE[params.to_i] : CSI[final]
+    end
+
+    def ss3
+      final = @buffer.getbyte(2) or return
+      return [2, :alt_O] unless final.between?(0x40, 0x7E)
+
+      [3, SS3[final.chr]]
+    end
+
+    def alt
+      byte = @buffer.getbyte(1)
+      size, key = control(byte) || character(1)
+      return unless size
+      return [1, :esc] unless key
+
+      [size + 1, :"alt_#{key == " " ? "space" : key}"]
+    end
+
+    def control(byte)
+      return [1, CONTROL[byte]] if CONTROL.key?(byte)
+
+      [1, :"ctrl_#{(byte + 96).chr}"] if byte.between?(1, 26)
+    end
+
+    def character(offset = 0)
+      lead = @buffer.getbyte(offset)
+      size = case lead
+             when 0x20..0x7E then 1
+             when 0xC2..0xDF then 2
+             when 0xE0..0xEF then 3
+             when 0xF0..0xF4 then 4
+             end
+      return [1, nil] unless size
+
+      bytes = @buffer.byteslice(offset, size)
+      return [1, nil] unless bytes.bytes.drop(1).all? { |b| b.between?(0x80, 0xBF) }
+      return if bytes.bytesize < size
+
+      char = bytes.force_encoding(Encoding::UTF_8)
+      return [1, nil] unless char.valid_encoding?
+
+      [size, (char unless char.ord.between?(0x80, 0x9F))]
+    end
+  end
+end

@@ -1,0 +1,13 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+$LOAD_PATH.unshift File.expand_path("../lib", __dir__)
+require "kudamono"
+
+begin
+  require "irb"
+rescue LoadError
+  abort "bin/console needs irb, which is not installed. Run `gem install irb`."
+end
+
+IRB.start(__FILE__)

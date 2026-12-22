@@ -1,0 +1,72 @@
+# Kudamono
+
+A compact TUI framework for Ruby, exposed as a DSL. This file is the source of
+truth for agents; `CLAUDE.md` is a symlink to it, so edit only `AGENTS.md`.
+
+## Workflow
+
+1. **The main agent plans.** It explores, decides the design, and writes a brief:
+   the behaviour wanted, public API, edge cases, and files involved.
+   It does not write Ruby code itself.
+2. **It hands off to the matching sub-agent** (table below), passing the whole
+   brief. Sub-agents start with no knowledge of the conversation.
+3. **The main agent reviews** the diff, runs `bundle exec rake test`, and tries the
+   behaviour. Problems go back to the same sub-agent as a new brief.
+
+| Sub-agent    | Model  | Use for                                         |
+| ------------ | ------ | ----------------------------------------------- |
+| `ruby-coder` | sonnet | All Ruby: `lib/`, `test/`, `examples/`, gemspec |
+
+Definitions live in `.claude/agents/`. Add a row here when adding one.
+Docs-only edits don't need a hand-off.
+
+## TDD is required
+
+Every behaviour change, bug fixes included, goes in small cycles:
+
+1. **Red**: write one test and run it. It must fail for the expected reason.
+2. **Green**: write the least code that passes.
+3. **Refactor**: tidy up with the whole suite green.
+
+Never write production code without a failing test, and never weaken or delete a
+test to get to green.
+
+## Commands
+
+```sh
+bundle install                                   # setup
+bundle exec rake test                            # whole suite (also the default task)
+bundle exec ruby -Ilib -Itest test/kudamono/canvas_test.rb            # one file
+bundle exec ruby -Ilib -Itest test/kudamono/canvas_test.rb -n /wide/  # one test
+ruby -Ilib examples/counter.rb                   # run an example (needs a real terminal)
+gem build kudamono.gemspec                       # check packaging
+```
+
+## Rules
+
+- **No runtime dependencies.** Only core Ruby and *default* gems (such as
+  `io/console`). Bundled gems like `reline` or `curses` don't qualify.
+  Development uses only `test-unit` and `rake`.
+- **The DSL is the product.** Before adding a public method, write the app code you
+  would like to read. Prefer an option on an existing word to a new word.
+- Only `Terminal` touches the TTY. Everything else must be testable without one.
+- Text is measured in terminal columns with `Kudamono::Width`, never `String#length`.
+- Control characters in app text must never reach the terminal.
+- The terminal is always restored on exit, including after exceptions.
+- Files start with `# frozen_string_literal: true`; one main constant per file, and
+  its path matches its name (`Kudamono::Canvas` is `lib/kudamono/canvas.rb`).
+- Tests mirror `lib/`: `test/kudamono/<name>_test.rb`, using `Test::Unit::TestCase`
+  and `test "description" do`. Test apps through `Kudamono::Testing`.
+- User-visible changes update `README.md` and `CHANGELOG.md`.
+
+## Architecture
+
+```
+key bytes -> Terminal -> Keys -> App (focused widget -> bindings -> defaults)
+                                  | mutates State
+                                  v
+              view block -> widget tree -> Canvas -> diff -> Terminal
+```
+
+The view is rebuilt from state after every event. Widgets are short-lived; anything
+that must persist lives in `State` or in the app's per-widget memory.

@@ -1,0 +1,91 @@
+# frozen_string_literal: true
+
+require "test_helper"
+
+class KeysTest < Test::Unit::TestCase
+  def keys = @keys ||= Kudamono::Keys.new
+
+  def feed(bytes) = keys.feed(bytes)
+
+  test "printable characters are strings" do
+    assert_equal ["a", "B", " ", "é", "世"], feed("aB é世")
+  end
+
+  test "control bytes are symbols" do
+    assert_equal %i[enter ctrl_j tab backspace backspace ctrl_a ctrl_d ctrl_z ctrl_space ctrl_backslash],
+                 feed("\r\n\t\x7F\b\x01\x04\x1A\x00\x1C")
+  end
+
+  test "multibyte characters split across feeds" do
+    bytes = "世".b
+    assert_equal [], feed(bytes[0])
+    assert_equal [], feed(bytes[1])
+    assert_equal ["世"], feed(bytes[2])
+  end
+
+  test "invalid bytes are dropped without stalling" do
+    assert_equal ["a", "b"], feed("a\xFF\x80\xC3b".b)
+    assert_equal ["c"], feed("\xE0\x80\x80\xC2\x9Bc".b)
+  end
+
+  test "arrows and editing keys in CSI and SS3 form" do
+    assert_equal %i[up down right left home end], feed("\e[A\e[B\e[C\e[D\e[H\e[F")
+    assert_equal %i[up down right left home end], feed("\eOA\eOB\eOC\eOD\eOH\eOF")
+    assert_equal %i[home insert delete end page_up page_down home end shift_tab enter],
+                 feed("\e[1~\e[2~\e[3~\e[4~\e[5~\e[6~\e[7~\e[8~\e[Z\eOM")
+  end
+
+  test "function keys" do
+    assert_equal %i[f1 f2 f3 f4], feed("\eOP\eOQ\eOR\eOS")
+    assert_equal %i[f1 f2 f3 f4], feed("\e[11~\e[12~\e[13~\e[14~")
+    assert_equal %i[f5 f6 f7 f8 f9 f10 f11 f12],
+                 feed("\e[15~\e[17~\e[18~\e[19~\e[20~\e[21~\e[23~\e[24~")
+    assert_equal %i[f1], feed("\e[1;2P")
+  end
+
+  test "modifiers on special keys are ignored" do
+    assert_equal %i[up delete], feed("\e[1;5A\e[3;2~")
+  end
+
+  test "sequences split across feeds" do
+    assert_equal [], feed("\e")
+    assert_equal [], feed("[")
+    assert_equal [], feed("5")
+    assert_equal [:page_up], feed("~")
+  end
+
+  test "unknown sequences are consumed silently" do
+    assert_equal ["a"], feed("\e[99~\e[?1;2c\e[<0;1;1M\eOza")
+  end
+
+  test "a broken sequence does not swallow what follows" do
+    assert_equal [:enter, :up], feed("\e[1\r\e[A")
+    assert_equal ["a"], feed("\e[#{"1" * 100}~a").last(1)
+  end
+
+  test "alt combinations" do
+    assert_equal %i[alt_x alt_X alt_é alt_space alt_enter alt_backspace], feed("\ex\eX\eé\e \e\r\e\x7F")
+  end
+
+  test "a lone escape resolves on flush" do
+    assert_equal [], feed("\e")
+    assert_equal [:esc], keys.flush
+    assert_equal [], keys.flush
+    assert_equal ["a"], feed("a")
+  end
+
+  test "double escape" do
+    assert_equal [:esc], feed("\e\e")
+    assert_equal [:esc], keys.flush
+  end
+
+  test "flush resolves alt bracket and alt O and drops half sequences" do
+    feed("\e[")
+    assert_equal [:"alt_["], keys.flush
+    feed("\eO")
+    assert_equal [:alt_O], keys.flush
+    feed("\e[1;")
+    assert_equal [], keys.flush
+    assert_equal ["a"], feed("a")
+  end
+end

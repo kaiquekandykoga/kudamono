@@ -1,0 +1,48 @@
+# frozen_string_literal: true
+
+require_relative "../canvas"
+
+module Kudamono
+  module Widgets
+    # Base of every widget: sizing options, style and clipping.
+    class Node
+      attr_reader :width, :height, :grow, :style
+
+      def initialize(width: nil, height: nil, grow: 0, **style)
+        unknown = style.keys - Style.members
+        raise ArgumentError, "unknown option #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+
+        @width = width
+        @height = height
+        @grow = grow
+        @style = Style.new(**style)
+      end
+
+      def natural_width(max) = width || content_width(max)
+
+      def natural_height(available) = height || content_height(available)
+
+      def render(canvas, rect)
+        return if rect.width <= 0 || rect.height <= 0
+
+        canvas.clip(rect) { draw(canvas, rect) }
+      end
+
+      # Depth-first walk over this widget and everything inside it.
+      def each(&block) = yield(self)
+
+      private
+
+      def content_width(_max) = 0
+      def content_height(_width) = 0
+
+      def draw(canvas, rect) = fill(canvas, rect)
+
+      def fill(canvas, rect)
+        return unless style.bg
+
+        rect.height.times { |row| canvas.write(rect.x, rect.y + row, " " * rect.width, style) }
+      end
+    end
+  end
+end

@@ -1,0 +1,60 @@
+# frozen_string_literal: true
+
+require_relative "../kudamono"
+
+module Kudamono
+  # Runs an app without a terminal, for tests.
+  module Testing
+    def self.start(app_class, width: 80, height: 24) = Screen.new(app_class, width, height)
+
+    # A pretend terminal session around one app instance.
+    class Screen
+      def initialize(app_class, width, height)
+        @now = 0.0
+        @runtime = Runtime.new(app_class.new, width: width, height: height, clock: -> { @now })
+        render
+      end
+
+      def press(*keys)
+        keys.each do |key|
+          @runtime.press(key)
+          render
+        end
+        self
+      end
+
+      # Sends text the way a terminal would, one key per character.
+      def type(text)
+        parser = Keys.new
+        press(*parser.feed(text), *parser.flush)
+      end
+
+      def advance(seconds)
+        target = @now + seconds
+        while running? && (due = @runtime.next_due) && due <= target + Runtime::EPSILON
+          @now = due
+          @runtime.tick
+          render
+        end
+        @now = target
+        self
+      end
+
+      def resize(width, height)
+        @runtime.resize(width, height)
+        render
+        self
+      end
+
+      def to_s = @canvas.to_s
+      def state = @runtime.app.state
+      def running? = @runtime.running?
+
+      private
+
+      def render
+        @canvas = @runtime.canvas
+      end
+    end
+  end
+end

@@ -1,0 +1,18 @@
+# frozen_string_literal: true
+
+require_relative "kudamono/version"
+require_relative "kudamono/error"
+require_relative "kudamono/width"
+require_relative "kudamono/style"
+require_relative "kudamono/rect"
+require_relative "kudamono/canvas"
+require_relative "kudamono/keys"
+require_relative "kudamono/terminal"
+require_relative "kudamono/state"
+%w[node text column row box spacer focusable list input progress table].each do |widget|
+  require_relative "kudamono/widgets/#{widget}"
+end
+require_relative "kudamono/context"
+require_relative "kudamono/dsl"
+require_relative "kudamono/runtime"
+require_relative "kudamono/app"

@@ -1,0 +1,206 @@
+# frozen_string_literal: true
+
+require "app_helper"
+
+class AppTest < AppTestCase
+  test "the view draws state and helper methods" do
+    screen = start do
+      state name: "Kai"
+      def greeting = "hi #{state.name}"
+      view { text greeting }
+    end
+    assert_equal "hi Kai", screen.to_s.rstrip
+  end
+
+  test "helpers can call widget words, and containers nest" do
+    screen = start(width: 12, height: 4) do
+      def card(label) = box(title: label) { row(gap: 1) { yield } }
+      view do
+        card("c") do
+          text "a"
+          spacer
+          text "z"
+        end
+        progress 1, width: 2
+      end
+    end
+    assert_equal "┌ c ───────┐\n│a        z│\n└──────────┘\n██", screen.to_s
+  end
+
+  test "widget words outside the view raise" do
+    screen = start do
+      on("x") { text "no" }
+      view { text "" }
+    end
+    error = assert_raise(Kudamono::Error) { screen.press("x") }
+    assert_match(/view/, error.message)
+  end
+
+  test "an app without a view raises" do
+    error = assert_raise(Kudamono::Error) { start { title "x" } }
+    assert_match(/view/, error.message)
+  end
+
+  test "bindings take several keys and receive the key" do
+    screen = start do
+      state seen: []
+      on("a", :up) { |key| state.seen << key }
+      on { |key| state.seen << [:other, key] }
+      view { text state.seen.size }
+    end
+    screen.press("a", :up, "z")
+    assert_equal ["a", :up, [:other, "z"]], screen.state.seen
+    assert_equal "3", screen.to_s.rstrip
+  end
+
+  test "ctrl_c quits unless bound, and keys after quit are ignored" do
+    screen = start do
+      state count: 0
+      on("q") { quit }
+      on("+") { state.count += 1 }
+      view { text "x" }
+    end
+    screen.press("+", "q", "+")
+    assert_false screen.running?
+    assert_equal 1, screen.state.count
+
+    screen = start { view { text "x" } }
+    screen.press(:ctrl_c)
+    assert_false screen.running?
+
+    screen = start do
+      on(:ctrl_c) { nil }
+      view { text "x" }
+    end
+    screen.press(:ctrl_c)
+    assert_true screen.running?
+  end
+
+  test "the focused widget comes before bindings" do
+    screen = start do
+      state draft: "", quits: 0
+      on("q", :ctrl_d) { state.quits += 1 }
+      view { input :draft }
+    end
+    screen.press("q", :ctrl_d)
+    assert_equal ["q", 1], [screen.state.draft, screen.state.quits]
+  end
+
+  test "tab and shift_tab move focus, starting at the first" do
+    screen = start do
+      state a: "", b: ""
+      view do
+        input :a
+        input :b
+        text focused?(:a) ? "A" : "B"
+      end
+    end
+    assert_equal "A", screen.to_s.split("\n").last
+    screen.press("1", :tab, "2", :tab, "3", :shift_tab, "4")
+    assert_equal ["13", "24"], [screen.state.a, screen.state.b]
+  end
+
+  test "tab reaches the catch-all when nothing can take focus" do
+    screen = start do
+      state last: nil
+      on { |key| state.last = key }
+      view { text "x" }
+    end
+    screen.press(:tab)
+    assert_equal :tab, screen.state.last
+  end
+
+  test "focus can name a widget that appears in the next render, or blur" do
+    screen = start do
+      state a: "", b: "", open: false
+      on(:f1) do
+        state.open = true
+        focus :b
+      end
+      on(:f2) { focus nil }
+      on(:f3) { focus :a }
+      view do
+        input :a
+        input :b if state.open
+      end
+    end
+    screen.press(:f1, "x")
+    assert_equal "x", screen.state.b
+    screen.press(:f2, "y")
+    assert_equal ["", "x"], [screen.state.a, screen.state.b]
+    screen.press(:tab, "1", :f2, :f3, "2")
+    assert_equal "12", screen.state.a
+  end
+
+  test "focus returns to the first widget when the focused one disappears" do
+    screen = start do
+      state a: "", b: "", open: true
+      on(:f1) { state.open = false }
+      view do
+        input :a
+        input :b if state.open
+      end
+    end
+    screen.press(:tab, :f1, "x")
+    assert_equal "x", screen.state.a
+  end
+
+  test "list and input blocks run on the app" do
+    screen = start do
+      state draft: "", items: ["one"], selected: 0, picked: nil
+      view do
+        input(:draft) do |value|
+          state.items << value
+          state.draft = ""
+        end
+        list(:selected, state.items) { |item, index| state.picked = [item, index] }
+      end
+    end
+    screen.type("two")
+    screen.press(:enter, :tab, :down, :enter)
+    assert_equal ["two", 1], screen.state.picked
+  end
+
+  test "class definitions inherit without leaking back" do
+    parent = Class.new(Kudamono::App) do
+      title "P"
+      state a: 1
+      on("p") { state.a += 1 }
+      view { text "a=#{state.a}" }
+    end
+    child = Class.new(parent) do
+      title "C"
+      state b: 2
+      on("c") { state.b += 1 }
+      every(1) { state.b += 10 }
+    end
+
+    screen = start(child)
+    screen.press("p", "c")
+    screen.advance(1)
+    assert_equal [2, 13], [screen.state.a, screen.state.b]
+    assert_equal "a=2", screen.to_s.rstrip
+    assert_equal ["P", "C"], [parent.title, child.title]
+    assert_raise(NoMethodError) { start(parent).state.b }
+    assert_equal [["p"], 0], [parent.bindings.keys, parent.timers.size]
+  end
+
+  test "user helpers may use any everyday name" do
+    screen = start do
+      state n: 0
+      def add = state.n += 1
+      def render = "r"
+      def dispatch = "d"
+      def refresh = add
+      on("a") { refresh }
+      view { text "#{render}#{dispatch}#{state.n}" }
+    end
+    screen.press("a")
+    assert_equal "rd1", screen.to_s.rstrip
+  end
+
+  test "Kudamono.run defines and runs in one go" do
+    error = assert_raise(Kudamono::Error) { Kudamono.run { title "no view" } }
+    assert_match(/view/, error.message)
+  end
+end

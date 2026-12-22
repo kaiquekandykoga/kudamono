@@ -1,0 +1,90 @@
+# frozen_string_literal: true
+
+require_relative "context"
+require_relative "dsl"
+require_relative "runtime"
+require_relative "terminal"
+
+module Kudamono
+  # Base class of applications. The class words declare the app; its instance
+  # is where view, key and timer blocks run.
+  class App
+    include DSL
+
+    Timer = Data.define(:interval, :block)
+
+    class << self
+      def title(text = nil)
+        return @title = text if text
+
+        @title || inherited_value(:title)
+      end
+
+      def state(**defaults)
+        @defaults = own_defaults.merge(defaults)
+      end
+
+      # Binds keys, or every otherwise unhandled key when none are given.
+      def on(*keys, &block)
+        return @catch_all = block if keys.empty?
+
+        keys.each { |key| own_bindings[key] = block }
+      end
+
+      def every(seconds, &block)
+        raise ArgumentError, "every needs a positive interval" unless seconds.positive?
+
+        own_timers << Timer.new(seconds, block)
+      end
+
+      def view(&block)
+        return @view = block if block
+
+        @view || inherited_value(:view)
+      end
+
+      def defaults = (inherited_value(:defaults) || {}).merge(own_defaults)
+      def bindings = (inherited_value(:bindings) || {}).merge(own_bindings)
+      def timers = (inherited_value(:timers) || []) + own_timers
+      def catch_all = @catch_all || inherited_value(:catch_all)
+
+      def run(**options) = new.run(**options)
+
+      private
+
+      def inherited_value(name) = (superclass.public_send(name) unless self == App)
+
+      def own_defaults = @defaults || {}
+      def own_bindings = @bindings ||= {}
+      def own_timers = @timers ||= []
+    end
+
+    def state = kudamono.state
+
+    def quit
+      kudamono.quit = true
+    end
+
+    # Focuses the list or input bound to `key`; nil removes focus.
+    def focus(key)
+      kudamono.focus = key&.to_sym
+      kudamono.blurred = key.nil?
+    end
+
+    def focused?(key) = kudamono.focus == key.to_sym
+
+    # Takes over the terminal until the app quits, then returns the app.
+    def run(terminal: Terminal.new, clock: Runtime::MONOTONIC)
+      Runtime.new(self, clock: clock).run(terminal)
+      self
+    end
+
+    # For the runtime; not part of the app's vocabulary.
+    def kudamono = @kudamono ||= Context.new(self.class.defaults)
+  end
+
+  # Defines an app class from a block of class words.
+  def self.app(&block) = Class.new(App, &block)
+
+  def self.run(&block) = app(&block).run
+end
