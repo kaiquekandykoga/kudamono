@@ -14,6 +14,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `app` and `deliver` on the testing screen, to test posts without threads.
 - `on(:paste) { |text| }`, for pasted text that no input took, and `paste` on the
   testing screen.
+- `examples/output.rb`, which shows the output of a command as it arrives.
 
 ### Changed
 

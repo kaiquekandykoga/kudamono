@@ -55,6 +55,7 @@ More in `examples/`, run with `ruby -Ilib examples/todo.rb`:
 | `signup.rb`    | A form: inputs aligned by a grid, buttons, moving focus       |
 | `todo.rb`      | A selectable, scrolling list made of labels                   |
 | `dashboard.rb` | Panels, progress bars, a table and a timer                    |
+| `output.rb`    | The output of a command as it arrives: `post`, `screen` and `on(:paste)` |
 
 ## Reference
 

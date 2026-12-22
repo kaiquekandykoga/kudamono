@@ -115,20 +115,25 @@ class TerminalTest < Test::Unit::TestCase
 
   test "the wake-up pipe is closed when open ends, and wake then does nothing" do
     pipe = nil
-    original = IO.method(:pipe)
-    IO.define_singleton_method(:pipe) { pipe = original.call }
-    begin
-      @terminal.open { @terminal.wake }
-      assert_true pipe.all?(&:closed?)
-      assert_nil @terminal.wake
-      assert_nil @terminal.read(0)
+    grab = -> { pipe = %i[@wakes @waker].map { |name| @terminal.instance_variable_get(name) } }
 
-      assert_raise(RuntimeError) { @terminal.open { raise "boom" } }
-      assert_true pipe.all?(&:closed?)
-      assert_nil @terminal.wake
-    ensure
-      IO.define_singleton_method(:pipe, original)
+    @terminal.open do
+      grab.call
+      @terminal.wake
     end
+    assert_true pipe.all?(&:closed?)
+    assert_nil @terminal.wake
+    assert_nil @terminal.read(0)
+
+    assert_raise(RuntimeError) do
+      @terminal.open do
+        grab.call
+        raise "boom"
+      end
+    end
+    assert_true pipe.all?(&:closed?)
+    assert_nil @terminal.wake
+    assert_nil @terminal.read(0)
   end
 
   # Another thread can take the pipe just before `open` closes it.

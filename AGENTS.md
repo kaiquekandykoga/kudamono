@@ -66,10 +66,15 @@ gem build kudamono.gemspec                       # check packaging
 
 ```
 key bytes -> Terminal -> Keys -> App (focused widget -> bindings -> defaults)
-                                  | mutates State
-                                  v
+other threads -> post { } -> App   | both mutate State
+                                   v
               view block -> widget tree -> Canvas -> diff -> Terminal
 ```
 
-The view is rebuilt from state after every event. Widgets are short-lived; anything
-that must persist lives in `State` or in the app's per-widget memory.
+`post` queues a block and wakes `Terminal#read` through a pipe. The app's own thread
+runs it, so state only changes on that thread. Each step of `Runtime` goes in this
+order: size, keys, posts, timers, paint.
+
+The view is rebuilt from state after every event, and when the size changes. Widgets
+are short-lived; anything that must persist lives in `State` or in the app's
+per-widget memory.

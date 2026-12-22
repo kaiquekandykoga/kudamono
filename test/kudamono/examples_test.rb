@@ -5,6 +5,7 @@ require_relative "../../examples/counter"
 require_relative "../../examples/todo"
 require_relative "../../examples/dashboard"
 require_relative "../../examples/signup"
+require_relative "../../examples/output"
 
 class ExamplesTest < AppTestCase
   test "counter counts up and down and quits" do
@@ -118,5 +119,60 @@ class ExamplesTest < AppTestCase
     assert_include screen.to_s, "q: quit"
     screen.press("q")
     assert_false screen.running?
+  end
+
+  test "output shows the lines posted to it" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.post { state.lines << "hello" << "world" }
+    screen.deliver
+    assert_match(/│hello +│\n│world +│/, screen.to_s)
+    assert_include screen.to_s, "running · q to quit"
+  end
+
+  test "output shows the last lines that fit, also after a resize" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.post { state.lines.concat((1..9).map { |n| "line #{n}" }) }
+    screen.deliver
+    shown = -> { screen.to_s.scan(/line (\d)/).flatten.map(&:to_i) }
+    assert_equal [7, 8, 9], shown.call
+    screen.resize(30, 9)
+    assert_equal [4, 5, 6, 7, 8, 9], shown.call
+    screen.resize(30, 4)
+    assert_equal [9], shown.call
+    screen.resize(30, 2)
+    assert_equal [], shown.call
+  end
+
+  test "output notes the size of a paste, and a q in it does not quit" do
+    screen = start(Output, width: 30, height: 6)
+    screen.paste("quit")
+    assert_include screen.to_s, "pasted 4 characters"
+    assert_true screen.running?
+  end
+
+  test "output quits with q or esc" do
+    ["q", :esc].each do |key|
+      screen = start(Output, width: 30, height: 6)
+      screen.press(key)
+      assert_false screen.running?
+    end
+  end
+
+  test "output notes a command it cannot start" do
+    screen = start(Output, width: 80, height: 6)
+    screen.app.follow("kudamono-no-such-command")
+    assert_equal "No such file or directory - kudamono-no-such-command", screen.state.note
+  end
+
+  test "output has nothing to stop before it follows a command" do
+    screen = start(Output, width: 30, height: 6)
+    assert_nothing_raised { screen.app.stop }
+  end
+
+  test "output keeps the newest line when the note is too long for one row" do
+    screen = start(Output, width: 18, height: 6)
+    screen.app.post { state.lines << "a" << "b" << "c" }
+    screen.deliver
+    assert_match(/│a +│\n│b +│\n│c +│/, screen.to_s)
   end
 end

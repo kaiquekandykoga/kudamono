@@ -135,4 +135,15 @@ class IntegrationTest < Test::Unit::TestCase
       assert_restored(status: 0)
     end
   end
+
+  test "the output example paints everything again on ctrl+l" do
+    command = ["sh", "-c", "echo hello; sleep 1000"]
+    session(RbConfig.ruby, "-w", "examples/output.rb", *command) do |writer|
+      expect(/hello/)
+      writer.write("\f")
+      expect(/\e\[2J.*hello/m)
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
 end

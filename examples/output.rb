@@ -1,0 +1,50 @@
+# frozen_string_literal: true
+
+require_relative "../lib/kudamono"
+require "open3"
+
+Output = Kudamono.app do
+  title "Output"
+  state lines: [], note: "running"
+
+  on("q", :esc) { quit }
+  on(:ctrl_l) { redraw }
+  on(:paste) { |text| state.note = "pasted #{text.size} characters" }
+
+  view do
+    vertical title: "Output", grow: 1 do
+      state.lines.last([screen.height - 3, 0].max).each { |line| label line, wrap: false }
+    end
+    label "#{state.note} · q to quit", dim: true, wrap: false
+  end
+
+  # Runs the command in its own process group, so `stop` reaches its children too.
+  def follow(*command)
+    input, output, @process = Open3.popen2e(*command, pgroup: true)
+    input.close
+    Thread.new do
+      output.each_line(chomp: true) { |line| post { state.lines << line } }
+      status = @process.value
+      post { state.note = status.exited? ? "exited with #{status.exitstatus}" : "killed by signal #{status.termsig}" }
+    end
+  rescue SystemCallError => error
+    state.note = error.message
+  end
+
+  def stop
+    Process.kill(:TERM, -@process.pid) if @process&.alive?
+  rescue Errno::ESRCH
+    # It ended in the meantime.
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  app = Output.new
+  command = ARGV.empty? ? ["sh", "-c", "while true; do date; sleep 1; done"] : ARGV
+  app.follow(*command)
+  begin
+    app.run
+  ensure
+    app.stop
+  end
+end
