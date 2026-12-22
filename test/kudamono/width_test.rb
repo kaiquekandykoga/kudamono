@@ -261,4 +261,94 @@ class WidthTest < Test::Unit::TestCase
     canvas.write(0, 0, "a\u06DDb")
     assert_include canvas.to_s, "a\u06DDb"
   end
+
+  test "US-ASCII with high bytes is read as UTF-8, as command output is under LANG=C" do
+    text = "caf\xC3\xA9".dup.force_encoding(Encoding::US_ASCII)
+    assert_equal "café", W.clean(text)
+    assert_equal Encoding::US_ASCII, text.encoding
+  end
+
+  test "clean never raises, whatever the encoding" do
+    Encoding.list.each do |encoding|
+      text = "a\xC3\xA9\xFF\e[31m".dup.force_encoding(encoding)
+      assert_nothing_raised(encoding.name) { assert_true W.clean(text).valid_encoding? }
+    end
+    assert_equal "é\uFFFD", W.clean("é\xFF".dup.force_encoding("UTF-7"))
+  end
+
+  test "vertical tabs, form feeds and next lines break lines" do
+    assert_equal "a\nb\nc\nd", W.clean("a\vb\fc\u0085d")
+  end
+
+  test "overstruck text, as man prints to a pipe, is read once" do
+    assert_equal "NAM x", W.clean("N\bNA\bAM\bM _\bx")
+    assert_equal "x", W.clean("_\bx\bx")
+    assert_equal "é世", W.clean("é\bé_\b世")
+    ["a\b", "a\b ", "a \b"].each { |text| assert_equal text.delete("\b"), W.clean(text), text.dump }
+    assert_equal "a\nb", W.clean("a\n\bb")
+    assert_equal "ab", W.clean("a\e\bb")
+    assert_equal "xy", W.clean("\e[1m\bx\e[m\by")
+  end
+
+  test "clean stays quick on backspaces" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["a\b", "\b", "a", "\u009D\b"].each { |part| W.clean("#{part * 50_000}\b") }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
+  test "the last line of a paragraph keeps the trailing spaces that fit" do
+    assert_equal ["x   "], W.wrap("x   ", 5)
+    assert_equal ["ab ", "  "], W.wrap("ab \n  ", 3)
+    assert_equal ["ab", "cd "], W.wrap("ab cd ", 3)
+  end
+
+  test "wrap breaks at Unicode spaces, which are treated as spaces" do
+    assert_equal ["ab", "cd"], W.wrap("ab\u2003cd", 4)
+    assert_equal ["日本", "日本"], W.wrap("日本\u3000日本", 5)
+    assert_equal ["a\u2003b"], W.wrap("a\u2003b", 3)
+    assert_equal ["ab", "c"], W.wrap("ab\u2003\u2003c", 3)
+    assert_equal ["ab"], W.wrap("\u2003\u2003\u2003ab", 2)
+    ["\u1680", "\u2000", "\u2006", "\u2008", "\u200A", "\u205F"].each do |space|
+      assert_equal ["ab", "cd"], W.wrap("ab#{space}cd", 3), space.dump
+    end
+  end
+
+  test "wrap does not break at no-break spaces" do
+    ["\u00A0", "\u2007", "\u202F"].each do |space|
+      assert_equal ["a", "b#{space}c"], W.wrap("a b#{space}c", 3), space.dump
+    end
+  end
+
+  test "wrap stays quick on long runs of spaces" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    W.wrap("#{" \u2003" * 50_000}a b", 200_000)
+    W.wrap("a#{" " * 100_000}b c", 200_000)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
+  test "a zero width space is a place to break" do
+    assert_equal ["ab\u200b", "cd"], W.wrap("ab\u200bcd", 3)
+    assert_equal ["ab\u200bcd"], W.wrap("ab\u200bcd", 4)
+  end
+
+  test "the later Hangul vowels and finals have no width" do
+    (0xD7B0..0xD7FB).each { |code| assert_equal 0, W.of(code.chr(Encoding::UTF_8)), code.to_s(16) }
+  end
+
+  test "circled numbers on black squares, of ambiguous width, take one column" do
+    (0x3248..0x324F).each { |code| assert_equal 1, W.of(code.chr(Encoding::UTF_8)), code.to_s(16) }
+    assert_equal [2, 2], [W.of("\u3247"), W.of("\u3250")]
+  end
+
+  test "emoji newer than the Unicode tables of the oldest Ruby are wide" do
+    [0x1F6D8, *0x1FA89..0x1FA8A, *0x1FA8E..0x1FA8F, 0x1FABE, 0x1FAC6, 0x1FAC8, 0x1FACD, 0x1FADC, 0x1FADF,
+     *0x1FAE9..0x1FAEA, 0x1FAEF].each { |code| assert_equal 2, W.of(code.chr(Encoding::UTF_8)), code.to_s(16) }
+  end
+
+  test "wrap stays quick on long unspaced text and wide lines" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal ["日" * 4_000], W.wrap("日" * 4_000, 8_000)
+    assert_equal 1, W.wrap("日\u200b" * 4_000, 8_000).size
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
 end

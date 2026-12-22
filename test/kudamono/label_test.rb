@@ -139,4 +139,29 @@ class LabelTest < WidgetTestCase
     assert_equal [["abc", style(fg: :red)]], runs(label(text), 3)
     assert_equal Kudamono::Width.clean(text), Kudamono::Ansi.parse(text).map(&:first).join
   end
+
+  test "8-bit SGR sequences colour a label" do
+    assert_equal [["red", style(fg: :red)], [".", style]], runs(label("\u009B31mred\u009B0m."), 4)
+  end
+
+  test "a coloured bar of spaces is drawn when wrapped" do
+    assert_equal [["x", style], ["   ", style(bg: :red)], [" ", style]], runs(label("x\e[41m   \e[0m"), 5)
+  end
+
+  test "a coloured label that breaks at a Unicode space keeps its colours" do
+    node = label("\e[31mab\u2003\e[32mcd")
+    assert_equal [["ab", style(fg: :red)], ["  ", style]], runs(node, 4, 2, 0)
+    assert_equal [["cd", style(fg: :green)], ["  ", style]], runs(node, 4, 2, 1)
+  end
+
+  test "a reverse from the text flips the label's own reverse" do
+    assert_equal [["a", style(reverse: true)], ["b", style], ["c", style(reverse: true)]],
+                 runs(label("a\e[7mb\e[0mc", reverse: true), 3)
+    assert_equal [["a", style], ["b", style(reverse: true)]], runs(label("a\e[7mb"), 2)
+  end
+
+  test "a nil align is the default, left" do
+    assert_equal ["ab"], lines(label("ab", align: nil), 4, 1)
+    assert_raise(ArgumentError) { label("ab", align: false) }
+  end
 end

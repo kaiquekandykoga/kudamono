@@ -42,10 +42,12 @@ module Kudamono
       end
     end
 
-    # `equal?` first: a NaN that stays is not equal to itself.
+    # `equal?` first: a NaN that stays is not equal to itself. A difference is
+    # confirmed with a copy, as a set or hash changed inside keeps stale hashes.
     def changed?(name)
       value = @context.state[name]
-      !value.equal?(@seen[name]) && value != @seen[name]
+      seen = @seen[name]
+      !value.equal?(seen) && value != seen && State.copy(value) != seen
     end
 
     def copy_of(name) = State.copy(@context.state[name])

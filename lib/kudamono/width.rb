@@ -6,12 +6,16 @@ module Kudamono
     # East Asian Wide and Fullwidth blocks; emoji come from the Unicode property.
     WIDE = [
       0x1100..0x115F, 0x2329..0x232A, 0x2630..0x2637, 0x268A..0x268F, 0x2E80..0x303E,
-      0x3041..0x33FF, 0x3400..0x9FFF, 0xA000..0xA4CF, 0xA960..0xA97F, 0xAC00..0xD7A3, 0xF900..0xFAFF, 0xFE10..0xFE19,
+      0x3041..0x3247, 0x3250..0x33FF, 0x3400..0x9FFF, 0xA000..0xA4CF, 0xA960..0xA97F, 0xAC00..0xD7A3, 0xF900..0xFAFF, 0xFE10..0xFE19,
       0xFE30..0xFE6F, 0xFF00..0xFF60, 0xFFE0..0xFFE6, 0x16FE0..0x18D1E, 0x18D80..0x18DF2,
-      0x1AFF0..0x1B2FF, 0x1D300..0x1D356, 0x1D360..0x1D376, 0x1F200..0x1F2FF, 0x20000..0x2FFFD, 0x30000..0x3FFFD
+      0x1AFF0..0x1B2FF, 0x1D300..0x1D356, 0x1D360..0x1D376, 0x1F200..0x1F2FF,
+      # Emoji too new for the Unicode tables of the oldest supported Ruby.
+      0x1F6D8..0x1F6D8, 0x1FA89..0x1FA8A, 0x1FA8E..0x1FA8F, 0x1FABE..0x1FABE, 0x1FAC6..0x1FAC6, 0x1FAC8..0x1FAC8,
+      0x1FACD..0x1FACD, 0x1FADC..0x1FADC, 0x1FADF..0x1FADF, 0x1FAE9..0x1FAEA, 0x1FAEF..0x1FAEF,
+      0x20000..0x2FFFD, 0x30000..0x3FFFD
     ].freeze
     # Not the format characters that are drawn, such as the Arabic number sign.
-    ZERO = /[[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF]&&[^\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]]/
+    ZERO = /[[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF\uD7B0-\uD7FB]&&[^\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]]/
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
     UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
@@ -30,9 +34,22 @@ module Kudamono
       "(?:\\e[PX^_]|[\\u0090\\u0098\\u009E\\u009F])[^#{BODY}]*(?:\\e\\\\|\\u009C)",
       "\\e(?:[ -/]+[0-~]|[0-OQ-WYZ\\\\`-~])"
     ].join("|"))
+    CONTROLS = "\\u0000-\\u001F\\u007F-\\u009F"
+    # A character that a backspace and another one print over, for bold or underline. A
+    # sequence is matched first, so that its last byte is not taken for such a character.
+    OVERSTRUCK = Regexp.new("(#{SEQUENCE.source})|[^#{CONTROLS}]\\u0008(?=[^ #{CONTROLS}])")
+    private_constant :CONTROLS, :OVERSTRUCK
     # Characters that are each their own cluster and one column wide: Latin, Greek,
     # Cyrillic, punctuation, arrows, maths, box drawing and blocks.
     NARROW = /\A[\n\x20-\x7E\u00A0-\u00AC\u00AE-\u02FF\u0370-\u0482\u048A-\u052F\u1E00-\u1FFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2190-\u22FF\u2500-\u25FC]*\z/
+    # Spaces a line can break at: all of Unicode's except the no-break ones.
+    SPACE = " \\u1680\\u2000-\\u2006\\u2008-\\u200A\\u205F\\u3000"
+    # Words also end at a zero width space, which is there to allow a break.
+    TOKENS = /[#{SPACE}]+|[^#{SPACE}\u200B]*\u200B|[^#{SPACE}\u200B]+/
+    BLANK = /\A[#{SPACE}]*\z/
+    # The lookbehind keeps it linear: only the start of a run of spaces is tried.
+    TRAILING = /(?<![#{SPACE}])[#{SPACE}]+\z/
+    private_constant :SPACE, :TOKENS, :BLANK, :TRAILING
     # Widths of clusters longer than one byte, which are slow to work out.
     WIDTHS = {}
     MAX_CACHED_WIDTHS = 4096
@@ -94,13 +111,17 @@ module Kudamono
 
     def decode(value)
       text = value.to_s
-      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
-      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+      text = text.dup.force_encoding(Encoding::UTF_8) if [Encoding::BINARY, Encoding::US_ASCII].include?(text.encoding)
+      overprint(text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub)
+    rescue Encoding::ConverterNotFoundError
+      overprint(text.dup.force_encoding(Encoding::UTF_8).scrub)
     end
+
+    def overprint(text) = text.include?("\b") ? text.gsub(OVERSTRUCK) { $1 } : text
 
     # Decoded text without control characters.
     def printable(text)
-      text.tr("\t\u2028\u2029", " \n\n").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/, "")
+      text.tr("\t\v\f\u0085\u2028\u2029", " \n\n\n\n\n").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/, "")
     end
 
     def truncate(string, columns)
@@ -121,31 +142,40 @@ module Kudamono
     def wrap_line(line, columns)
       lines = []
       current = +""
+      used = 0 # columns of current, kept as measuring it again for each word is quadratic
       broken = false # by spaces that did not fit, once a word follows
-      line.scan(/ +|[^ ]+/) do |token|
+      line.scan(TOKENS) do |token|
+        size = of(token)
         # An invisible word stays where it is, even after a break.
-        if (!broken || of(token).zero?) && of(current) + of(token) <= columns
+        if (!broken || size.zero?) && used + size <= columns
           current << token
-        elsif token.start_with?(" ")
-          broken = !current.strip.empty?
+          used += size
+        elsif token.match?(BLANK)
+          broken = !current.match?(BLANK)
         else
-          lines << current.rstrip unless current.strip.empty?
+          lines << current.sub(TRAILING, "") unless current.match?(BLANK)
           *full, current = chop(token, columns)
           lines.concat(full)
+          used = of(current)
           broken = false
         end
       end
-      lines << current.rstrip
+      lines << current
     end
 
     # Cuts a single word into pieces that fit; clusters wider than a line are dropped.
     def chop(word, columns)
+      used = 0
       word.each_grapheme_cluster.with_object([+""]) do |cluster, pieces|
         size = of_cluster(cluster)
         next if size > columns
 
-        pieces << +"" if of(pieces.last) + size > columns
+        if used + size > columns
+          pieces << +""
+          used = 0
+        end
         pieces.last << cluster
+        used += size
       end
     end
   end

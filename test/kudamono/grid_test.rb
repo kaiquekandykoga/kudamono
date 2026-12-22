@@ -112,4 +112,20 @@ class GridTest < WidgetTestCase
     inner = tree(W::Vertical.new(scroll_to: 9), *(0..9).map { |i| label("i#{i}") })
     assert_equal %w[i8 i9], lines(tree(W::Grid.new(columns: 1), inner), 2, 2)
   end
+
+  test "nil column_gap and row_gap mean the gap" do
+    node = grid("a", "b", "c", "d", columns: [:auto, :auto], gap: 1, column_gap: nil, row_gap: nil)
+    assert_equal ["a b", "", "c d"], lines(node, 5, 3)
+    assert_equal ["ab"], lines(grid("a", "b", columns: [:auto, :auto], gap: nil), 2, 1)
+  end
+
+  test "fractional column and row gaps are rounded down" do
+    node = grid("a", "b", "c", "d", "e", "f", columns: [:auto, :auto], column_gap: 1.5, row_gap: 1.5)
+    assert_equal ["a b", "", "c d", "", "e f"], lines(node, 3, 5)
+    assert_equal [3, 5], [node.natural_width(9), node.natural_height(3)]
+  end
+
+  test "rows: nil means no listed rows" do
+    assert_equal %w[a b], lines(grid("a", "b", columns: 1, rows: nil), 1, 2)
+  end
 end

@@ -26,12 +26,12 @@ module Kudamono
       # Sends text the way a terminal would, one key per character.
       def type(text)
         parser = Keys.new
-        press(*parser.feed(text), *parser.flush)
+        press(*parser.feed(utf8(text)), *parser.flush)
       end
 
       # Sends text the way a terminal pastes it, which never includes the end marker.
       def paste(text)
-        text = text.b
+        text = utf8(text).b
         nil while text.gsub!(Keys::PASTE_END, "")
         type("#{Keys::PASTE_START}#{text}#{Keys::PASTE_END}")
       end
@@ -65,6 +65,13 @@ module Kudamono
       def running? = @runtime.running?
 
       private
+
+      # The parser reads UTF-8, as a terminal sends it; BINARY is raw bytes already.
+      def utf8(text)
+        return text if [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY].include?(text.encoding)
+
+        text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+      end
 
       def render
         @canvas = @runtime.canvas

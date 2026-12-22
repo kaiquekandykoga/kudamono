@@ -281,4 +281,57 @@ class KeysTest < Test::Unit::TestCase
   test "modifiers before a keypad final give no character" do
     assert_equal [:alt_O, "2", "p"], feed("\eO2p")
   end
+
+  test "a late cursor position report is no f3" do
+    assert_equal [], feed("\e[24;80R\e[2;1R")
+    assert_equal %i[f3 f3 f3], feed("\e[R\e[1;5R\e[1;80R")
+    assert_equal [:esc], feed("\e\e[24;80R")
+  end
+
+  test "an X10 mouse report is dropped with its three bytes" do
+    assert_equal ["a"], feed("\e[M !!a")
+    assert_equal ["a"], feed("\e[M\e\r\xFFa".b)
+    assert_equal ["1"], feed("\e[1M1")
+    assert_equal [:esc], feed("\e\e[M !!")
+  end
+
+  test "an X10 mouse report may arrive in pieces, and flush drops an unfinished one" do
+    ["\e[M", " ", "!"].each do |part|
+      assert_equal [], feed(part)
+      assert_true keys.pending_escape?
+    end
+    assert_equal ["a"], feed("!a")
+    feed("\e[M ")
+    assert_equal [], keys.flush
+    assert_equal ["a"], feed("a")
+  end
+
+  test "an overlong sequence split over feeds types none of its tail" do
+    assert_equal [], feed("\e[#{"1;" * 20}")
+    assert_true keys.pending_escape?
+    assert_equal ["z"], feed("1;2mz")
+    feed("\e[#{"1;" * 20}")
+    assert_equal [], keys.flush
+    assert_equal ["a"], feed("a")
+  end
+
+  test "alt bracket is a key when another key follows in the same read" do
+    assert_equal [:"alt_[", :enter], feed("\e[\r")
+    assert_equal [:"alt_[", "é"], feed("\e[é")
+    assert_equal [:"alt_[", :up], feed("\e[\e[A")
+    assert_equal [:esc, :"alt_[", :enter], feed("\e\e[\r")
+  end
+
+  test "the keypad's tab in application mode is tab" do
+    assert_equal %i[tab tab], feed("\eOI\e\eOI")
+  end
+
+  test "st's delete key, a CSI P without parameters, is delete and not f1" do
+    assert_equal %i[delete delete f1 f1], feed("\e[P\e\e[P\e[1;2P\eOP")
+  end
+
+  test "st's insert key is insert, and other h finals are ignored" do
+    assert_equal %i[insert insert], feed("\e[4h\e\e[4h")
+    assert_equal ["a"], feed("\e[h\e[2h\e[?4h\e[4;1ha")
+  end
 end

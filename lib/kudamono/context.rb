@@ -7,14 +7,34 @@ module Kudamono
   # Everything an app instance has to remember. Kept in one object so that
   # the only private name an app can clash with is `kudamono`.
   class Context
+    # What a symbol block is called on. A Symbol proc has no API for its name,
+    # so this learns it by being called, and may then call a private method.
+    class Forwarder < BasicObject
+      def initialize(target, args)
+        @target = target
+        @args = args
+      end
+
+      def method_missing(name) = @target.__send__(name, *@args.take(required(name)))
+
+      private
+
+      # Only what the method can't do without, so that one that needs nothing
+      # gets nothing. Asked through Kernel, as the app may have its own `method`.
+      def required(name)
+        parameters = ::Kernel.instance_method(:method).bind_call(@target, name).parameters
+        parameters.count { |kind, _| kind == :req }
+      rescue ::NameError
+        0
+      end
+    end
+
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
     # `covered` holds the keys that had focus before a layer covered them, newest last.
-    attr_reader :state, :blurred, :posts, :covered
-    attr_accessor :focus, :quit, :redraw
-    # The focus from before the requests that haven't been settled yet.
-    attr_reader :previous_focus
+    attr_reader :state, :posts, :covered
+    attr_accessor :focus, :blurred, :quit, :redraw
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
 
@@ -24,7 +44,7 @@ module Kudamono
       @blurred = false
       @covered = []
       @quit = false
-      @ran = false
+      @over = false
       @redraw = false
       @posts = Queue.new
       @wake = nil
@@ -36,7 +56,8 @@ module Kudamono
 
     # May be called from any thread and from signal handlers, so it takes no lock.
     def post(block)
-      return if @quit
+      # Nothing would run it, so it would only pile up.
+      return if @quit || @over
 
       @posts << block
       # Read once: the runtime may clear it from another thread.
@@ -46,15 +67,16 @@ module Kudamono
     end
 
     def finish_run
-      @ran = true
+      @over = true
     end
 
     # Undoes the quit that ended an earlier run; one made before the first run holds.
     def restart
-      return unless @ran && @quit
-
-      @posts.clear
-      @quit = false
+      if @over && @quit
+        @posts.clear
+        @quit = false
+      end
+      @over = false
     end
 
     def screen = @screen || raise(Error, "the screen size isn't known until the app runs")
@@ -62,20 +84,32 @@ module Kudamono
     # Runs an app block with the app as self. A symbol block such as `&:quit`
     # would go to the first argument, so it names a method of the app instead.
     def run_block(app, block, *args)
-      return block.call(app) if symbol_block?(block)
+      return block.call(Forwarder.new(app, args)) if symbol_block?(block)
 
-      app.instance_exec(*args, &block)
+      app.instance_exec(*fitting(block, args), &block)
+    end
+
+    # The key of the widget called `name`.
+    def key_for(name)
+      return name.to_sym if name.respond_to?(:to_sym)
+
+      name.to_s.to_sym unless name.nil?
     end
 
     # Focuses the widget with that key; nil removes focus.
     def focus_on(key)
-      @previous_focus ||= @focus
+      @previous ||= [@focus, @blurred]
       @focus = key
       @blurred = key.nil?
     end
 
+    # The focus from before the requests that haven't been settled yet.
+    def previous_focus = @previous&.first
+
+    def previously_blurred? = @previous&.last
+
     def settle_focus
-      @previous_focus = nil
+      @previous = nil
     end
 
     def anonymous_key(site) = Anonymous.new(site, @occurrences[site] += 1)
@@ -97,11 +131,12 @@ module Kudamono
       node
     end
 
-    def nest(node)
+    def nest(app, node, &block)
       add(node)
       @containers.push(node)
       begin
-        yield if block_given?
+        # A symbol block has nothing to be yielded to.
+        symbol_block?(block) ? run_block(app, block) : yield if block
       ensure
         @containers.pop
       end
@@ -118,6 +153,14 @@ module Kudamono
     def forget_unused = @memory.select! { |key, _| @used.include?(key) }
 
     private
+
+    # A lambda is as strict as a method, so it only gets as many as it can take.
+    def fitting(block, args)
+      return args unless block.lambda?
+
+      kinds = block.parameters.map(&:first)
+      kinds.include?(:rest) ? args : args.take(kinds.count { |kind| %i[req opt].include?(kind) })
+    end
 
     # What `&:name` makes, unlike any block written out or taken from a method.
     def symbol_block?(block) = block.lambda? && block.source_location.nil? && block.arity == -2

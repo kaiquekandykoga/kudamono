@@ -224,4 +224,24 @@ class ExamplesTest < AppTestCase
     screen.press(:esc)
     assert_false screen.running?
   end
+
+  test "todo counts a single item in the singular" do
+    screen = start(Todo, width: 40, height: 10)
+    assert_match(/^1 item +up/, screen.to_s)
+  end
+
+  test "output notes a paste of one character in the singular" do
+    screen = start(Output, width: 40, height: 6)
+    screen.paste("q")
+    assert_include screen.to_s, "pasted 1 character ·"
+  end
+
+  test "output keeps the newest line in sight when a line takes several rows" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.post { state.lines << "a\u2028b\u2028c" << "d" << "last" }
+    screen.deliver
+    assert_match(/│d +│\n│last +│/, screen.to_s)
+    assert_include screen.to_s, "Output"
+    assert_include screen.to_s, "running · q to quit"
+  end
 end

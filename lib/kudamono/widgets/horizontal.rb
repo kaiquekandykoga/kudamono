@@ -9,17 +9,12 @@ module Kudamono
       private
 
       def inner_width(max)
-        naturals = children.map { |child| child.natural_width(max) }
-        plain = naturals.sum + gaps
-        [[shared_width(naturals) + gaps, max].min, plain].max
-      end
-
-      # The width at which each growing child's share holds all of its content.
-      def shared_width(naturals)
-        weights = children.map { |child| child.width || !child.grow.positive? ? 0 : child.grow.rationalize }
-        sum = weights.sum
-        needed = naturals.zip(weights).filter_map { |natural, w| (natural * sum / w).ceil if w.positive? }
-        naturals.zip(weights).sum { |natural, w| w.positive? ? 0 : natural } + (needed.max || 0)
+        naturals = children.map do |child|
+          width = child.natural_width(max)
+          width.finite? ? width : max
+        end
+        # Sharing never asks for more than there is, unlike the children themselves.
+        [[shared_size(naturals, :width) + gaps, max].min, naturals.sum + gaps].max
       end
 
       def inner_height(width)

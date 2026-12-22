@@ -15,12 +15,12 @@ module Kudamono
 
       def initialize(gap: 0, border: nil, title: nil, padding: 0, **options)
         super(**options)
-        @gap = gap
+        @gap = spacing(gap)
         border ||= :single if title
-        title &&= Width.clean(title).tr("\n", " ")
-        @title = title unless title&.empty?
+        text = Width.clean(title || "").tr("\n", " ")
+        @title = text unless Width.of(text).zero?
         @border = border && BORDERS.fetch(border) { raise ArgumentError, "unknown border #{border.inspect}" }.chars
-        @inset = padding + (@border ? 1 : 0)
+        @inset = spacing(padding) + (@border ? 1 : 0)
         @children = []
       end
 
@@ -37,6 +37,9 @@ module Kudamono
       def focusables = children.flat_map(&:focusables)
 
       private
+
+      # Cells of gap or padding; none given is none.
+      def spacing(size) = size ? cells(size) : 0
 
       def frame = @inset * 2
 
@@ -65,10 +68,34 @@ module Kudamono
         distribute(sizes, growing, total - gaps)
       end
 
+      # Weights as exact numbers, so that float ones never lose a cell. Endless
+      # ones leave nothing for the others.
+      def exact(weights)
+        endless = weights.map { |weight| weight.positive? && !weight.finite? ? 1 : 0 }
+        return endless if endless.sum.positive?
+
+        # rationalize turns 0.1 into 1/10, but BigDecimal has only to_r.
+        weights.map do |weight|
+          next 0 unless weight.positive?
+
+          weight.respond_to?(:rationalize) ? weight.rationalize : weight.to_r
+        end
+      end
+
+      # The size at which each growing child's share holds all of its content, or
+      # what the children take side by side if that is more. A child with its own
+      # size (`own`) does not grow.
+      def shared_size(naturals, own)
+        weights = exact(children.map { |child| child.public_send(own) ? 0 : child.grow })
+        sum = weights.sum
+        growing, rigid = naturals.zip(weights).partition { |_, weight| weight.positive? }
+        needed = growing.map { |natural, weight| natural.finite? ? (natural * sum / weight).ceil : natural }
+        [rigid.sum(&:first) + (needed.max || 0), naturals.sum].max
+      end
+
       # Adds what is left of `total` to the sizes in proportion to their weights.
-      # Rationals keep float weights from losing a cell.
       def distribute(sizes, weights, total)
-        weights = weights.map { |weight| weight.positive? ? weight.rationalize : 0 }
+        weights = exact(weights)
         sum = weights.sum
         leftover = total - sizes.sum
         return sizes unless sum.positive? && leftover.positive?
@@ -107,7 +134,7 @@ module Kudamono
         bottom = rect.y + rect.height - 1
         line = across * [rect.width - 2, 0].max
         canvas.write(rect.x, rect.y, "#{top_left}#{line}#{top_right}", style)
-        (rect.y + 1...bottom).each do |row|
+        visible_rows(canvas, rect.y + 1, bottom).each do |row|
           canvas.write(rect.x, row, down, style)
           canvas.write(right, row, down, style)
         end
@@ -118,7 +145,8 @@ module Kudamono
       def draw_title(canvas, rect)
         return unless @title && rect.width > 4
 
-        canvas.write(rect.x + 1, rect.y, " #{Width.truncate(@title, rect.width - 4)} ", style)
+        text = Width.truncate(@title, rect.width - 4)
+        canvas.write(rect.x + 1, rect.y, " #{text} ", style) unless Width.of(text).zero?
       end
     end
   end

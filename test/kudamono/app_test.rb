@@ -618,4 +618,142 @@ class AppTest < AppTestCase
     end
     assert_equal "drawn", screen.to_s.strip
   end
+
+  test "a focus on a missing name leaves a blur as it was" do
+    screen = start do
+      state a: ""
+      on(:f1) { focus nil }
+      on(:f2) { focus :nope }
+      view do
+        input :a
+        label focused?(nil) ? "blurred" : "focused"
+      end
+    end
+    screen.press(:f1, :f2, "x")
+    assert_true screen.app.focused?(nil)
+    assert_equal ["", "blurred"], [screen.state.a, screen.to_s.split("\n").last.rstrip]
+  end
+
+  test "an unmet focus request in a fresh app ends at the first widget" do
+    app = Kudamono.app do
+      state a: ""
+      def initialize
+        super
+        focus :nope
+      end
+      view { input :a }
+    end
+    assert_equal "x", start(app).press("x").state.a
+  end
+
+  test "focusing into a dialog as it opens still returns the focus when it closes" do
+    [:yes, :nope].each do |name|
+      screen = dialog_app
+      screen.app.class.on(:f4) do
+        state.open = true
+        focus name
+      end
+      screen = start(screen.app.class)
+      screen.press(:tab, :f4)
+      assert_equal [:yes], focused(screen)
+      screen.press(:f2)
+      assert_equal [:other], focused(screen), "after focus #{name.inspect}"
+    end
+  end
+
+  test "a symbol block given to a layout calls that method of the app" do
+    [:vertical, :horizontal, :grid, :overlay].each do |layout|
+      options = layout == :grid ? { columns: 1 } : {}
+      screen = start do
+        def sidebar = label("side")
+        view { send(layout, title: "x", **options, &:sidebar) }
+      end
+      assert_include screen.to_s, "side", layout.to_s
+    end
+  end
+
+  test "lambdas and method objects may take fewer arguments than a block is given" do
+    screen = start do
+      state q: "", log: []
+      def save = state.log << :save
+      def one(key, extra = :none) = state.log << [key, extra]
+      def rest(*keys) = state.log << keys
+      on("a", &-> { state.log << :a })
+      on(change: :q, &->(value) { state.log << value })
+      on("m") { nil }
+      view { input(:q, &method(:save)) }
+    end
+    screen.press(:enter, "x")
+    assert_equal [:save, "x"], screen.state.log
+
+    screen = start do
+      state log: []
+      on("a", &-> { state.log << :a })
+      on("b", &->(key, extra = :none) { state.log << [key, extra] })
+      on("c", &->(*keys) { state.log << keys })
+      view { label "" }
+    end
+    screen.press("a", "b", "c")
+    assert_equal [:a, ["b", :none], ["c"]], screen.state.log
+  end
+
+  test "a symbol block can call a private method, but not one that isn't there" do
+    screen = start do
+      state n: 0
+      on("s", &:save)
+      on("t", &:nope)
+      view { label state.n }
+
+      private
+
+      def save = state.n += 1
+    end
+    assert_equal 1, screen.press("s").state.n
+    error = assert_raise(NoMethodError) { screen.press("t") }
+    assert_equal :nope, error.name
+  end
+
+  test "a symbol block passes its method the arguments that it requires" do
+    screen = start do
+      state draft: "", log: [], n: 0
+      def add(value) = state.log << [:add, value]
+      def pick(key, extra = :none) = state.log << [key, extra]
+      def seen(value, before) = state.log << [before, value]
+      def optional(key = :none) = state.log << [:optional, key]
+      on("a", &:pick)
+      on("b", &:optional)
+      on(change: :n, &:seen)
+      on(:f1) { state.n += 1 }
+      view { input(:draft, &:add) }
+    end
+    screen.press(:enter)
+    screen.app.focus(nil)
+    screen.press(:esc, "a", "b", :f1)
+    assert_equal [[:add, ""], ["a", :none], [:optional, :none], [0, 1]], screen.state.log
+  end
+
+  test "the view does not run again after it quits on its first run" do
+    runs = 0
+    screen = start do
+      view do
+        runs += 1
+        button("x") { nil }
+        quit
+      end
+    end
+    assert_false screen.running?
+    assert_equal 1, runs
+  end
+
+  test "bindings take ranges and sets of keys, also inside arrays" do
+    screen = start do
+      state got: []
+      on("a".."c") { |key| state.got << key }
+      on(Set["d", "e"]) { |key| state.got << key }
+      on(["f", ["g".."h", Set[:up]]]) { |key| state.got << key }
+      view { label "" }
+    end
+    keys = %w[a b c d e f g h] + [:up]
+    assert_equal keys, screen.press(*keys).state.got
+  end
 end

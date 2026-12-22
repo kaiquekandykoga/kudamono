@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "widget_helper"
+require "timeout"
 
 class LayoutTest < WidgetTestCase
   test "label accepts any object, wraps and aligns" do
@@ -252,5 +253,148 @@ class LayoutTest < WidgetTestCase
 
   test "an endless size still means all of the cell" do
     assert_equal ["ab"], lines(tree(W::Vertical.new, label("ab", width: Float::INFINITY)), 2, 1)
+  end
+
+  test "title: false means no title" do
+    box = tree(W::Vertical.new(title: false), label("x"))
+    assert_equal ["x"], lines(box, 1, 1)
+  end
+
+  test "a title with nothing to show leaves the border unbroken" do
+    assert_equal ["┌───┐", "└───┘"], lines(W::Vertical.new(title: "日本"), 5, 2)
+    invisible = W::Vertical.new(title: "\u200b")
+    assert_equal ["┌────┐", "└────┘"], lines(invisible, 6, 2)
+    assert_equal 2, invisible.natural_width(20)
+  end
+
+  test "gap: nil means no gap" do
+    vertical = tree(W::Vertical.new(gap: nil), label("a"), label("b"))
+    assert_equal %w[a b], lines(vertical, 1, 2)
+    assert_equal 2, vertical.natural_height(1)
+  end
+
+  test "a fractional gap is rounded down" do
+    vertical = tree(W::Vertical.new(gap: 1.5), label("a"), label("b"), label("c"))
+    assert_equal ["a", "", "b", "", "c"], lines(vertical, 1, 5)
+    assert_equal 5, vertical.natural_height(1)
+  end
+
+  test "a negative gap counts as none" do
+    vertical = tree(W::Vertical.new(gap: -1), label("a"), label("b"))
+    assert_equal %w[a b], lines(vertical, 1, 2)
+    assert_equal 2, vertical.natural_height(1)
+  end
+
+  test "padding: nil and false mean none" do
+    [nil, false].each do |padding|
+      vertical = tree(W::Vertical.new(padding: padding), label("x"))
+      assert_equal ["x"], lines(vertical, 1, 1)
+      assert_equal 1, vertical.natural_width(9)
+    end
+  end
+
+  test "a fractional padding is rounded down" do
+    box = tree(W::Vertical.new(padding: 1.5), label("x"))
+    assert_equal ["", " x", ""], lines(box, 3, 3)
+    assert_equal [3, 3], [box.natural_width(9), box.natural_height(9)]
+  end
+
+  test "a negative padding counts as none" do
+    box = tree(W::Vertical.new(border: :single, padding: -1), label("x"))
+    assert_equal ["┌─┐", "│x│", "└─┘"], lines(box, 3, 3)
+    assert_equal [3, 3], [box.natural_width(9), box.natural_height(9)]
+  end
+
+  test "endless growing takes all the leftover, shared equally" do
+    row = tree(W::Horizontal.new, label("a", grow: Float::INFINITY), label("b", grow: 5),
+               label("c", grow: Float::INFINITY), label("d"))
+    assert_equal ["a  c   d"], lines(row, 8, 1)
+    assert_equal 4, row.natural_width(20)
+    column = tree(W::Vertical.new, label("a", grow: Float::INFINITY), label("z"))
+    assert_equal ["a", "", "z"], lines(column, 1, 3)
+    assert_equal 2, column.natural_height(1)
+  end
+
+  # A real number that has no rationalize, as BigDecimal has none.
+  class Decimal < Numeric
+    def initialize(value)
+      super()
+      @value = value
+    end
+
+    def <=>(other) = @value <=> other
+    def coerce(other) = [Decimal.new(other), self]
+    def to_r = @value
+  end
+
+  test "grow takes any real number, with or without rationalize" do
+    row = tree(W::Horizontal.new, label("a", grow: Decimal.new(3r)), label("b", grow: Decimal.new(1r)))
+    assert_equal ["a  b"], lines(row, 4, 1)
+    assert_equal 4, row.natural_width(20)
+  end
+
+  test "NaN sizes count as none" do
+    nan = 0 / 0.0
+    node = label("x", width: nan, height: nan)
+    assert_equal [0, 0], [node.width, node.height]
+    box = tree(W::Vertical.new(gap: nan, padding: nan), label("a"), label("b"))
+    assert_equal %w[a b], lines(box, 1, 2)
+    assert_equal ["b"], lines(tree(W::Horizontal.new, node, label("b")), 1, 1)
+  end
+
+  test "an endlessly high child of a scrolling vertical is as high as the visible area" do
+    tall = label("a", height: Float::INFINITY)
+    assert_equal ["a", ""], lines(tree(W::Vertical.new(scroll_to: 1), label("z"), tall), 1, 2)
+    boxed = tree(W::Vertical.new(border: :single, height: Float::INFINITY), label("x"))
+    node = tree(W::Vertical.new(scroll_to: 1), label("top"), boxed)
+    Timeout.timeout(2) { assert_equal ["┌─┐", "│x│", "└─┘"], lines(node, 3, 3) }
+  end
+
+  test "an endless height deep inside a scrolling vertical is the visible area too" do
+    [W::Vertical.new(border: :single), W::Grid.new(columns: 1, border: :single),
+     W::Overlay.new(border: :single)].each do |layout|
+      nested = tree(layout, label("x", height: Float::INFINITY))
+      node = tree(W::Vertical.new(scroll_to: 1), label("top"), nested)
+      Timeout.timeout(2) { assert_equal ["┌─┐", "│x│", "└─┘"], lines(node, 3, 3), layout.class.name }
+    end
+  end
+
+  test "a naturally measured horizontal asks for no more than max for an endless width" do
+    inner = tree(W::Horizontal.new(grow: 1), label("a", width: Float::INFINITY))
+    assert_equal 10, tree(W::Horizontal.new, inner).natural_width(10)
+    assert_equal 11, tree(W::Horizontal.new, inner, label("b")).natural_width(10)
+  end
+
+  test "a vertical is naturally high enough for what its growing children share" do
+    column = lambda do |*weights, **options|
+      children = weights.zip(["a\nb\nc", "a"]).map { |weight, text| label(text, grow: weight) }
+      tree(W::Vertical.new(**options), *children)
+    end
+    assert_equal 6, column.call(1, 1).natural_height(9)
+    assert_equal 7, column.call(1, 1, gap: 1).natural_height(9)
+    assert_equal 4, column.call(3, 1).natural_height(9)
+    assert_equal %w[a b c a], lines(tree(W::Grid.new(columns: 1), column.call(3, 1)), 1, 4)
+  end
+
+  test "growing children with their own height or nothing in them add no height" do
+    fixed = tree(W::Vertical.new, label("a\nb\nc", grow: 1), label("x", grow: 1, height: 3))
+    assert_equal 6, fixed.natural_height(9)
+    spaced = tree(W::Vertical.new, label("a"), label("", grow: 1), label("z"))
+    assert_equal 3, spaced.natural_height(9)
+    endless = tree(W::Vertical.new, tree(W::Vertical.new(grow: 1), label("x", height: Float::INFINITY)))
+    assert_equal Float::INFINITY, endless.natural_height(9)
+  end
+
+  test "a fractional scroll_to is rounded down" do
+    assert_equal scrolled(1, 2, *abcde.take(3), gap: 1), scrolled(1.5, 2, *abcde.take(3), gap: 1)
+    assert_equal %w[c d e], scrolled(Float::INFINITY, 3, *abcde)
+  end
+
+  test "painting a huge height in a scrolling vertical costs only the rows in sight" do
+    box = tree(W::Vertical.new(border: :single, height: 10**9, bg: :red), label("x"))
+    node = tree(W::Vertical.new(scroll_to: 0), box)
+    Timeout.timeout(2) { assert_equal ["┌─┐", "│x│", "│ │"], lines(node, 3, 3) }
+    below = tree(W::Vertical.new(scroll_to: 1), box, label("z"))
+    Timeout.timeout(2) { assert_equal ["│ │", "└─┘", "z"], lines(below, 3, 3) }
   end
 end

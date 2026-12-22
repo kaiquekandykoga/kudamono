@@ -300,4 +300,50 @@ class WatcherTest < AppTestCase
     end
     assert_equal 1, screen.press("a").state.n
   end
+
+  test "an element of a set changed in place is one change" do
+    screen = start do
+      state tags: Set[[1]], calls: 0
+      on(change: :tags) { state.calls += 1 }
+      on("a") { state.tags.first << 2 }
+      view { label "" }
+    end
+    screen.press("a", "x")
+    assert_equal 1, screen.state.calls
+  end
+
+  test "a key of a hash changed in place is one change" do
+    screen = start do
+      state map: { [1] => :a }, calls: 0
+      on(change: :map) { state.calls += 1 }
+      on("a") { state.map.keys.first << 2 }
+      view { label "" }
+    end
+    screen.press("a", "x")
+    assert_equal 1, screen.state.calls
+  end
+
+  test "a NaN that stays inside a data, set or hash is not a change" do
+    screen = start do
+      state box: Data.define(:x).new(x: Float::NAN), set: Set[[Float::NAN]], map: Hash.new(Float::NAN), calls: 0
+      on(change: %i[box set map]) { state.calls += 1 }
+      view { label "" }
+    end
+    assert_equal 0, screen.press("x", "y").state.calls
+  end
+
+  # Before Ruby 4.0, a set looks the other's elements up in itself, by stale hashes.
+  test "a set that looks up by its stale hashes settles too" do
+    stale = Class.new(Set) do
+      def ==(other) = size == other.size && other.all? { |item| include?(item) }
+    end
+    screen = start do
+      state tags: stale[[1]], calls: 0
+      on(change: :tags) { state.calls += 1 }
+      on("a") { state.tags.first << 2 }
+      view { label "" }
+    end
+    screen.press("a", "x")
+    assert_equal 1, screen.state.calls
+  end
 end

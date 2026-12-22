@@ -186,7 +186,7 @@ module Kudamono
       @context.settle_focus
       if focus != @context.focus
         @context.focus = focus
-        build # so that `focused?` was right while building
+        build if running? # so that `focused?` was right while building
       end
       # Not sooner: an input can be missing just from the first of two builds,
       # which ran with a focus that turned out not to be usable.
@@ -203,25 +203,29 @@ module Kudamono
     # recently covered that is uncovered again, then to where it was before a
     # request that can't be met, or else to the first one.
     def resolve_focus
+      present = @root.enum_for(:each).grep(Widgets::Focusable).map(&:key)
+      # A request for a name the view lacks leaves a blur as it was.
+      @context.blurred = true if @context.previously_blurred? && !present.include?(@context.focus)
       return if @context.blurred
 
       reachable = @focusables.map(&:key)
-      remember_covered(reachable)
+      remember_covered(present, reachable)
       current = @context.focus
       focus = reachable.include?(current) ? current : recall(reachable)
       @context.covered.reject! { |key| reachable.include?(key) }
       focus
     end
 
-    def remember_covered(reachable)
-      present = @root.enum_for(:each).grep(Widgets::Focusable).map(&:key)
+    def remember_covered(present, reachable)
       covered = @context.covered
       covered.select! { |key| present.include?(key) }
-      current = @context.focus
-      return unless present.include?(current) && !reachable.include?(current)
+      # What was focused before a request is older than what was asked for.
+      [@context.previous_focus, @context.focus].each do |key|
+        next unless present.include?(key) && !reachable.include?(key)
 
-      covered.delete(current)
-      covered << current
+        covered.delete(key)
+        covered << key
+      end
     end
 
     def recall(reachable)

@@ -64,6 +64,57 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - A `Struct` as the default of a state is copied for each app instance, and `on(change:)`
   notices when it is changed in place.
 - State may contain itself, such as a tree whose nodes link to their parents.
+- `focus` with a name that isn't in the view leaves an app without focus as it is, too.
+- Focus returns to where it was when a dialog closes, also if `focus` was called in the
+  event that opened it.
+- Buttons with symbol or method blocks keep the focus when one before them leaves the view.
+- Layouts take symbol blocks, such as `vertical(&:sidebar)`. Before, they raised an error.
+- Lambdas and methods given as blocks may take fewer arguments than they are passed.
+- Symbol blocks can call private methods of the app, and pass on the arguments that the
+  method requires, as in `input(:draft, &:add)` with `def add(value)`.
+- The view no longer runs again after it has called `quit` itself.
+- The `name:` of a button may be a number, and so may what `focus` and `focused?` take.
+- `on` takes ranges and sets of keys. Before, their blocks never ran.
+- Posts made after the terminal has gone are dropped, instead of piling up.
+- State may be called `raise`, `check!` or `define_singleton_method`.
+- A `Data` as the default of a state is copied for each app instance, and `on(change:)`
+  notices when something inside it is changed in place.
+- A state keeps the class of a default that is a kind of `Array`.
+- The elements of a set, and the keys and the default value of a hash, are copied for each
+  app instance, too.
+- Changing an element of a set or a key of a hash in place runs `on(change:)` once. Before,
+  it raised "keeps changing state".
+- `title: false` and `placeholder: false` mean none, and `gap:`, `padding:`, `align:`,
+  `valign:` and a grid's `rows:` may be `nil`, which means their default.
+- A title too narrow to show no longer leaves a hole in the border.
+- `gap:` and `padding:` are rounded down to whole cells, and negative ones count as 0.
+  Before, spacing was uneven, and children were drawn over each other or the border.
+- `grow: Float::INFINITY` takes all the space left, and `grow:` may be a `BigDecimal`.
+- A `width:` or `height:` that is not a number, such as `0 / 0.0`, counts as 0.
+- An endless `height:` inside a `vertical` with `scroll_to:` no longer freezes the app, and an
+  endless `width:` inside a growing child no longer raises an error.
+- A `vertical` with growing children asks for enough height to show them whole, for example
+  in a dialog.
+- A fractional `scroll_to:` is rounded down.
+- Output of commands in the C locale, and text in encodings that Ruby can't convert, are
+  read as UTF-8. Before, letters were replaced, or an error was raised.
+- Vertical tabs, form feeds and U+0085 start a new line. Before, they joined the lines.
+- Text that `man` prints in bold or underlined is no longer doubled.
+- The 8-bit form of colour sequences colours a `label`, too.
+- A `label` keeps coloured spaces at the end of its text, such as a bar made of them.
+- Text wraps at all Unicode spaces that allow it, and at zero width spaces.
+- Hangul Jamo Extended-B characters take no column, U+3248 to U+324F take one, and on older
+  Rubies the newest emoji take two.
+- Wrapping long text without spaces on a wide line is no longer slow.
+- Reversed text in a `label` with `reverse: true` can be told from the rest.
+- A late cursor position report is no longer read as F3, and mouse reports that another
+  program has left on no longer type text.
+- The end of a very long sequence that arrives in two pieces is no longer typed.
+- Alt+[ is no longer lost when another key follows at once.
+- Delete and Insert in the st terminal, and Tab on a keypad in application mode.
+- `Kudamono::Testing` types and pastes text in other encodings.
+- The todo example says "1 item", and the output example "1 character". The output example
+  keeps the newest line in sight when a line holds line breaks.
 
 ## [0.3.1]
 

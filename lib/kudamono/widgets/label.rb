@@ -14,8 +14,8 @@ module Kudamono
         text = content.to_s
         @content = Width.clean(text)
         # Most text is its own clean form, which a comparison tells without allocating.
-        @runs = Ansi.parse(text) if text != @content && text.b.include?("\e")
-        @align = ALIGNMENTS.fetch(align) { raise ArgumentError, "unknown align #{align.inspect}" }
+        @runs = Ansi.parse(text) if text != @content && Width.decode(text).match?(/[\e\u009B]/)
+        @align = ALIGNMENTS.fetch(align.nil? ? :left : align) { raise ArgumentError, "unknown align #{align.inspect}" }
         @wrap = wrap
       end
 
@@ -81,9 +81,14 @@ module Kudamono
         end
         runs.each do |look, same|
           piece = same.join
-          canvas.write(x, y, piece, style.with(**look))
+          canvas.write(x, y, piece, look_on_style(look))
           x += Width.of(piece)
         end
+      end
+
+      # A reverse from the text flips the label's own, or it would not be seen.
+      def look_on_style(look)
+        look[:reverse] ? style.with(**look, reverse: !style.reverse) : style.with(**look)
       end
     end
   end

@@ -69,4 +69,80 @@ class StateTest < Test::Unit::TestCase
     assert_equal [], state.auto[:x]
     assert_equal [true, 1], [state.same.compare_by_identity?, state.same[key]]
   end
+
+  test "a state may take the name of a method State uses itself" do
+    names = %i[raise check! define_singleton_method extend]
+    state = Kudamono::State.new(names.to_h { [_1, _1.to_s] })
+    names.each { |name| assert_equal name.to_s, state[name] }
+    state[:raise] = "set"
+    assert_equal "set", state.public_send(:raise)
+    error = assert_raise(NoMethodError) { state[:typo] }
+    assert_equal "undeclared state :typo", error.message
+    assert_raise(NoMethodError) { state[:typo] = 1 }
+    assert_raise(NoMethodError) { state.typo }
+  end
+
+  test "data defaults are copied, members included, without calling the app's initialize" do
+    point = Data.define(:tags, :count) do
+      def initialize(tags:, count:)
+        @seen = count
+        super(tags: tags, count: count + 1)
+      end
+      attr_reader :seen
+    end
+    default = point.new(tags: [], count: 0)
+    state = Kudamono::State.new(point: default)
+    state.point.tags << 1
+    assert_equal [[], [1]], [default.tags, state.point.tags]
+    assert_equal [1, 0], [state.point.count, state.point.seen]
+    assert_true state.point.frozen?
+  end
+
+  test "data that contains itself is copied with its cycle" do
+    node = Data.define(:kids).new(kids: [])
+    node.kids << node
+    state = Kudamono::State.new(node: node)
+    assert_same state.node, state.node.kids[0]
+    assert_not_same node, state.node
+  end
+
+  test "array subclass defaults keep their class and are copied unfrozen" do
+    list = Class.new(Array)
+    default = list[[+"a"]].freeze
+    state = Kudamono::State.new(items: default)
+    assert_instance_of list, state.items
+    state.items[0] << "!"
+    state.items << 2
+    assert_equal [["a", "!"], 2], state.items
+    assert_equal [["a"]], default
+  end
+
+  test "the elements of a set default are copied, unless it compares by identity" do
+    item = [2]
+    defaults = { picked: Set[[1]], same: Set.new.compare_by_identity << item }
+    state = Kudamono::State.new(defaults)
+    state.picked.first << 3
+    assert_equal Set[[1]].to_a, defaults[:picked].to_a
+    assert_same item, state.same.first
+    assert_true state.same.include?(item)
+  end
+
+  test "the keys of a hash default are copied, unless it compares by identity" do
+    item = [2]
+    table = Class.new(Hash)
+    defaults = { map: table[[1], :a], same: {}.compare_by_identity.tap { _1[item] = 1 } }
+    state = Kudamono::State.new(defaults)
+    assert_instance_of table, state.map
+    state.map.keys.first << 3
+    assert_equal [[1]], defaults[:map].keys
+    assert_same item, state.same.keys.first
+  end
+
+  test "the default value of a hash default is copied, and a default proc stays" do
+    defaults = { tags: Hash.new([]), auto: Hash.new { |_, name| name.to_s } }
+    state = Kudamono::State.new(defaults)
+    state.tags[:x] << 1
+    assert_equal [], defaults[:tags][:x]
+    assert_equal [[1], "y"], [state.tags[:y], state.auto[:y]]
+  end
 end

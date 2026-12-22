@@ -7,14 +7,14 @@ module Kudamono
     # Children in cells, filled left to right and then top to bottom. A track
     # (a column or a row) is a size in cells, :auto or :grow.
     class Grid < Layout
-      def initialize(columns:, rows: [], gap: 0, column_gap: gap, row_gap: gap, **options)
+      def initialize(columns:, rows: [], gap: 0, column_gap: nil, row_gap: nil, **options)
         super(gap: gap, **options)
         @columns = tracks(:columns, columns)
         raise ArgumentError, "invalid columns #{columns.inspect}" if @columns.empty?
 
-        @rows = tracks(:rows, rows)
-        @column_gap = column_gap
-        @row_gap = row_gap
+        @rows = tracks(:rows, rows.nil? ? [] : rows)
+        @column_gap = spacing(column_gap || gap)
+        @row_gap = spacing(row_gap || gap)
       end
 
       private

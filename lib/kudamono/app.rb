@@ -33,7 +33,7 @@ module Kudamono
         Array(change).each { |name| own_watchers[name.to_sym] = block }
         return @catch_all = block if keys.empty? && !change
 
-        keys.flatten.each { |key| own_bindings[key] = block }
+        each_of(keys) { |key| own_bindings[key] = block }
       end
 
       def every(seconds, &block)
@@ -58,6 +58,14 @@ module Kudamono
       def run(**options) = new.run(**options)
 
       private
+
+      # Arrays, ranges and sets stand for the keys in them, however deep.
+      def each_of(keys, &block)
+        case keys
+        when Array, Range, Set then keys.each { |key| each_of(key, &block) }
+        else yield keys
+        end
+      end
 
       def inherited_value(name) = (superclass.public_send(name) unless self == App)
 
@@ -90,9 +98,9 @@ module Kudamono
     def screen = kudamono.screen
 
     # Focuses the input or button called `name`; nil removes focus.
-    def focus(name) = kudamono.focus_on(name&.to_sym)
+    def focus(name) = kudamono.focus_on(kudamono.key_for(name))
 
-    def focused?(name) = kudamono.focus == name&.to_sym
+    def focused?(name) = kudamono.focus == kudamono.key_for(name)
 
     # Takes over the terminal until the app quits, then returns the app.
     def run(terminal: Terminal.new, clock: Runtime::MONOTONIC)

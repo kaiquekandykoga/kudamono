@@ -37,8 +37,10 @@ module Kudamono
 
       private
 
+      # NaN is not positive either, so it counts as none, like a negative size.
       def cells(size)
-        size = [size, 0].max
+        return 0 unless size.positive?
+
         size.finite? ? size.floor : size
       end
 
@@ -53,8 +55,12 @@ module Kudamono
       def fill(canvas, rect)
         look = backdrop or return
 
-        rect.height.times { |row| canvas.write(rect.x, rect.y + row, " " * rect.width, look) }
+        blank = " " * rect.width
+        visible_rows(canvas, rect.y, rect.y + rect.height).each { |row| canvas.write(rect.x, row, blank, look) }
       end
+
+      # A scrolled widget can be far higher than the screen, and only that needs painting.
+      def visible_rows(canvas, top, bottom) = [top, 0].max...[bottom, canvas.height].min
     end
   end
 end

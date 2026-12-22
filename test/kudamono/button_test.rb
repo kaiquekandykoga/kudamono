@@ -181,4 +181,35 @@ class ButtonAppTest < AppTestCase
     screen.press(:enter, :tab, :enter, :tab, " ")
     assert_equal [1, 2, 1], screen.state.got
   end
+
+  test "buttons sharing a symbol block are told apart by the line that calls button" do
+    screen = start do
+      state first: true, got: []
+      on(:f1) { state.first = false }
+      def one = state.got << 1
+      def two = state.got << 2
+      view do
+        button("One", &:one) if state.first
+        button("Two", &:two)
+        button("Three", &:one)
+      end
+    end
+    screen.press(:tab, :f1, :enter)
+    assert_equal [2], screen.state.got
+  end
+
+  test "a button's name can be anything with to_s" do
+    screen = start do
+      state got: []
+      on("a") { focus 2 }
+      view do
+        [1, 2].each { |item| button(item, name: item) { state.got << item } }
+        label "#{focused?(1)} #{focused?(2)}"
+      end
+    end
+    screen.press("a", :enter)
+    assert_equal [2], screen.state.got
+    assert_include screen.to_s, "false true"
+    assert_true screen.app.focused?("2")
+  end
 end

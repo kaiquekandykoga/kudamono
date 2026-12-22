@@ -8,7 +8,7 @@ module Kudamono
   # SGR ones ask for is, as Style members.
   module Ansi
     SPLIT = /(#{Width::SEQUENCE})/
-    SGR = /\A\e\[([0-9;:]*)m\z/
+    SGR = /\A(?:\e\[|\u009B)([0-9;:]*)m\z/
     NAMED = { 30 => [:fg, 0], 40 => [:bg, 0], 90 => [:fg, 8], 100 => [:bg, 8] }.flat_map do |base, (member, first)|
       (0..7).map { |n| [base + n, [member, Style::COLOURS[first + n]]] }
     end.to_h.freeze

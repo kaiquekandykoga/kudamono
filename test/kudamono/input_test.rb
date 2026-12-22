@@ -35,6 +35,11 @@ class InputTest < WidgetTestCase
     assert_equal "xbyz", @state.draft
   end
 
+  test "placeholder: false means none" do
+    assert_equal "[ ]", shown(placeholder: false)
+    assert_equal 1, input(placeholder: false).natural_width(9)
+  end
+
   test "ctrl_u deletes everything before the cursor" do
     press("a", "b", "c", :left, :ctrl_u)
     assert_equal "c", @state.draft

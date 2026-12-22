@@ -71,13 +71,16 @@ and they may call widget words, which makes them components.
 | -------------------------- | ------------------------------------------------------------- |
 | `title "name"`             | Terminal title                                                |
 | `state name: default, ...` | Declares state; each app instance gets its own copy           |
-| `on(*keys) { \|key\| }`      | Binds keys (or `:paste`); with no keys, catches every unhandled key |
+| `on(*keys) { \|key\| }`      | Binds keys, also ranges of them (or `:paste`); with no keys, catches every unhandled key |
 | `on(change: :name) { \|value, before\| }` | Runs when `state.name` has changed; see Changes to the state |
 | `every(seconds) { }`       | Timer                                                         |
 | `view { }`                 | Describes the screen from the state                           |
 | `run`                      | Takes over the terminal until `quit`; returns the app, whose own `run` starts it again with its state |
 
 Subclasses inherit all of these.
+
+A block may also be a symbol that names a method of the app, private ones included:
+`on("s", &:save)` or `vertical(&:sidebar)`. The method gets the arguments it requires.
 
 | Inside blocks   | Meaning                                                         |
 | --------------- | --------------------------------------------------------------- |
@@ -112,7 +115,7 @@ state too, so this is also how to follow what is typed in one.
 
 - Values are compared, so `state.items << item` is a change, and assigning an
   equal value is not. A change inside an object that is not a string, array,
-  hash, set or struct goes unnoticed.
+  hash, set, struct or `Data` goes unnoticed.
 - Several changes to a state before the block runs count as one.
 - With an array of names, the block runs once for each that changed.
 - A block may change the state, which runs the blocks for what it changed. If
@@ -133,11 +136,11 @@ The view itself is a `vertical` that fills the screen. Layouts nest freely.
 
 Every layout also takes:
 
-- `gap:`: cells between children, except in an `overlay`. A grid can set `column_gap:` and `row_gap:`
+- `gap:`: cells between children, rounded down, except in an `overlay`. A grid can set `column_gap:` and `row_gap:`
   separately.
 - `border:`: `:single`, `:round`, `:double` or `:thick`.
 - `title:`: text on the top border; the border is `:single` unless you choose one.
-- `padding:`: cells between the edge or border and the children.
+- `padding:`: cells between the edge or border and the children, rounded down.
 
 A grid's `columns:` and `rows:` are either a number of equal parts or an array
 with one size for each:
@@ -199,8 +202,8 @@ They go on top of the label's own style, which `\e[0m` returns to, and each labe
 starts afresh. Any other escape sequence is removed and never reaches the terminal.
 Most commands print colours only when asked to, for example with `--color=always`.
 
-A button without a `name:` is recognised between renders by the line its block is
-on and its position among the buttons from that line. Its label may change freely,
+A button without a `name:` is recognised between renders by the lines its block and
+its `button` call are on, and its position among the buttons from there. Its label may change freely,
 but give it a unique `name:` when buttons made by a loop or a helper can be
 reordered, or appear and disappear, so that focus follows the right one.
 

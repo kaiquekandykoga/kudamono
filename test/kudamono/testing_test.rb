@@ -158,4 +158,22 @@ class TestingTest < AppTestCase
     ui.paste("é\xFF")
     assert_equal "é\uFFFD", ui.state.text
   end
+
+  test "type takes text in another encoding" do
+    ui = start do
+      state text: ""
+      view { input :text }
+    end
+    ui.type("é".encode("ISO-8859-1"))
+    assert_equal "é", ui.state.text
+  end
+
+  test "paste takes text in another encoding" do
+    ui = start do
+      state text: ""
+      view { input :text }
+    end
+    ui.paste("é".encode("UTF-16LE"))
+    assert_equal "é", ui.state.text
+  end
 end

@@ -74,4 +74,18 @@ class OverlayTest < WidgetTestCase
       end
     end
   end
+
+  test "a layer that grows without end fills the inside" do
+    assert_equal ["####"] * 3, lines(overlay(label(""), hashes(grow: Float::INFINITY)), 4, 3)
+  end
+
+  test "align: nil means the default" do
+    node = overlay(label(""), label("x"), align: nil)
+    assert_equal ["", "  x", ""], lines(node, 5, 3)
+  end
+
+  test "valign: nil means the default" do
+    node = overlay(label(""), label("x"), valign: nil)
+    assert_equal ["", "  x", ""], lines(node, 5, 3)
+  end
 end

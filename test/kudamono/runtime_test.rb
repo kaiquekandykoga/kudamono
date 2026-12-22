@@ -696,4 +696,23 @@ class RuntimeTest < AppTestCase
     run_instance(app, FakeTerminal.new([0, "a"]))
     assert_equal "a", app.state.seen
   end
+
+  test "posts made after a run has ended are dropped until the app runs again" do
+    app = Kudamono.app do
+      state seen: []
+      view { label "x" }
+    end.new
+    run_instance(app, FakeTerminal.new)
+    app.post { state.seen << "late" }
+    assert_equal 0, app.kudamono.posts.size
+    run_instance(app, FakeTerminal.new([0, posting(app) { state.seen << "again" }]))
+    assert_equal ["again"], app.state.seen
+  end
+
+  test "posts made after a run has ended with an error are dropped" do
+    app = Kudamono.app { view { raise "boom" } }.new
+    assert_raise_message("boom") { run_instance(app, FakeTerminal.new) }
+    app.post { nil }
+    assert_equal 0, app.kudamono.posts.size
+  end
 end

@@ -16,7 +16,7 @@ module Kudamono
     # rxvt writes modified arrows in lower case: Shift after CSI, Ctrl after SS3.
     RXVT_ARROWS = { "a" => :up, "b" => :down, "c" => :right, "d" => :left }.freeze
     CSI = FINALS.merge(RXVT_ARROWS, "Z" => :shift_tab).freeze
-    SS3 = FINALS.merge(RXVT_ARROWS, "M" => :enter).freeze
+    SS3 = FINALS.merge(RXVT_ARROWS, "M" => :enter, "I" => :tab).freeze
     # A numeric keypad in application mode, which only counts without modifiers.
     KEYPAD = ("p".."y").zip("0".."9").to_h.merge(
       "j" => "*", "k" => "+", "l" => ",", "m" => "-", "n" => ".", "o" => "/", "X" => "="
@@ -35,7 +35,7 @@ module Kudamono
     # An SS3 key with modifiers, such as ESC O 2 P or ESC O 1 ; 5 A.
     MODIFIED_SS3 = /\A\eO\d{1,2}(?:;\d{1,2})?([A-Za-z])/n
     # A special key after one more ESC, which is how some terminals send Alt with it.
-    ESC_PREFIXED = /\A\e\e(?:\[\[([A-E])|\[([\d;]{0,30})([A-Za-d~$^@])|O(?:\d{1,2}(?:;\d{1,2})?)?([A-Za-d]))/n
+    ESC_PREFIXED = /\A\e\e(?:\[\[([A-E])|\[([\d;]{0,30})([A-Za-dh~$^@])|O(?:\d{1,2}(?:;\d{1,2})?)?([A-Za-d]))/n
     # Character codes of the keys that modifyOtherKeys and CSI u report by number, and
     # their names with Alt. Terminals use these to send Shift+Enter and the like.
     CODES = { 13 => :enter, 9 => :tab, 27 => :esc, 127 => :backspace, 8 => :backspace, 32 => " " }.freeze
@@ -127,16 +127,18 @@ module Kudamono
     def csi
       return linux if @buffer.getbyte(2) == "[".ord
 
+      return mouse if @buffer.getbyte(2) == "M".ord
+
       shifted = rxvt_shifted and return shifted
 
       params = @buffer.byteslice(2..)[/\A[\x20-\x3F]*/n]
       size = params.bytesize + 2
       final = @buffer.getbyte(size)
-      overlong = size > LONGEST_SEQUENCE
-      return unless final || overlong
-      return [size, nil] unless final&.between?(0x40, 0x7E)
+      return unless final
+      # Without parameters nothing of a sequence has come: it was Alt+[.
+      return params.empty? ? [2, :"alt_["] : [size, nil] unless final.between?(0x40, 0x7E)
 
-      [size + 1, (csi_key(params, final.chr) unless overlong)]
+      [size + 1, (csi_key(params, final.chr) unless size > LONGEST_SEQUENCE)]
     end
 
     def csi_key(params, final)
@@ -151,6 +153,11 @@ module Kudamono
       when "~" then tilde(params)
       when "u" then csi_u(params)
       when "$", "^", "@" then TILDE[params.to_i] if params.match?(/\A\d+\z/)
+      # st sends Delete as a bare CSI P, which others never send for F1.
+      when "P" then params.empty? ? :delete : CSI[final]
+      when "h" then :insert if params == "4" # st again
+      # Two numbers that do not start with 1 report where the cursor is.
+      when "R" then CSI[final] unless params.match?(/\A(?!1;)\d+;\d+\z/)
       else CSI[final]
       end
     end
@@ -221,6 +228,11 @@ module Kudamono
 
       key = LINUX[final]
       [key ? 4 : 3, key]
+    end
+
+    # An X10 mouse report, left on by a program that crashed: three bytes follow.
+    def mouse
+      [6, nil] if @buffer.bytesize >= 6
     end
 
     def ss3

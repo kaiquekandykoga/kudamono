@@ -13,7 +13,7 @@ module Kudamono
         @state = state
         @memory = memory
         @on_enter = on_enter
-        @placeholder = Width.clean(placeholder).tr("\n", " ")
+        @placeholder = Width.clean(placeholder || "").tr("\n", " ")
         @mask = mask && mask_glyph(mask)
         @value = Width.clean(@state[@key])
         @chars = @value.grapheme_clusters

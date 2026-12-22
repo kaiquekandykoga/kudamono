@@ -75,4 +75,14 @@ class AnsiTest < Test::Unit::TestCase
     end
     assert_equal "red.", parse("\u009B31mred\u009B0m.").map(&:first).join
   end
+
+  test "text is what clean gives for overstruck text too" do
+    ["N\bNA\bA", "\e[31m_\b\e[32mx\bx", "a\e[1m\bb"].each do |value|
+      assert_equal Kudamono::Width.clean(value), parse(value).map(&:first).join, value.inspect
+    end
+  end
+
+  test "8-bit SGR sequences colour as the 7-bit ones do" do
+    assert_equal [["red", { fg: :red }], [".", {}]], parse("\u009B31mred\u009B0m.")
+  end
 end

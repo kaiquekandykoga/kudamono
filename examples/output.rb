@@ -9,11 +9,13 @@ Output = Kudamono.app do
 
   on("q", :esc) { quit }
   on(:ctrl_l) { redraw }
-  on(:paste) { |text| state.note = "pasted #{text.size} characters" }
+  on(:paste) { |text| state.note = "pasted #{text.size} character#{"s" unless text.size == 1}" }
 
   view do
-    vertical title: "Output", grow: 1 do
-      state.lines.last([screen.height - 3, 0].max).each { |line| label line, wrap: false }
+    shown = state.lines.last([screen.height - 3, 0].max)
+    # A line holding line breaks takes several rows, so scroll to keep the newest in sight.
+    vertical title: "Output", grow: 1, scroll_to: shown.size - 1 do
+      shown.each { |line| label line, wrap: false }
     end
     label "#{state.note} · q to quit", dim: true, wrap: false
   end

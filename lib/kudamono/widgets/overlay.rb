@@ -11,6 +11,8 @@ module Kudamono
 
       def initialize(align: :center, valign: :center, **options)
         super(**options)
+        align = :center if align.nil?
+        valign = :center if valign.nil?
         @align = HORIZONTAL.fetch(align) { raise ArgumentError, "unknown align #{align.inspect}" }
         @valign = VERTICAL.fetch(valign) { raise ArgumentError, "unknown valign #{valign.inspect}" }
       end

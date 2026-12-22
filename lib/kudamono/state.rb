@@ -9,9 +9,11 @@ module Kudamono
       copies.fetch(value) do
         case value
         when Array then copy_items(value, copies)
-        when Hash then copy_values(value, copies)
+        when Hash then copy_pairs(value, copies)
         when Struct then copy_members(value, copies)
-        when String, Set then value.dup
+        when Data then copy_data(value, copies)
+        when Set then copy_elements(value, copies)
+        when String then value.dup
         else value
         end
       end
@@ -19,14 +21,23 @@ module Kudamono
 
     # Each copy goes into `copies` before its contents, which may lead back to it.
     def self.copy_items(array, copies)
-      result = copies[array] = []
-      array.each { |item| result << copy(item, copies) }
-      result
+      result = copies[array] = array.dup
+      result.map! { |item| copy(item, copies) }
     end
 
-    def self.copy_values(hash, copies)
+    # Stored afresh, so that each key is found by what it holds now. String keys
+    # are frozen, so they can stay.
+    def self.copy_pairs(hash, copies)
       result = copies[hash] = hash.dup
-      result.transform_values! { |item| copy(item, copies) }
+      # Setting a default would drop the proc.
+      result.default = copy(hash.default, copies) unless hash.default_proc
+      return result.transform_values! { |item| copy(item, copies) } if hash.compare_by_identity?
+
+      result.clear
+      hash.each_pair do |key, item|
+        result.store(key.is_a?(String) ? key : copy(key, copies), copy(item, copies))
+      end
+      result
     end
 
     def self.copy_members(struct, copies)
@@ -34,32 +45,49 @@ module Kudamono
       result.members.each { |name| result[name] = copy(result[name], copies) }
       result
     end
-    private_class_method :copy_items, :copy_values, :copy_members
 
+    # Added afresh, so that each element is found by what it holds now.
+    def self.copy_elements(set, copies)
+      result = copies[set] = set.dup
+      return result if set.compare_by_identity?
+
+      result.clear
+      set.each { |item| result << copy(item, copies) }
+      result
+    end
+
+    # A Data's members can't be set later, and the app's own initialize may convert
+    # its arguments, so Data's is called on a blank one.
+    def self.copy_data(data, copies)
+      result = copies[data] = data.class.allocate
+      data.instance_variables.each { |name| result.instance_variable_set(name, data.instance_variable_get(name)) }
+      members = Data.instance_method(:to_h).bind_call(data).transform_values { |item| copy(item, copies) }
+      Data.instance_method(:initialize).bind_call(result, **members)
+      result
+    end
+    private_class_method :copy_items, :copy_pairs, :copy_members, :copy_elements, :copy_data
+
+    def self.undeclared(name)
+      raise NoMethodError.new("undeclared state #{name.inspect}", name.to_sym)
+    end
+
+    # A state may take any name, even that of a method, so nothing here sends
+    # self one once the accessors are in.
     def initialize(defaults)
-      @values = defaults.to_h { |name, value| [name.to_sym, State.copy(value)] }
-      @values.each_key do |name|
-        define_singleton_method(name) { @values[name] }
-        define_singleton_method(:"#{name}=") { |value| @values[name] = value }
-      end
+      values = @values = defaults.to_h { |name, value| [name.to_sym, State.copy(value)] }
+      extend(Module.new do
+        values.each_key do |name|
+          define_method(name) { @values[name] }
+          define_method(:"#{name}=") { |value| @values[name] = value }
+        end
+      end)
     end
 
-    def [](name)
-      check!(name)
-      @values[name.to_sym]
-    end
+    def [](name) = @values.fetch(name.to_sym) { State.undeclared(name) }
 
     def []=(name, value)
-      check!(name)
+      State.undeclared(name) unless @values.key?(name.to_sym)
       @values[name.to_sym] = value
-    end
-
-    private
-
-    def check!(name)
-      return if @values.key?(name.to_sym)
-
-      raise NoMethodError.new("undeclared state #{name.inspect}", name.to_sym)
     end
   end
 end
