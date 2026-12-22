@@ -473,4 +473,33 @@ class RuntimeTest < AppTestCase
     end
     assert_equal 0, app.state.calls
   end
+
+  # Every paste and key the app got, with the time it got it.
+  def pastes_and_keys(terminal, interval: nil)
+    app = run_app(terminal) do
+      state got: []
+      every(interval) { nil } if interval
+      on(:paste) { |text| state.got << [text, terminal.now.round(3)] }
+      on { |key| state.got << [key, terminal.now.round(3)] }
+      view { label state.got.size }
+    end
+    app.state.got
+  end
+
+  test "a paste without its end ends after a second without bytes" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [0.5, nil], [0.49, nil], [0.01, nil], [0, "c"])
+    assert_equal [["ab", 1.0], ["c", 1.0]], pastes_and_keys(terminal)
+    assert_equal 3, terminal.output.size
+  end
+
+  test "more bytes of a paste push its deadline back, and timers don't end it" do
+    terminal = FakeTerminal.new([0, "\e[200~a"], [0.9, "b"], [0.9, nil], [0.05, "c\e[201~"])
+    assert_equal [["abc", 1.85]], pastes_and_keys(terminal, interval: 0.3)
+  end
+
+  test "the wait is shortened to the paste deadline" do
+    terminal = FakeTerminal.new([0, "\e[200~"], [0.95, nil])
+    run_app(terminal) { view { label "" } }
+    assert_equal [0.1, 0.1, 0.05], terminal.timeouts.map { |t| t.round(3) }
+  end
 end

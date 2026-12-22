@@ -21,7 +21,8 @@ module Kudamono
 
       def handle(key)
         case key
-        when String then edit(@chars[0...cursor].join + key, @chars.drop(cursor).join)
+        when String then insert(key)
+        when Keys::Paste then insert(Width.clean(key.text).tr("\n", " "))
         when :backspace then cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join)
         when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join)
         when :ctrl_u then edit("", @chars.drop(cursor).join)
@@ -42,6 +43,8 @@ module Kudamono
         @memory[:cursor] = position.clamp(0, @chars.size)
         true
       end
+
+      def insert(text) = edit(@chars[0...cursor].join + text, @chars.drop(cursor).join)
 
       # Replaces the value, leaving the cursor between the two halves.
       def edit(before, after)

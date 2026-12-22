@@ -69,7 +69,7 @@ and they may call widget words, which makes them components.
 | -------------------------- | ------------------------------------------------------------- |
 | `title "name"`             | Terminal title                                                |
 | `state name: default, ...` | Declares state; each app instance gets its own copy           |
-| `on(*keys) { \|key\| }`      | Binds keys; with no keys, catches every unhandled key         |
+| `on(*keys) { \|key\| }`      | Binds keys (or `:paste`); with no keys, catches every unhandled key |
 | `every(seconds) { }`       | Timer                                                         |
 | `view { }`                 | Describes the screen from the state                           |
 | `run`                      | Takes over the terminal until `quit`; returns the app         |
@@ -185,13 +185,23 @@ Printable keys are strings (`"a"`, `"+"`, `" "`). The others are symbols:
 
 Modifiers on arrows and other special keys are ignored.
 
+Pasted text is not read as key presses. It goes to the focused input, which
+inserts it on one line, without submitting. Otherwise it goes to
+`on(:paste) { |text| }`, and without one it is dropped. It never reaches
+`on { |key| }`. A terminal without bracketed paste still sends pasted text as
+keys.
+
+```ruby
+on(:paste) { |text| state.lines += text.lines(chomp: true) }
+```
+
 A key goes to the focused widget first, then to your bindings, then to the
 defaults (Tab and Shift+Tab move focus, Ctrl+C quits), then to `on { |key| }`.
 A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
 | ------- | ------------ |
-| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:enter` (with a block) |
+| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:enter` (with a block), pasted text |
 | `button` | `:enter`, `" "` |
 
 ### Background work
@@ -246,8 +256,8 @@ class CounterTest < Test::Unit::TestCase
 end
 ```
 
-The screen also has `type("text")`, `advance(seconds)` for timers,
-`resize(width, height)` and `running?`.
+The screen also has `type("text")`, `paste("text")`, `advance(seconds)` for
+timers, `resize(width, height)` and `running?`.
 
 `app` returns the app, and `deliver` runs the posts that are waiting, then
 draws. Posts only run in `deliver`, so tests need no threads:

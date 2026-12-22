@@ -7,9 +7,9 @@ require_relative "width"
 module Kudamono
   # The only object that touches the TTY.
   class Terminal
-    # Save title, alternate screen, hide cursor; and the reverse.
-    ENTER = "\e[22;0t\e[?1049h\e[?25l"
-    LEAVE = "\e[0m\e[?25h\e[?1049l\e[23;0t"
+    # Save title, alternate screen, hide cursor, bracketed paste; and the reverse.
+    ENTER = "\e[22;0t\e[?1049h\e[?25l\e[?2004h"
+    LEAVE = "\e[0m\e[?2004l\e[?25h\e[?1049l\e[23;0t"
     FALLBACK_SIZE = [80, 24].freeze
 
     def initialize(input: $stdin, output: $stdout)

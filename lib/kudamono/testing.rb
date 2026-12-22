@@ -29,6 +29,13 @@ module Kudamono
         press(*parser.feed(text), *parser.flush)
       end
 
+      # Sends text the way a terminal pastes it, which never includes the end marker.
+      def paste(text)
+        text = text.b
+        nil while text.gsub!(Keys::PASTE_END, "")
+        type("#{Keys::PASTE_START}#{text}#{Keys::PASTE_END}")
+      end
+
       def advance(seconds)
         target = @now + seconds
         while running? && (due = @runtime.next_due) && due <= target + Runtime::EPSILON

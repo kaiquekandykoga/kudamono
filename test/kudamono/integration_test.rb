@@ -116,4 +116,23 @@ class IntegrationTest < Test::Unit::TestCase
       assert_restored(status: 0)
     end
   end
+
+  test "a paste reaches on(:paste) instead of pressing keys, and is turned off on quit" do
+    app = <<~RUBY
+      Kudamono.run do
+        state note: "ready"
+        on("q") { quit }
+        on(:paste) { |text| state.note = "pasted-\#{text}." }
+        view { label state.note }
+      end
+    RUBY
+    session(RbConfig.ruby, "-w", "-Ilib", "-rkudamono", "-e", app) do |writer|
+      expect(/\e\[\?2004h.*ready/m)
+      writer.write("\e[200~quit\e[201~")
+      expect(/pasted-quit\./)
+      writer.write("q")
+      expect(Regexp.new(Regexp.escape("\e[?2004l")))
+      assert_restored(status: 0)
+    end
+  end
 end

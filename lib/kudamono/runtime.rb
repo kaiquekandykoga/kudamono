@@ -12,6 +12,8 @@ module Kudamono
     IDLE = 0.1
     # How long the rest of an escape sequence may take, before ESC counts as a key.
     ESCAPE_WAIT = 0.1
+    # How long a paste may go without bytes, before its end marker counts as lost.
+    PASTE_WAIT = 1
     # Forgives floating point error when comparing times.
     EPSILON = 1e-9
     Schedule = Struct.new(:interval, :block, :due)
@@ -112,25 +114,35 @@ module Kudamono
       true
     end
 
-    # An unfinished escape sequence is flushed at a deadline, not on an empty
+    # What the parser holds unfinished is flushed at a deadline, not on an empty
     # read: a read also ends early for a timer.
     def read_keys(data, parser)
       if data
         keys = parser.feed(data)
-        @escape_deadline = (@clock.call + ESCAPE_WAIT if parser.pending_escape?)
+        patience = patience_for(parser)
+        @deadline = (@clock.call + patience if patience)
         keys
-      elsif @escape_deadline && @clock.call >= @escape_deadline - EPSILON
-        @escape_deadline = nil
+      elsif @deadline && @clock.call >= @deadline - EPSILON
+        @deadline = nil
         parser.flush
       else
         []
       end
     end
 
+    # How long to wait for the rest of what the parser holds; nil if nothing.
+    def patience_for(parser)
+      if parser.pasting?
+        PASTE_WAIT
+      elsif parser.pending_escape?
+        ESCAPE_WAIT
+      end
+    end
+
     def wait
       return 0 unless @context.posts.empty?
 
-      wake = [next_due, @escape_deadline].compact.min
+      wake = [next_due, @deadline].compact.min
       wake ? (wake - @clock.call).clamp(0, IDLE) : IDLE
     end
 
@@ -171,6 +183,7 @@ module Kudamono
 
     def dispatch(key)
       return if @focusables.find(&:focused)&.handle(key)
+      return dispatch_paste(key.text) if key.is_a?(Keys::Paste)
 
       if (binding = @bindings[key])
         app.instance_exec(key, &binding)
@@ -181,6 +194,12 @@ module Kudamono
       elsif @catch_all
         app.instance_exec(key, &@catch_all)
       end
+    end
+
+    # A paste is not a key, so it has no defaults and no catch-all.
+    def dispatch_paste(text)
+      binding = @bindings[:paste]
+      app.instance_exec(text, &binding) if binding
     end
 
     def cycle_focus(step)

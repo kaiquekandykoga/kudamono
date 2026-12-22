@@ -126,4 +126,65 @@ class KeysTest < Test::Unit::TestCase
     feed("世".b[0])
     assert_false keys.pending_escape?
   end
+
+  def paste(text) = Kudamono::Keys::Paste.new(text)
+
+  test "a paste is one value and nothing inside it is a key" do
+    assert_equal [paste("q\t\e[A\x03\e[200~\e")], feed("\e[200~q\t\e[A\x03\e[200~\e\e[201~")
+    assert_equal ["a"], feed("a")
+  end
+
+  test "keys around pastes keep their order" do
+    assert_equal ["a", paste("b"), :up, paste("c"), "d"], feed("a\e[200~b\e[201~\e[A\e[200~c\e[201~d")
+  end
+
+  test "an empty paste is still a paste, and an end marker alone is ignored" do
+    assert_equal [paste("")], feed("\e[200~\e[201~")
+    assert_equal ["a", "b"], feed("a\e[201~b")
+  end
+
+  test "a paste may be split across feeds at any byte" do
+    bytes = "x\e[200~é世\e[20q\e[201~y".b
+    (0..bytes.bytesize).each do |first|
+      (first..bytes.bytesize).each do |second|
+        parts = [bytes.byteslice(0, first), bytes.byteslice(first...second), bytes.byteslice(second..)]
+        assert_equal ["x", paste("é世\e[20q"), "y"], parts.flat_map { |part| feed(part) }, "split at #{first}, #{second}"
+      end
+    end
+  end
+
+  test "pasted text is valid UTF-8 with newlines as line feeds and nothing else changed" do
+    assert_equal [paste("a\nb\nc\nd\n\ne\t\u0007\uFFFD")],
+                 feed("\e[200~a\r\nb\rc\nd\n\re\t\x07\xFF\e[201~".b)
+  end
+
+  test "knows when it holds an unfinished paste, which is no escape sequence" do
+    assert_false keys.pasting?
+    ["\e[200~", "a", "\e[20"].each do |bytes|
+      feed(bytes)
+      assert_true keys.pasting?
+      assert_false keys.pending_escape?
+    end
+    feed("1~")
+    assert_false keys.pasting?
+  end
+
+  test "flush ends an unfinished paste, and later bytes are keys again" do
+    feed("\e[200~\e[Aq\r")
+    assert_equal [paste("\e[Aq\n")], keys.flush
+    assert_false keys.pasting?
+    assert_equal [], keys.flush
+    assert_equal ["a", :ctrl_c], feed("a\x03")
+
+    feed("\e[200~")
+    assert_equal [paste("")], keys.flush
+  end
+
+  test "flush leaves a partial end marker out of the paste" do
+    (1...6).each do |size|
+      feed("\e[200~a~#{"\e[201~"[0, size]}")
+      assert_equal [paste("a~")], keys.flush, "marker cut after #{size} bytes"
+      assert_equal ["z"], feed("z")
+    end
+  end
 end

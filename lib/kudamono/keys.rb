@@ -24,25 +24,37 @@ module Kudamono
       19 => :f8, 20 => :f9, 21 => :f10, 23 => :f11, 24 => :f12
     }.freeze
     LONGEST_SEQUENCE = 32
+    # What a terminal puts around pasted text once asked to.
+    PASTE_START = "\e[200~"
+    PASTE_END = "\e[201~"
+
+    # Text pasted into the terminal.
+    Paste = Data.define(:text)
 
     def initialize
       @buffer = +"".b
+      # While pasting, where the end marker could start; nil otherwise.
+      @searched = nil
     end
 
     def feed(bytes)
       @buffer << bytes.b
       keys = []
-      while (size, key = parse)
+      while (size, key = pasting? ? paste : parse)
         @buffer = @buffer.byteslice(size..)
         keys << key if key
       end
       keys
     end
 
-    def pending_escape? = @buffer.start_with?("\e")
+    def pending_escape? = !pasting? && @buffer.start_with?("\e")
 
-    # Called when input pauses: a waiting ESC was a key press, not a prefix.
+    def pasting? = !@searched.nil?
+
+    # Called when input pauses: a waiting ESC was a key press, not a prefix, and
+    # an unfinished paste has lost its end marker.
     def flush
+      return [cut_paste] if pasting?
       return [] unless pending_escape?
 
       pending = @buffer
@@ -88,8 +100,40 @@ module Kudamono
 
     def csi_key(params, final)
       return unless params.match?(/\A[\d;]*\z/)
+      return start_paste if "\e[#{params}#{final}" == PASTE_START
 
       final == "~" ? TILDE[params.to_i] : CSI[final]
+    end
+
+    def start_paste
+      @searched = 0
+      nil
+    end
+
+    # Like `parse`, for the text up to the end of a paste. Each byte is searched
+    # about once, however many pieces the paste arrives in.
+    def paste
+      at = @buffer.index(PASTE_END, @searched)
+      unless at
+        @searched = [@buffer.bytesize - PASTE_END.bytesize + 1, 0].max
+        return
+      end
+
+      @searched = nil
+      [at + PASTE_END.bytesize, as_paste(@buffer.byteslice(0, at))]
+    end
+
+    # Ends a paste without its end marker, of which a part may have arrived.
+    def cut_paste
+      partial = (PASTE_END.bytesize - 1).downto(1).find { |size| @buffer.end_with?(PASTE_END.byteslice(0, size)) }
+      text = @buffer.byteslice(0, @buffer.bytesize - partial.to_i)
+      @buffer = +"".b
+      @searched = nil
+      as_paste(text)
+    end
+
+    def as_paste(bytes)
+      Paste.new(bytes.force_encoding(Encoding::UTF_8).scrub.gsub(/\r\n?/, "\n"))
     end
 
     def linux

@@ -287,4 +287,58 @@ class AppTest < AppTestCase
     end
     assert_equal "b", start(app).to_s.rstrip
   end
+
+  test "on(:paste) gets the text of a paste that no widget took, with the app as self" do
+    ui = start(width: 20, height: 2) do
+      state seen: []
+      on(:paste) { |text| state.seen << [self.class, text] }
+      on { |key| state.seen << key }
+      view do
+        button("b") { state.seen << :pressed }
+        label state.seen.size
+      end
+    end
+    ui.paste("quit\n")
+    assert_equal [[ui.app.class, "quit\n"]], ui.state.seen
+    assert_equal "1", ui.to_s.lines.last.rstrip
+  end
+
+  test "a focused input takes a paste before on(:paste)" do
+    ui = start do
+      state text: "", pasted: []
+      on(:paste) { |text| state.pasted << text }
+      view { input :text }
+    end
+    ui.paste("in")
+    assert_equal ["in", []], [ui.state.text, ui.state.pasted]
+  end
+
+  test "a paste nobody takes is dropped, never reaching the catch-all" do
+    ui = start do
+      state seen: []
+      on("q") { quit }
+      on { |key| state.seen << key }
+      view { label "" }
+    end
+    ui.paste("q")
+    assert_true ui.running?
+    assert_equal [], ui.state.seen
+  end
+
+  test "control characters in a paste never reach the screen" do
+    ui = start(width: 20, height: 2) do
+      state typed: "", pasted: ""
+      on(:paste) { |text| state.pasted = text }
+      view do
+        input :typed
+        label state.pasted
+      end
+    end
+    ui.paste("a\e[31mb")
+    ui.app.focus(nil)
+    ui.press(:f1) # so that the view is built without focus
+    ui.paste("a\e[31mb")
+    assert_equal "a\e[31mb", ui.state.pasted
+    assert_equal ["a[31mb", "a[31mb"], ui.to_s.lines.map(&:rstrip)
+  end
 end

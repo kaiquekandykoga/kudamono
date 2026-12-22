@@ -12,6 +12,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `post { }`, to run a block on the app's thread from another thread or a signal
   handler, and draw again.
 - `app` and `deliver` on the testing screen, to test posts without threads.
+- `on(:paste) { |text| }`, for pasted text that no input took, and `paste` on the
+  testing screen.
 
 ### Changed
 
@@ -20,6 +22,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - A line feed is now `:enter`, so Ctrl+J can no longer be bound separately from
   Enter.
 - Drawing is several times faster, with the same output.
+- Pasted text is inserted into the focused input as one edit, and is no longer
+  read as key presses.
 
 ### Fixed
 

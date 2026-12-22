@@ -140,4 +140,15 @@ class TerminalTest < Test::Unit::TestCase
       assert_nil @terminal.wake
     end
   end
+
+  test "open turns bracketed paste on and off again" do
+    @terminal.open { nil }
+    out = received
+    assert_operator out.index("\e[?2004h"), :<, out.index("\e[?2004l")
+  end
+
+  test "bracketed paste is turned off after an exception" do
+    assert_raise(RuntimeError) { @terminal.open { raise "boom" } }
+    assert_include received, "\e[?2004l"
+  end
 end

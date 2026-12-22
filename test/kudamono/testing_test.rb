@@ -134,4 +134,28 @@ class TestingTest < AppTestCase
     ui.deliver
     assert_equal "ticks 100", ui.to_s.rstrip
   end
+
+  test "paste goes through the parser as one edit, without end markers of its own" do
+    ui = start(width: 30, height: 1) do
+      state text: "", edits: []
+      view do
+        input :text
+        state.edits << state.text unless state.edits.last == state.text
+      end
+    end
+    assert_same ui, ui.paste("a\r\nb\e[20\e[201~1~c")
+    assert_equal ["", "a bc"], ui.state.edits
+    assert_equal "a bc", ui.to_s.rstrip
+    ui.press("d")
+    assert_equal "a bcd", ui.state.text
+  end
+
+  test "paste takes bytes that are not valid UTF-8" do
+    ui = start do
+      state text: ""
+      view { input :text }
+    end
+    ui.paste("é\xFF")
+    assert_equal "é\uFFFD", ui.state.text
+  end
 end
