@@ -39,9 +39,11 @@ module Kudamono
       keys
     end
 
+    def pending_escape? = @buffer.start_with?("\e")
+
     # Called when input pauses: a waiting ESC was a key press, not a prefix.
     def flush
-      return [] unless @buffer.start_with?("\e")
+      return [] unless pending_escape?
 
       pending = @buffer
       @buffer = +"".b

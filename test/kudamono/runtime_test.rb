@@ -83,6 +83,46 @@ class RuntimeTest < AppTestCase
     assert_equal [:esc], app.state.got
   end
 
+  # Every key the app got, with the time it got it.
+  def keys_pressed(terminal, interval: nil)
+    app = run_app(terminal) do
+      state got: []
+      every(interval) { nil } if interval
+      on { |key| state.got << [key, terminal.now.round(3)] }
+      view { label "" }
+    end
+    app.state.got
+  end
+
+  test "an arrow split around a timer is still an arrow" do
+    terminal = FakeTerminal.new([0, "\e"], [0.05, nil], [0.01, "[A"])
+    assert_equal [[:up, 0.06]], keys_pressed(terminal, interval: 0.05)
+  end
+
+  test "a lone escape is delivered once, though a timer never lets a read wait that long" do
+    terminal = FakeTerminal.new([0, "\e"], *[[0.03, nil]] * 6)
+    assert_equal [[:esc, 0.12]], keys_pressed(terminal, interval: 0.03)
+  end
+
+  test "more bytes of an unfinished sequence push the escape deadline back" do
+    terminal = FakeTerminal.new([0, "\e"], [0.08, "["], [0.05, nil], [0.05, nil])
+    assert_equal [[:"alt_[", 0.18]], keys_pressed(terminal)
+  end
+
+  test "the wait is shortened to the escape deadline" do
+    terminal = FakeTerminal.new([0, "\e"], [0.06, nil])
+    run_app(terminal) do
+      every(0.06) { nil }
+      view { label "" }
+    end
+    assert_equal [0.06, 0.06, 0.04], terminal.timeouts.map { |t| t.round(3) }
+  end
+
+  test "bytes that arrive at the escape deadline still complete the sequence" do
+    terminal = FakeTerminal.new([0, "\e"], [0.1, "[A"])
+    assert_equal [[:up, 0.1]], keys_pressed(terminal)
+  end
+
   test "waits until the next timer, at most a tenth of a second" do
     terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.05, nil])
     app = run_app(terminal) do

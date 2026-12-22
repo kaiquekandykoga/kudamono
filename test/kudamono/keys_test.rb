@@ -111,4 +111,19 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [], keys.flush
     assert_equal ["a"], feed("a")
   end
+
+  test "knows when it holds an unfinished escape sequence" do
+    assert_false keys.pending_escape?
+    ["\e", "[", "1;"].each do |bytes|
+      feed(bytes)
+      assert_true keys.pending_escape?
+    end
+    feed("5A")
+    assert_false keys.pending_escape?
+  end
+
+  test "an unfinished character is not an unfinished escape sequence" do
+    feed("世".b[0])
+    assert_false keys.pending_escape?
+  end
 end

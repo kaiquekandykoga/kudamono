@@ -10,6 +10,8 @@ module Kudamono
     MONOTONIC = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
     # The longest wait for input, so resizes are noticed.
     IDLE = 0.1
+    # How long the rest of an escape sequence may take, before ESC counts as a key.
+    ESCAPE_WAIT = 0.1
     # Forgives floating point error when comparing times.
     EPSILON = 1e-9
     Schedule = Struct.new(:interval, :block, :due)
@@ -87,14 +89,32 @@ module Kudamono
       return false if data == :eof
 
       resized = resize(*terminal.size)
-      keys = data ? parser.feed(data) : parser.flush
+      keys = read_keys(data, parser)
       keys.each { |key| press(key) }
       fired = tick
       paint(terminal) if resized || fired || !keys.empty?
       true
     end
 
-    def wait = next_due ? (next_due - @clock.call).clamp(0, IDLE) : IDLE
+    # An unfinished escape sequence is flushed at a deadline, not on an empty
+    # read: a read also ends early for a timer.
+    def read_keys(data, parser)
+      if data
+        keys = parser.feed(data)
+        @escape_deadline = (@clock.call + ESCAPE_WAIT if parser.pending_escape?)
+        keys
+      elsif @escape_deadline && @clock.call >= @escape_deadline - EPSILON
+        @escape_deadline = nil
+        parser.flush
+      else
+        []
+      end
+    end
+
+    def wait
+      wake = [next_due, @escape_deadline].compact.min
+      wake ? (wake - @clock.call).clamp(0, IDLE) : IDLE
+    end
 
     # Writes what differs from the screen; an unchanged view costs nothing.
     def paint(terminal)

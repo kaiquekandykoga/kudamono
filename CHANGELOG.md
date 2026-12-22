@@ -21,6 +21,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - F1 to F5 on the Linux console.
+- An arrow key whose bytes arrive in pieces is no longer read as Escape when a
+  timer fires in between.
 
 ## [0.1.0]
 
