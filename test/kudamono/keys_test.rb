@@ -447,4 +447,76 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [:"alt_]", "1", ";", "x"], feed("x" * 100).first(4)
     assert_equal ["a"], feed("a")
   end
+
+  test "control with the digits 2 to 8 and tilde is the control byte terminals send" do
+    { 50 => :ctrl_space, 51 => :esc, 52 => :ctrl_backslash, 53 => :ctrl_right_bracket, 54 => :ctrl_caret,
+      55 => :ctrl_underscore, 56 => :backspace, 126 => :ctrl_caret }.each do |code, key|
+      assert_equal [key, key], both(code, 5), code.to_s
+    end
+    assert_equal %i[ctrl_caret ctrl_space], feed("\e[54;6u\e[50;6u")
+    assert_equal %i[alt_ctrl_space alt_backspace], feed("\e[50;7u\e[56;7u")
+  end
+
+  test "control with shift and minus is ctrl underscore, and control with minus is not" do
+    assert_equal %i[ctrl_underscore ctrl_underscore], both(45, 6)
+    assert_equal [], both(45, 5)
+  end
+
+  test "the text the kitty protocol adds to a key is what was typed" do
+    assert_equal ["a", "A", "a", "!"], feed("\e[97;;97u\e[97;2;65u\e[97;1:1;97u\e[49;2;33u")
+    assert_equal ["a"], feed("\e[97;65;97u")
+    assert_equal %i[ctrl_a alt_a], feed("\e[97;5;97u\e[97;3;97u")
+    assert_equal [], feed("\e[97;9;97u\e[97;1:3;97u")
+    assert_equal [], feed("\e[13;;13u\e[97;;97:127u\e[97;;159u\e[97;;55296u\e[97;;#{10**20}u")
+  end
+
+  test "a text event without a key is its text" do
+    assert_equal ["å", "åä", " "], feed("\e[0;;229u\e[0;;229:228u\e[0;;32u")
+    assert_equal [], feed("\e[0u\e[0;;u")
+  end
+
+  test "an escape before a keypad key in application mode is alt and its character" do
+    assert_equal %i[alt_0 alt_9 alt_* alt_=], feed("\e\eOp\e\eOy\e\eOj\e\eOX")
+    assert_false keys.pending_escape?
+    assert_equal [:esc], feed("\e\eO")
+    assert_equal ["0"], feed("p")
+  end
+
+  test "control with a key of another layout is control with its base layout letter" do
+    assert_equal [:ctrl_c], feed("\e[1089::99;5u")
+    assert_equal %i[ctrl_c ctrl_c alt_ctrl_c], feed("\e[1089:1057:99;5u\e[1089:1057:99;6u\e[1089::99;7u")
+    assert_equal %i[ctrl_a ctrl_a], feed("\e[97::113;5u\e[97:65:113;6u")
+    assert_equal [:alt_ф, "ф"], feed("\e[1092::97;3u\e[1092::97u")
+    assert_equal [:enter], feed("\e[13::99;5u")
+  end
+
+  test "a sequence that never ends is dropped as it comes, and takes little time" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    assert_equal [], feed("\e[")
+    2000.times { assert_equal [], feed("1" * 100) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.5
+    assert_equal ["z"], feed("mz")
+  end
+
+  test "an 8-bit CSI or SS3, as a byte or in UTF-8, starts a sequence like its 7-bit form" do
+    assert_equal %i[up up f1 f1 delete], feed("\x9BA\xC2\x9BA\x8FP\xC2\x8FP\xC2\x9B3~".b)
+    assert_equal ["⛔", paste("\u009BA\u008FP")], feed("⛔\e[200~\u009BA\u008FP\e[201~")
+    ["\x9BA", "\u009BA", "\u008FA"].each do |key|
+      bytes = key.b
+      (1...bytes.bytesize).each do |at|
+        assert_equal [], feed(bytes.byteslice(0, at))
+        assert_equal [:up], feed(bytes.byteslice(at..)), "#{key.inspect} cut at #{at}"
+      end
+    end
+  end
+
+  test "an 8-bit introducer with nothing of a sequence after it types nothing" do
+    ["\x9B", "\x8F", "\u009B", "\u008F"].each do |introducer|
+      assert_equal [], feed(introducer)
+      assert_true keys.pending_escape?
+      assert_equal [], keys.flush, introducer.inspect
+      assert_equal ["a", "c"], feed("a#{introducer.b}c".b)
+      assert_equal [:enter], feed("#{introducer.b}\r".b)
+    end
+  end
 end

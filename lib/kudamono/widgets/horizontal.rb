@@ -18,7 +18,8 @@ module Kudamono
       end
 
       def inner_height(width)
-        children.zip(widths(width)).map { |child, w| child.natural_height(w) }.max || 0
+        # A child with no width is not drawn, so its border takes no rows either.
+        children.zip(widths(width)).map { |child, w| w.positive? ? child.natural_height(w) : 0 }.max || 0
       end
 
       def widths(total)

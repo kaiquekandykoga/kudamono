@@ -80,13 +80,41 @@ module Kudamono
     WIDTHS = {}
     MAX_CACHED_WIDTHS = 4096
     private_constant :WIDTHS, :MAX_CACHED_WIDTHS
+    # What is one cluster and stays one however wide it adds up to.
+    UNSPLIT = /\p{Extended_Pictographic}|\p{Regional_Indicator}|\p{Hangul}/
+    private_constant :UNSPLIT
 
     module_function
+
+    # The grapheme clusters of a text, as a terminal draws them: Unicode joins the
+    # consonants of Indic scripts, which terminals draw each in its own column.
+    def clusters(text)
+      return enum_for(:clusters, text) unless block_given?
+
+      text.each_grapheme_cluster do |cluster|
+        next yield(cluster) unless joined?(cluster)
+
+        parts(cluster).each { |part| yield part }
+      end
+    end
+
+    def joined?(cluster)
+      # Two characters cannot add up to more than two columns unless both are wide.
+      cluster.length > 2 && !cluster.match?(UNSPLIT) && cluster.each_char.sum { |char| of_char(char) } > 2
+    end
+
+    # Cut before each character that takes a column of its own.
+    def parts(cluster)
+      cluster.each_char.with_object([+""]) do |char, parts|
+        parts << +"" unless parts.last.empty? || char.match?(/\p{M}/) || of_char(char).zero?
+        parts.last << char
+      end
+    end
 
     def of(string)
       return string.size if narrow?(string)
 
-      string.each_grapheme_cluster.sum { |cluster| of_cluster(cluster) }
+      clusters(string).sum { |cluster| of_cluster(cluster) }
     end
 
     def of_cluster(cluster)
@@ -138,10 +166,13 @@ module Kudamono
     def decode(value)
       text = value.to_s
       text = text.dup.force_encoding(Encoding::UTF_8) if [Encoding::BINARY, Encoding::US_ASCII].include?(text.encoding)
-      return_lines(overprint(text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub))
+      replayed(text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub)
     rescue Encoding::ConverterNotFoundError
-      return_lines(overprint(text.dup.force_encoding(Encoding::UTF_8).scrub))
+      replayed(text.dup.force_encoding(Encoding::UTF_8).scrub)
     end
+
+    # Valid text with what a terminal would do with its movements done.
+    def replayed(text) = return_lines(Motion.retype(overprint(Motion.erase(Motion.replay(text)))))
 
     def overprint(text) = text.include?("\b") ? text.gsub(OVERSTRUCK) { overstruck($~) } : text
 
@@ -181,7 +212,7 @@ module Kudamono
       return text[0, columns.clamp(0, text.size)] if narrow?(text)
 
       used = 0
-      text.each_grapheme_cluster.take_while { |c| (used += of_cluster(c)) <= columns }.join
+      clusters(text).take_while { |c| (used += of_cluster(c)) <= columns }.join
     end
 
     def wrap(string, columns)
@@ -218,7 +249,7 @@ module Kudamono
     # Cuts a single word into pieces that fit; clusters wider than a line are dropped.
     def chop(word, columns)
       used = 0
-      word.each_grapheme_cluster.with_object([+""]) do |cluster, pieces|
+      clusters(word).with_object([+""]) do |cluster, pieces|
         size = of_cluster(cluster)
         next if size > columns
 
@@ -232,3 +263,5 @@ module Kudamono
     end
   end
 end
+
+require_relative "motion"

@@ -33,18 +33,43 @@ module Kudamono
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
+    # What one app class declares, in one object so that the class's own instance
+    # variables can't clash with it.
+    Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :watchers, :timers) do
+      def self.blank = new(nil, nil, nil, {}, {}, {}, [])
+    end
+
+    # Keys that the terminal sends as the same byte as another one.
+    SAME_BYTE = %w[i tab j enter m enter h backspace].each_slice(2).flat_map do |letter, key|
+      [[:"ctrl_#{letter}", key.to_sym], [:"alt_ctrl_#{letter}", :"alt_#{key}"]]
+    end.to_h.freeze
+    NAMES = SAME_BYTE.merge(space: " ").freeze
+
     # The key that `name`, as written in `on`, stands for: the parser gives typed
     # characters as strings and every other key as a symbol.
     def self.binding_key(name)
       return name unless name.is_a?(String) || name.is_a?(Symbol) || name.is_a?(Numeric)
 
-      text = name.to_s
-      return text.to_sym if text.length > 1
+      text = composed(name.to_s)
+      return NAMES.fetch(text.to_sym, text.to_sym) if text.length > 1
       return text unless text.match?(/\A[\x00-\x1F\x7F]\z/)
 
       parser = Keys.new
       (parser.feed(text) + parser.flush).first
     end
+
+    # As the parser has typed text: UTF-8, with accents composed.
+    def self.composed(text)
+      return text if text.ascii_only?
+
+      utf8 = if text.encoding == Encoding::BINARY
+               text.dup.force_encoding(Encoding::UTF_8)
+             else
+               text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+             end
+      utf8.scrub.unicode_normalize(:nfc)
+    end
+    private_class_method :composed
 
     # Stands in `covered` for a layer that covered `keys` while nothing had focus.
     Blur = Data.define(:keys)
@@ -70,6 +95,7 @@ module Kudamono
       @memory = {}
       @used = Set.new
       @containers = []
+      @asked = []
       @occurrences = Hash.new(0)
     end
 
@@ -118,6 +144,7 @@ module Kudamono
     # Focuses the widget with that key; nil removes focus.
     def focus_on(key)
       @previous ||= [@focus, @blurred]
+      @asked << key
       @focus = key
       @blurred = key.nil?
     end
@@ -129,6 +156,19 @@ module Kudamono
 
     def settle_focus
       @previous = nil
+      @asked.clear
+    end
+
+    # Whether something asked for since the focus was settled can be had.
+    def asked?(present) = @asked.any? { |key| key.nil? || present.include?(key) }
+
+    # Asking for a name the view lacks leaves what was asked for before it.
+    def drop_missing_requests(present)
+      return if @focus.nil? || present.include?(@focus)
+
+      index = @asked.rindex { |key| key.nil? || present.include?(key) } or return
+      @focus = @asked[index]
+      @blurred = @focus.nil?
     end
 
     def anonymous_key(site) = Anonymous.new(site, @occurrences[site] += 1)
@@ -163,6 +203,8 @@ module Kudamono
     end
 
     def binding_for(app, key, block)
+      raise ArgumentError, "input needs the name of a state, not #{key.inspect}" unless key.respond_to?(:to_sym)
+
       on_enter = block && ->(*args) { run_block(app, block, *args) }
       @used << key.to_sym
       { state: state, memory: (@memory[key.to_sym] ||= {}), on_enter: on_enter }

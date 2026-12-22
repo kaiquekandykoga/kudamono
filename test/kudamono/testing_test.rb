@@ -176,4 +176,63 @@ class TestingTest < AppTestCase
     ui.paste("é".encode("UTF-16LE"))
     assert_equal "é", ui.state.text
   end
+
+  test "press takes a key as on does" do
+    ui = start do
+      state seen: []
+      on(:q, "\n", 1, :space) { |key| state.seen << key }
+      view { label "" }
+    end
+    ui.press(:q, "\n", 1, :space)
+    assert_equal ["q", :enter, "1", " "], ui.state.seen
+  end
+
+  test "press passes a string of several characters on unchanged" do
+    ui = start do
+      state seen: []
+      on { |key| state.seen << key }
+      view { label "" }
+    end
+    assert_equal ["ab"], ui.press("ab").state.seen
+  end
+
+  test "deliver draws the view again though nothing was posted" do
+    ui = start do
+      state count: 0, a: "", b: ""
+      view do
+        label state.count
+        input :a
+        input :b
+      end
+    end
+    ui.state.count = 5
+    assert_equal "5", ui.deliver.to_s.lines.first.rstrip
+    ui.app.focus(:b)
+    ui.deliver.type("z")
+    assert_equal ["", "z"], [ui.state.a, ui.state.b]
+  end
+
+  test "deliver builds nothing once the app has quit" do
+    ui = start do
+      state runs: 0
+      on("q") { quit }
+      view { label state.runs += 1 }
+    end
+    ui.press("q").deliver
+    assert_equal 1, ui.state.runs
+  end
+
+  test "advance refuses to move the clock back" do
+    ui = start(Clock)
+    assert_raise(ArgumentError) { ui.advance(-1) }
+    assert_equal 1, ui.advance(1).state.ticks
+  end
+
+  test "type and paste take what is no string" do
+    ui = start do
+      state text: ""
+      view { input :text }
+    end
+    assert_equal "2024abc", ui.type(2024).paste(:abc).state.text
+  end
 end

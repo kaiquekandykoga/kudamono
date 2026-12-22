@@ -8,7 +8,9 @@ Search = Kudamono.app do
   state query: "", found: fruits, selected: 0, picked: nil
 
   on(change: :query) do |query|
-    state.found = fruits.grep(/#{Regexp.escape(query.strip)}/i)
+    # `strip` would leave Unicode spaces, such as the ideographic one.
+    wanted = query[/[^[:space:]](?:.*[^[:space:]])?/m].to_s
+    state.found = fruits.grep(/#{Regexp.escape(wanted)}/i)
     state.selected = 0
   end
   on(:up) { choose state.selected - 1 }

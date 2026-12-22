@@ -24,16 +24,17 @@ module Kudamono
 
       private
 
-      def inner_width(max) = children.map { |child| child.natural_width(max) }.max || 0
+      def inner_width(max) = children.map { |child| shown_width(child, max) }.max || 0
 
       def inner_height(width)
         children.each_with_index.map { |child, index| child.natural_height(layer_width(child, index, width)) }.max || 0
       end
 
       def draw_children(canvas, rect)
+        under = canvas.snapshot(rect) if children.size > 1
         children.each_with_index do |child, index|
           area = place(child, index, rect)
-          canvas.clear(area) if index.positive?
+          canvas.clear(area, under) if index.positive?
           child.render(canvas, area)
         end
       end

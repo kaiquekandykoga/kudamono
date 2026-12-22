@@ -24,6 +24,9 @@ module Kudamono
 
       private
 
+      # An underline is for the text, not for the space around it.
+      def backdrop = super&.with(underline: false)
+
       def content_width(max)
         @longest ||= lines.map { |line| Width.of(line) }.max || 0
         [@longest, max].min
@@ -105,7 +108,7 @@ module Kudamono
       def write_runs(canvas, x, y, line, looks)
         at = 0
         # Without CR, which clean removes, ASCII has a cluster per character.
-        clusters = line.ascii_only? ? line.each_char : line.each_grapheme_cluster
+        clusters = line.ascii_only? ? line.each_char : Width.clusters(line)
         runs = clusters.chunk do |cluster|
           look = looks[at]
           at += cluster.size

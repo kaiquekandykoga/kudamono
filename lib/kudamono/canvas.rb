@@ -62,14 +62,21 @@ module Kudamono
       write_clusters(x, y, text, style)
     end
 
-    # Blanks what is inside `rect` and the clip, backgrounds included.
-    def clear(rect)
+    # The cells inside `rect` and the clip, for `clear` to put back.
+    def snapshot(rect)
+      area = @clip.intersect(rect)
+      [area, @rows[area.y, area.height].to_a.map { |row| row[area.x, area.width] }]
+    end
+
+    # Blanks what is inside `rect` and the clip, backgrounds included, or puts back
+    # what a snapshot of a surrounding area holds there.
+    def clear(rect, under = nil)
       area = @clip.intersect(rect)
       return if area.width.zero? || area.height.zero?
 
-      @rows[area.y, area.height].each do |row|
-        blank_cut_edges(row, area.x, area.x + area.width)
-        row.fill(BLANK, area.x, area.width)
+      (area.y...(area.y + area.height)).each do |y|
+        blank_cut_edges(@rows[y], area.x, area.x + area.width)
+        @rows[y][area.x, area.width] = under ? restored(under, area, y) : Array.new(area.width, BLANK)
       end
     end
 
@@ -106,6 +113,15 @@ module Kudamono
 
     # Tracks the cursor and style already sent, to skip redundant sequences.
     class Pen
+      # Single characters that not every terminal takes to be wide: the emoji of the
+      # first plane and of after Unicode 9, lone regional indicators, and the trigrams
+      # and hexagrams, wide only since Unicode 16.
+      DOUBTFUL = Regexp.union(
+        /[\p{Emoji_Presentation}&&\u0000-\uFFFF]/,
+        /[\p{Regional_Indicator}\u2630-\u2637\u268A-\u268F\u4DC0-\u4DFF]/,
+        /[\u{1F300}-\u{1FAFF}&&\P{Age=9.0}]/
+      )
+
       def initialize(out)
         @out = out
         @x = @y = @style = nil
@@ -117,7 +133,7 @@ module Kudamono
         size = Width.of_cluster(cell.char)
         # Some terminals draw such a cluster in one column, which would leave the second
         # one as it was.
-        blank_under(x, y) if size == 2 && cell.char.length > 1
+        blank_under(x, y) if size == 2 && (cell.char.length > 1 || cell.char.match?(DOUBTFUL))
         @out << cell.char
         @style = cell.style
         @y = y
@@ -168,7 +184,7 @@ module Kudamono
 
     def write_clusters(x, y, text, style)
       cells = CELLS.for(style)
-      text.each_grapheme_cluster do |cluster|
+      Width.clusters(text) do |cluster|
         size = Width.of_cluster(cluster)
         next if size.zero?
 
@@ -209,6 +225,8 @@ module Kudamono
       style = style.with(bg: row[x].style.bg) if style.bg.nil? && row[x].style.bg
       row[x] = Cell.new(char, style)
     end
+
+    def restored((from, rows), area, y) = rows[y - from.y][area.x - from.x, area.width]
 
     # The half left outside of a wide character cut at either edge becomes a space.
     def blank_cut_edges(row, left, right)

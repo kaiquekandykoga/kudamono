@@ -943,4 +943,206 @@ class AppTest < AppTestCase
     screen.press(:tab, :f2)
     assert screen.app.focused?(nil)
   end
+
+  # An app whose state :hits counts how often the keys given to `on` ran.
+  def bound_app(*keys)
+    start do
+      state hits: 0
+      on(*keys) { state.hits += 1 }
+      view { label state.hits }
+    end
+  end
+
+  test "a key written in another encoding runs" do
+    assert_equal 1, bound_app("é".encode("ISO-8859-1")).press("é").state.hits
+  end
+
+  test "a key written in decomposed form runs when the composed one is typed" do
+    assert_equal 1, bound_app("e\u0301").press("é").state.hits
+  end
+
+  test "a key that the terminal sends as another one stands for that one" do
+    {
+      ctrl_i: :tab, ctrl_j: :enter, ctrl_m: :enter, ctrl_h: :backspace, "ctrl_m" => :enter,
+      alt_ctrl_i: :alt_tab, alt_ctrl_j: :alt_enter, alt_ctrl_m: :alt_enter, alt_ctrl_h: :alt_backspace
+    }.each do |name, key|
+      assert_equal 1, bound_app(name).press(key).state.hits, name.inspect
+    end
+  end
+
+  test "a range of control keys leaves tab, enter and backspace alone" do
+    screen = bound_app(:ctrl_a..:ctrl_z, :alt_ctrl_a..:alt_ctrl_z)
+    screen.press(:tab, :enter, :backspace, :alt_tab, :alt_enter, :alt_backspace)
+    assert_equal 0, screen.state.hits
+    assert_equal 2, screen.press(:ctrl_a, :alt_ctrl_z).state.hits
+  end
+
+  test "space stands for the space bar" do
+    [:space, "space"].each { |name| assert_equal 1, bound_app(name).press(" ").state.hits }
+  end
+
+  test "endless keys are refused when the class is defined" do
+    require "timeout"
+    ["a".., 1.., 1..Float::INFINITY, 1.step, [["a"..]]].each do |keys|
+      error = assert_raise(ArgumentError, keys.inspect) do
+        Timeout.timeout(1, RuntimeError) { Kudamono.app { on(keys) { nil } } }
+      end
+      assert_match(/endless/, error.message)
+    end
+  end
+
+  test "any enumerable of keys binds each of them" do
+    screen = bound_app(("a".."e").step(2), %w[x y].each)
+    assert_equal 5, screen.press("a", "c", "e", "x", "y", "b").state.hits
+  end
+
+  test "change: false is the same as none" do
+    screen = start do
+      state seen: []
+      on(change: false) { |key| state.seen << key }
+      on("a", change: false) { state.seen << :a }
+      view { label "" }
+    end
+    assert_equal ["z", :a], screen.press("z", "a").state.seen
+  end
+
+  test "change: takes names however deep in arrays and sets" do
+    screen = start do
+      state a: 0, b: 0, seen: 0
+      on("x") { state.a += 1 }
+      on("y") { state.b += 1 }
+      on(change: [[:a], Set[:b]]) { state.seen += 1 }
+      view { label "" }
+    end
+    assert_equal 2, screen.press("x", "y").state.seen
+  end
+
+  test "change: refuses what is no name" do
+    [5, [:a, nil]].each do |change|
+      error = assert_raise(ArgumentError) { Kudamono.app { on(change: change) { nil } } }
+      assert_match(/change.*(5|nil)/, error.message)
+    end
+  end
+
+  test "input needs the name of a state" do
+    [nil, 5].each do |name|
+      error = assert_raise(ArgumentError) { start { view { input name } } }
+      assert_equal "input needs the name of a state, not #{name.inspect}", error.message
+    end
+  end
+
+  test "the last declaration of a state wins, however its name is written" do
+    one = Kudamono.app do
+      state "n" => 1
+      state n: 2
+      state "n" => 3
+      view { label state.n }
+    end
+    assert_equal 3, start(one).state.n
+    child = Class.new(one) { state n: 4 }
+    grandchild = Class.new(child) { state "n" => 5 }
+    assert_equal [4, 5], [start(child).state.n, start(grandchild).state.n]
+  end
+
+  test "an app class may use any instance variable of its own" do
+    names = %i[title view timers bindings defaults watchers catch_all]
+    app = Kudamono.app do
+      title "T"
+      state n: 0
+      on("a") { state.n += 1 }
+      on { state.n += 10 }
+      on(change: :n) { nil }
+      every(1) { state.n += 100 }
+      view { label state.n }
+      names.each { |name| instance_variable_set(:"@#{name}", "mine") }
+    end
+    screen = start(app).press("a", "z").advance(1)
+    assert_equal "T", app.title
+    assert_equal "111", screen.to_s.rstrip
+    child = Class.new(app) { on("b") { state.n += 1000 } }
+    assert_equal 1001, start(child).press("a", "b").state.n
+  end
+
+  # Buttons :a, :b and :c, and what F1 asks of the focus.
+  def asking_app(&ask)
+    start(width: 30) do
+      on(:f1, &ask)
+      on(:f2) { focus nil }
+      view { horizontal { %i[a b c].each { |name| button(name, name: name) {} } } }
+    end
+  end
+
+  test "a missing name asked for after another leaves that one focused" do
+    screen = asking_app do
+      focus :b
+      focus :missing
+    end
+    assert_focus :b, screen.press(:f1)
+  end
+
+  test "a missing name asked for after a blur leaves the focus blurred" do
+    screen = asking_app do
+      focus nil
+      focus :missing
+    end
+    assert screen.press(:f1).app.focused?(nil)
+  end
+
+  test "a missing name after a name takes a blur away" do
+    screen = asking_app do
+      focus :c
+      focus :missing
+    end
+    assert_focus :c, screen.press(:f2, :f1)
+  end
+
+  # :a on the page, a dialog with :x and :y (F1 opens, F2 closes) and one over it
+  # with :z (F3 opens, F4 closes). F5 blurs, F6 blurs and closes the first dialog,
+  # F7 asks for a missing name and closes it.
+  def layered_app
+    start(width: 30, height: 12) do
+      state first: false, second: false
+      on(:f1) { state.first = true }
+      on(:f2) { state.first = false }
+      on(:f3) { state.second = true }
+      on(:f4) { state.second = false }
+      on(:f5) { focus nil }
+      on(:f6) do
+        focus nil
+        state.first = false
+      end
+      on(:f7) do
+        focus :missing
+        state.first = false
+      end
+      view do
+        overlay do
+          button("a", name: :a) {}
+          vertical { %i[x y].each { |name| button(name, name: name) {} } } if state.first
+          button("z", name: :z) {} if state.second
+        end
+      end
+    end
+  end
+
+  test "a blur made in a dialog goes with the dialog" do
+    screen = layered_app
+    assert_focus :a, screen.press(:f1, :f5, :f2)
+    assert_focus :a, screen.press(:f1, :f5, :f7)
+  end
+
+  test "a blur made in the event that closes a dialog stays" do
+    assert layered_app.press(:f1, :f6).app.focused?(nil)
+  end
+
+  test "a blur from before a dialog comes back though it was blurred again inside" do
+    screen = layered_app.press(:f5, :f1, :tab, :f5, :f2)
+    assert screen.app.focused?(nil)
+  end
+
+  test "a blur made in a dialog over a dialog goes back to the lower one's focus" do
+    screen = layered_app.press(:f1, :tab, :f3, :f5, :f4)
+    assert_focus :y, screen
+    assert_focus :a, screen.press(:f2)
+  end
 end

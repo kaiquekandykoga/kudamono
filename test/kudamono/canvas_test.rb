@@ -317,4 +317,20 @@ class CanvasTest < Test::Unit::TestCase
     assert_include before_text, "ab"
     assert_not_include before_text, "c"
   end
+
+  test "a character that may be drawn one column wide is drawn over two spaces" do
+    ["\u2615", "\u2B50", "\u{1F1E7}", "\u2630", "\u268F", "\u4DC0", "\u{1F6D8}", "\u{1FAE9}", "\u{1F979}"].each do |char|
+      c = canvas(3, 1)
+      c.write(1, 0, char)
+      assert_equal painted("\e[0m   \e[1;2H#{char}"), c.diff(nil), char.dump
+    end
+  end
+
+  test "ordinary wide characters are drawn once" do
+    ["\u4E16", "\uD55C", "\u30AB", "\uFF21", "\u{20000}", "\u{1F34E}"].each do |char|
+      c = canvas(2, 1)
+      c.write(0, 0, char)
+      assert_equal painted("\e[0m#{char}"), c.diff(nil), char.dump
+    end
+  end
 end

@@ -416,4 +416,23 @@ class WidthTest < Test::Unit::TestCase
       assert_equal 0, W.of(code.chr(Encoding::UTF_8)), code.to_s(16)
     end
   end
+
+  test "consonant clusters of Indic scripts take a column for each consonant" do
+    assert_equal 4, W.of("स्त्री")
+    assert_equal 3, W.of("ক্ষ্ম")
+    assert_equal ["स्", "त्", "री"], W.clusters("स्त्री").to_a
+    assert_equal "स्त्", W.truncate("स्त्री", 3)
+    assert_equal ["स्त्", "री"], W.wrap("स्त्री", 3)
+    assert_equal 2, W.clusters("\u1100\u1100\u1161").sum { |cluster| W.of_cluster(cluster) }
+    assert_equal ["\u1100\u1100\u1161"], W.clusters("\u1100\u1100\u1161").to_a
+    assert_equal 2, W.of("👨\u200D👩\u200D👧")
+  end
+
+  test "a canvas draws what follows a consonant cluster after it" do
+    canvas = Kudamono::Canvas.new(6, 1)
+    canvas.write(0, 0, "स्त्रीx")
+    previous = canvas.diff(nil)
+    assert_include previous, "x"
+    assert_equal "x", canvas.send(:rows)[0][4].char
+  end
 end

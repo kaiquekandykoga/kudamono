@@ -3,6 +3,7 @@
 require_relative "canvas"
 require_relative "error"
 require_relative "keys"
+require_relative "terminal"
 require_relative "watcher"
 
 module Kudamono
@@ -56,6 +57,7 @@ module Kudamono
       return unless running?
 
       @terminal.resume
+      set_title(@terminal)
       @context.redraw = true
     end
 
@@ -95,6 +97,11 @@ module Kudamono
       refresh if running?
     end
 
+    # Draws the view again for what changed outside of an event.
+    def rebuild
+      refresh if running?
+    end
+
     # Sets the screen's size and, if that changed it, rebuilds the view and
     # returns true. The view first runs here, once the size is known.
     def resize(width, height)
@@ -118,15 +125,20 @@ module Kudamono
       @context.restart
       terminal.open do
         @context.wake = terminal.method(:wake)
-        terminal.title = app.class.title if app.class.title
+        set_title(terminal)
         @painted = nil
         resize(*terminal.size)
         paint(terminal)
         nil while running? && step(terminal, parser)
-      ensure
-        @context.wake = nil
-        @context.finish_run
       end
+    ensure
+      # Around `open` too: a terminal that can't be opened ends the run as well.
+      @context.wake = nil
+      @context.finish_run
+    end
+
+    def set_title(terminal)
+      terminal.title = app.class.title if app.class.title
     end
 
     # Waits for input or a timer; false once there is nothing more to read.
@@ -192,7 +204,11 @@ module Kudamono
       return unless running?
 
       current = canvas
-      output = current.diff(@context.redraw ? nil : @painted)
+      previous = @painted unless @context.redraw
+      output = current.diff(previous)
+      # Without a previous paint the screen may be anything, even out of the mode:
+      # a program run from a block leaves it on exit.
+      output = Terminal::MODE + output unless previous
       terminal.write(output) unless output.empty?
       @painted = current
       @context.redraw = false
@@ -212,7 +228,8 @@ module Kudamono
     end
 
     # Builds again while the focus turns out to be another than the build was
-    # told, so that `focused?` was right while building. Returns the focus.
+    # told, so that `focused?` was right while building, and while the view changes
+    # watched state, so that its blocks have run. Returns the focus.
     def build_focused
       started = nil
       1.upto(MAX_BUILDS) do |count|
@@ -220,11 +237,21 @@ module Kudamono
         focus = resolve_focus
         @context.settle_focus
         # A request for what can't be had is made again by every build.
-        done = focus == (count == 1 ? @context.focus : started)
+        done = focus == (started ? started.first : @context.focus)
         @context.focus = focus
-        return focus if done || count == MAX_BUILDS || !running?
+        return focus if count == MAX_BUILDS || !running?
 
-        started = focus
+        if @watcher.pending?
+          @watcher.run
+          return focus unless running?
+
+          # The blocks may have asked for another focus, as before a first build.
+          started = nil
+        elsif done
+          return focus
+        else
+          started = [focus]
+        end
       end
     end
 
@@ -238,13 +265,23 @@ module Kudamono
     # request that can't be met, or else to the first one.
     def resolve_focus
       present = @root.enum_for(:each).grep(Widgets::Focusable).map(&:key)
+      @context.drop_missing_requests(present)
       # A request for a name the view lacks leaves a blur as it was.
       @context.blurred = true if @context.previously_blurred? && !present.include?(@context.focus)
       reachable = @focusables.map(&:key)
+      lift_blur(present, reachable)
       remember_covered(present, reachable)
       focus = kept_or_recalled(reachable) unless @context.blurred
       @context.covered.reject! { |entry| keys_of(entry).intersect?(reachable) }
       focus
+    end
+
+    # A blur made in a layer goes with that layer, so what it covered returns.
+    def lift_blur(present, reachable)
+      return unless @context.blurred && !@context.asked?(present)
+      return if Array(@context.reachable).intersect?(present)
+
+      @context.blurred = false if @context.covered.any? { |entry| keys_of(entry).intersect?(reachable) }
     end
 
     def remember_covered(present, reachable)

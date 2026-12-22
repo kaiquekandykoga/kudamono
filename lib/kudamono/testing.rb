@@ -15,28 +15,27 @@ module Kudamono
         resize(width, height)
       end
 
+      # Takes keys as `on` does.
       def press(*keys)
-        keys.each do |key|
-          @runtime.press(key)
-          render
-        end
-        self
+        send_keys(keys.map { |key| meant(key) })
       end
 
       # Sends text the way a terminal would, one key per character.
       def type(text)
         parser = Keys.new
-        press(*parser.feed(utf8(text)), *parser.flush)
+        send_keys(parser.feed(utf8(text.to_s)) + parser.flush)
       end
 
       # Sends text the way a terminal pastes it, which never includes the end marker.
       def paste(text)
-        text = utf8(text).b
+        text = utf8(text.to_s).b
         nil while text.gsub!(Keys::PASTE_END, "")
         type("#{Keys::PASTE_START}#{text}#{Keys::PASTE_END}")
       end
 
       def advance(seconds)
+        raise ArgumentError, "advance can't go back in time: #{seconds}" if seconds.negative?
+
         target = @now + seconds
         while running? && (due = @runtime.next_due) && due <= target + Runtime::EPSILON
           @now = due
@@ -54,7 +53,8 @@ module Kudamono
       end
 
       def deliver
-        @runtime.deliver
+        # Also with nothing posted, the test may have changed the state or the focus.
+        @runtime.rebuild unless @runtime.deliver
         render
         self
       end
@@ -65,6 +65,19 @@ module Kudamono
       def running? = @runtime.running?
 
       private
+
+      # A string of several characters names no key, so it stays as it is.
+      def meant(key)
+        key.is_a?(String) && key.length > 1 ? key : Context.binding_key(key)
+      end
+
+      def send_keys(keys)
+        keys.each do |key|
+          @runtime.press(key)
+          render
+        end
+        self
+      end
 
       # The parser reads UTF-8, as a terminal sends it; BINARY is raw bytes already.
       def utf8(text)

@@ -154,4 +154,17 @@ class GridTest < WidgetTestCase
       end
     end
   end
+
+  test "a cell without width does not count towards the height of its row" do
+    boxed = tree(W::Vertical.new(border: :single), label("x"))
+    squeezed = grid(label("aaaaaa"), boxed, columns: %i[auto auto])
+    assert_equal 1, squeezed.natural_height(6)
+    narrow = grid(label("ab"), label("x", width: 0, height: 4), columns: 2)
+    assert_equal 1, narrow.natural_height(6)
+  end
+
+  test "a cell hidden with height 0 adds no width to its column" do
+    node = grid(label("ok"), label("a hidden detail", height: 0), columns: 1)
+    assert_equal 2, node.natural_width(40)
+  end
 end

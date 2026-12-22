@@ -360,4 +360,77 @@ class WatcherTest < AppTestCase
     end
     assert_equal [[1], [2]], screen.press("a", "b").state.seen
   end
+
+  test "a hash's default changed in place counts as a change" do
+    screen = start do
+      state counts: Hash.new([]), calls: 0
+      on(change: :counts) { state.calls += 1 }
+      on("a") { state.counts[:a] << 1 }
+      view { label "" }
+    end
+    assert_equal 1, screen.press("a", "x").state.calls
+  end
+
+  test "hashes with default procs, or that are their own default, stay unchanged" do
+    screen = start do
+      own = {}
+      own.default = own
+      state made: Hash.new { |hash, key| hash[key] = [] }, own: own, calls: 0
+      on(change: %i[made own]) { state.calls += 1 }
+      view { label "" }
+    end
+    assert_equal 0, screen.press("x", "y").state.calls
+  end
+
+  test "a state changed by the view runs its block before the screen is shown" do
+    screen = start do
+      state selected: nil, note: "none"
+      on(change: :selected) { |selected| state.note = "selected #{selected}" }
+      view do
+        state.selected ||= 0
+        label state.note
+      end
+    end
+    assert_equal "selected 0", screen.to_s.rstrip
+  end
+
+  test "a view that keeps changing watched state stops being built, without an error" do
+    screen = start do
+      state count: 0, calls: 0
+      on(change: :count) { state.calls += 1 }
+      view { label state.count += 1 }
+    end
+    max = Kudamono::Runtime::MAX_BUILDS
+    assert_equal [max, max - 1], [screen.state.count, screen.state.calls]
+    screen.press("x")
+    assert_equal 2 * max, screen.state.count
+  end
+
+  test "a focus asked for by a block that the view's change ran is settled" do
+    screen = start do
+      state ready: false
+      on(change: :ready) { focus :b }
+      view do
+        state.ready = true
+        horizontal { %i[a b].each { |name| button(name, name: name) {} } }
+      end
+    end
+    assert screen.app.focused?(:b)
+    screen.press(:enter)
+    assert screen.app.focused?(:b)
+  end
+
+  test "the view does not run again after a block it set off has quit" do
+    screen = start do
+      state ready: false, runs: 0
+      on(change: :ready) { quit }
+      view do
+        state.runs += 1
+        state.ready = true
+        label ""
+      end
+    end
+    assert_false screen.running?
+    assert_equal 1, screen.state.runs
+  end
 end

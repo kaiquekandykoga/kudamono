@@ -4,23 +4,36 @@ module Kudamono
   # Immutable text appearance. `to_s` is the escape sequence that selects it.
   Style = Data.define(:fg, :bg, :bold, :dim, :italic, :underline, :reverse) do
     def initialize(fg: nil, bg: nil, bold: false, dim: false, italic: false, underline: false, reverse: false)
-      fg ||= nil
-      bg ||= nil
+      fg = Style.own(fg || nil)
+      bg = Style.own(bg || nil)
       [fg, bg].each { |colour| Style.check!(colour) }
-      super(fg: Style.own(fg), bg: Style.own(bg), bold:, dim:, italic:, underline:, reverse:)
+      super(fg:, bg:, bold:, dim:, italic:, underline:, reverse:)
     end
 
-    # The caller may change its string in place, which the diff would then not see.
-    def self.own(colour) = colour.is_a?(String) && !colour.frozen? ? colour.dup.freeze : colour
+    # A colour string as frozen UTF-8: the caller may change its own in place, which
+    # the diff would then not see. One that can't be converted is left to `check!`.
+    def self.own(colour)
+      return colour unless colour.is_a?(String)
+
+      colour = colour.encode(Encoding::UTF_8) unless colour.encoding == Encoding::UTF_8
+      colour.frozen? ? colour : colour.dup.freeze
+    rescue EncodingError
+      colour
+    end
 
     def self.check!(colour)
       valid = case colour
               when nil then true
               when Symbol then Style::COLOURS.include?(colour)
               when Integer then colour.between?(0, 255)
-              when String then colour.match?(/\A#\h{6}\z/)
+              when String then hex?(colour)
               end
       raise ArgumentError, "unknown colour #{colour.inspect}" unless valid
+    end
+
+    # Anything else would make match? raise.
+    def self.hex?(colour)
+      colour.encoding == Encoding::UTF_8 && colour.valid_encoding? && colour.match?(/\A#\h{6}\z/)
     end
 
     def merge(other)

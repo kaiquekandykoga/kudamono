@@ -457,4 +457,115 @@ class LayoutTest < WidgetTestCase
       [nil, false, 1r, 1.5].each { |value| assert_nothing_raised { W::Vertical.new(option => value) } }
     end
   end
+
+  test "scroll_to shows the child asked for past endless gaps" do
+    [0, 1, 2].each do |index|
+      node = tree(W::Vertical.new(scroll_to: index, gap: Float::INFINITY), label("a"), label("b"), label("c"))
+      expected = index.zero? ? ["a", "", ""] : ["", "", %w[a b c][index]]
+      assert_equal expected, lines(node, 3, 3), index.to_s
+    end
+    tall = tree(W::Vertical.new(scroll_to: 1, gap: Float::INFINITY), label("a"), label("1\n2\n3"))
+    assert_equal %w[1 2], lines(tall, 1, 2)
+  end
+
+  test "a title of only spaces leaves the border unbroken and the width alone" do
+    ["  ", " \u3000\u00A0 ", " \u200B "].each do |title|
+      box = tree(W::Vertical.new(title: title), label("x"))
+      assert_equal ["┌────┐", "│x   │", "└────┘"], lines(box, 6, 3), title.dump
+      assert_equal 3, box.natural_width(20), title.dump
+    end
+  end
+
+  test "a cut title loses the spaces at its end, a title that fits does not" do
+    assert_equal ["┌ ab ─┐"], lines(W::Vertical.new(title: "ab cd"), 7, 1)
+    assert_equal ["┌ ab  ─┐"], lines(W::Vertical.new(title: "ab "), 8, 1)
+    assert_equal ["┌───┐"], lines(W::Vertical.new(title: " ab"), 5, 1)
+  end
+
+  # Records where it is drawn, and asks for `natural` cells each way.
+  class Probe < W::Node
+    attr_reader :area
+
+    def initialize(natural, **options)
+      super(**options)
+      @natural = natural
+    end
+
+    def render(_canvas, rect) = @area = rect
+
+    private
+
+    def content_width(max) = [@natural, max].min
+    def content_height(_width) = @natural
+  end
+
+  test "squeezed children take no gap from the fixed ones" do
+    %i[height width].each do |side|
+      layout = side == :height ? W::Vertical : W::Horizontal
+      probes = [[3], [3, 3], [20], [3, 3]].map { |natural, fixed| Probe.new(natural, side => fixed) }
+      node = tree(layout.new(gap: 1), *probes)
+      paint(node, *(side == :height ? [1, 11] : [11, 1]))
+      assert_equal [2, 3, 0, 3], probes.map { |probe| probe.area.public_send(side) }, side.to_s
+    end
+  end
+
+  test "fixed sizes are kept in place whenever they fit with all the gaps" do
+    random = Random.new(8)
+    builders = {
+      vertical: [:height, ->(gap, probes) { tree(W::Vertical.new(gap: gap), *probes) }],
+      horizontal: [:width, ->(gap, probes) { tree(W::Horizontal.new(gap: gap), *probes) }]
+    }
+    500.times do
+      fixed = Array.new(random.rand(1..6)) { random.rand(3).zero? ? random.rand(1..5) : nil }
+      naturals = fixed.map { random.rand(0..20) }
+      gap = random.rand(0..3)
+      total = fixed.compact.sum + (gap * (fixed.size - 1)) + random.rand(0..12)
+      next if total.zero?
+
+      builders.each do |name, (side, build)|
+        probes = fixed.zip(naturals).map { |size, natural| Probe.new(natural, side => size, grow: random.rand(2)) }
+        paint(build.call(gap, probes), *(side == :height ? [1, total] : [total, 1]))
+        assert_kept(probes.map(&:area), fixed, side, total, "#{name} #{fixed} #{naturals} #{gap} #{total}")
+      end
+      { width: :columns, height: :rows }.each do |side, tracks|
+        kinds = fixed.map { |size| size || %i[auto grow].sample(random: random) }
+        probes = naturals.map { |natural| Probe.new(natural) }
+        options = tracks == :rows ? { columns: [1], rows: kinds } : { columns: kinds }
+        paint(tree(W::Grid.new(gap: gap, **options), *probes), *(side == :height ? [1, total] : [total, 30]))
+        assert_kept(probes.map(&:area), fixed, side, total, "grid #{tracks} #{kinds} #{naturals} #{gap} #{total}")
+      end
+    end
+  end
+
+  # Every fixed child has all its size inside the area, and no child starts before
+  # the one ahead of it ends.
+  def assert_kept(areas, fixed, side, total, message)
+    at = side == :height ? :y : :x
+    reach = 0
+    areas.zip(fixed) do |area, size|
+      next assert_nil(size, message) unless area
+
+      extent = area.public_send(side)
+      assert_operator area.public_send(at), :>=, reach, message if extent.positive?
+      reach = area.public_send(at) + extent if extent.positive?
+      next unless size
+
+      assert_equal size, extent, message
+      assert_operator reach, :<=, total, message
+    end
+  end
+
+  test "a child of a horizontal squeezed to no width adds no height" do
+    boxed = tree(W::Vertical.new(border: :single), label("x"))
+    row = tree(W::Horizontal.new, label("aaaaaa"), boxed)
+    assert_equal 1, row.natural_height(6)
+    assert_equal ["aaaaaa", "below"], lines(tree(W::Vertical.new, row, label("below")), 6, 2)
+    tall = tree(W::Horizontal.new, label("aaaaaa"), label("x", height: 4))
+    assert_equal 1, tall.natural_height(6)
+  end
+
+  test "a child of a vertical hidden with height 0 adds no width" do
+    column = tree(W::Vertical.new, label("ok"), label("a hidden detail", height: 0))
+    assert_equal 2, column.natural_width(40)
+  end
 end

@@ -70,7 +70,7 @@ and they may call widget words, which makes them components.
 | Class word                 | Meaning                                                       |
 | -------------------------- | ------------------------------------------------------------- |
 | `title "name"`             | Terminal title                                                |
-| `state name: default, ...` | Declares state; each app instance gets its own copy           |
+| `state name: default, ...` | Declares state; each app instance gets its own copy, see State |
 | `on(*keys) { \|key\| }`      | Binds keys, also ranges of them (or `:paste`); with no keys, catches every unhandled key |
 | `on(change: :name) { \|value, before\| }` | Runs when `state.name` has changed; see Changes to the state |
 | `every(seconds) { }`       | Timer                                                         |
@@ -93,14 +93,29 @@ A block may also be a symbol that names a method of the app, private ones includ
 | `focused?(:name)` | Whether it has focus; `focused?(nil)` is whether nothing has  |
 
 If another program has written over the screen, `redraw` repairs it, for
-example from a key:
+example from a key, or after an editor:
 
 ```ruby
 on(:ctrl_l) { redraw }
+on("e") { system("vim", "notes.txt"); redraw }
 ```
 
 A block may run another app, such as `on("e") { Editor.run }`. The first one waits,
 and is drawn again when the other has quit.
+
+### State
+
+Each app instance starts with copies of the defaults: of strings, arrays, hashes, sets,
+structs and `Data`, and of what is in them. Any other object is shared by all instances,
+so make one that can change in `initialize`:
+
+```ruby
+state player: nil
+
+def initialize
+  state.player = Player.new
+end
+```
 
 ### Changes to the state
 
@@ -202,7 +217,9 @@ to the end; one that leaves the text equal doesn't.
 
 A `label` draws the colours in its text, so `label "\e[32mok\e[0m"` is a green "ok".
 They go on top of the label's own style, which `\e[0m` returns to, and each label
-starts afresh. Any other escape sequence is removed and never reaches the terminal.
+starts afresh. Any other escape sequence is removed and never reaches the terminal, but
+the ones that move the cursor along a line or to the next one count as the spaces or the
+line break they make.
 Most commands print colours only when asked to, for example with `--color=always`.
 
 A button without a `name:` is recognised between renders by the lines its block and
@@ -258,13 +275,16 @@ Printable keys are strings (`"a"`, `"+"`, `" "`). The others are symbols:
 - `:ctrl_a` to `:ctrl_z` (Ctrl+I is `:tab`, Ctrl+J is `:enter`, Ctrl+M is
   `:enter`, Ctrl+H is `:backspace`), `:ctrl_space`, `:ctrl_backslash`,
   `:ctrl_right_bracket`, `:ctrl_caret`, `:ctrl_underscore` (also Ctrl+/)
-- `:alt_x` and so on, including `:alt_enter`, `:alt_space`, `:alt_backspace`
+- `:alt_x` and so on, including `:alt_enter`, `:alt_tab`, `:alt_space`, `:alt_backspace`
+  and, with Ctrl too, `:alt_ctrl_x`
 
 Modifiers on arrows and other special keys are ignored.
 
 `on` also takes a printable key as a symbol or a number, such as `on(:q)` or
-`on(1..9)`, and the others as strings, such as `on("enter")` or `on("\n")`. The
-block always gets the key as listed here.
+`on(1..9)`, the space as `:space`, and the others as strings, such as `on("enter")` or
+`on("\n")`. `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs above, but a range
+such as `on(:ctrl_a..:ctrl_z)` leaves those out. The block always gets the key as listed
+here.
 
 Pasted text is not read as key presses. It goes to the focused input, which
 inserts it on one line, without the line breaks at its end and without submitting. Otherwise it goes to

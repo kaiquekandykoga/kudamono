@@ -49,7 +49,7 @@ module Kudamono
       def column_naturals(max)
         Array.new(@columns.size) do |column|
           cells = children.drop(column).each_slice(@columns.size).map(&:first)
-          cells.map { |child| child.natural_width(max) }.max || 0
+          cells.map { |child| shown_width(child, max) }.max || 0
         end
       end
 
@@ -68,9 +68,12 @@ module Kudamono
       def row_naturals(widths)
         Array.new(row_kinds.size) do |row|
           cells = children[row * widths.size, widths.size] || []
-          cells.zip(widths).map { |child, width| child.natural_height(within(child.width, width)) }.max || 0
+          cells.zip(widths).map { |child, width| cell_height(child, within(child.width, width)) }.max || 0
         end
       end
+
+      # A cell with no width is not drawn, so it takes no rows either.
+      def cell_height(child, width) = width.positive? ? child.natural_height(width) : 0
 
       # Track sizes with nothing cut off: every growing track is as large as the largest.
       def natural_tracks(kinds, naturals)

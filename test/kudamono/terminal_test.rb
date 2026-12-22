@@ -223,4 +223,18 @@ class TerminalTest < Test::Unit::TestCase
     @slave.winsize = [0, 40]
     assert_equal [40, 24], @terminal.size
   end
+
+  test "writes UTF-8 bytes whatever encoding the output has, and leaves it that" do
+    text = "é あ \e[0m"
+    %w[shift_jis iso-8859-1 utf-16le utf-16 iso-2022-jp].each do |name|
+      reader, writer = IO.pipe
+      writer.set_encoding(name)
+      writer.write_nonblock("<")
+      Kudamono::Terminal.new(input: StringIO.new, output: writer).write(text)
+      assert_equal Encoding.find(name), writer.external_encoding, name
+      writer.close
+      assert_equal "<#{text}".b, reader.binmode.read, name
+      reader.close
+    end
+  end
 end

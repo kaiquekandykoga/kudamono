@@ -207,4 +207,13 @@ class LabelTest < WidgetTestCase
     expected.write(0, 2, "dd", Kudamono::Style.new(fg: :green))
     assert_equal expected.diff(nil), canvas.diff(nil)
   end
+
+  test "the blank area of a label is not underlined" do
+    [{ bg: :blue }, { reverse: true }].each do |options|
+      cells = paint(label("hi", underline: true, **options), 4, 2).send(:rows).flatten
+      assert_equal [true, true] + [false] * 6, cells.map { |cell| cell.style.underline }, options.inspect
+      assert_equal [options[:bg]] * 8, cells.map { |cell| cell.style.bg }, options.inspect
+      assert_equal [!!options[:reverse]] * 8, cells.map { |cell| cell.style.reverse }, options.inspect
+    end
+  end
 end

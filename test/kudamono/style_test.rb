@@ -38,4 +38,16 @@ class StyleTest < Test::Unit::TestCase
     assert_nil Kudamono::Style.new(fg: false).fg
     assert_nil Kudamono::Style.new(bg: false).bg
   end
+
+  test "a colour string may come in another encoding" do
+    red = Kudamono::Style.new(fg: "#ff0000".encode("UTF-16LE"), bg: "#00ff00".b)
+    assert_equal Kudamono::Style.new(fg: "#ff0000", bg: "#00ff00").to_s, red.to_s
+  end
+
+  test "a colour string that is not text is an unknown colour" do
+    ["\xFF", "#ff000\xFF", "#ff0000".dup.force_encoding(Encoding::UTF_7)].each do |colour|
+      error = assert_raise(ArgumentError, colour.inspect) { Kudamono::Style.new(fg: colour) }
+      assert_match(/\Aunknown colour/, error.message)
+    end
+  end
 end

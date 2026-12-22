@@ -765,4 +765,50 @@ class RuntimeTest < AppTestCase
     run_app(FakeTerminal.new) { view { label "b" } }
     assert_not_include first.output, :resume
   end
+
+  test "a redraw goes back into the terminal's mode, in one write with the paint" do
+    terminal = FakeTerminal.new([0, "\f"])
+    run_app(terminal) do
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end
+    assert_equal 2, terminal.output.size
+    assert terminal.output.last.start_with?(Kudamono::Terminal::MODE)
+  end
+
+  test "a full paint for a new size leaves the terminal's mode alone" do
+    terminal = FakeTerminal.new([0, nil, [8, 3]])
+    run_app(terminal) { view { label "x" } }
+    assert_include terminal.output.last, "\e[2J"
+    assert_not_include terminal.output.last, Kudamono::Terminal::MODE
+  end
+
+  test "an outer app sets its title again when it resumes" do
+    inner = Kudamono.app do
+      title "Inner"
+      view { label "i" }
+    end
+    terminal = FakeTerminal.new([0, "e"])
+    run_app(terminal) do
+      title "Outer"
+      on("e") { inner.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }) }
+      view { label "o" }
+    end
+    assert_equal %w[Outer Outer], terminal.titles
+  end
+
+  test "a run whose terminal can't be opened counts as ended, and keeps the posts made before it" do
+    app = Kudamono.app do
+      state seen: []
+      view { label "x" }
+    end.new
+    closed = FakeTerminal.new
+    closed.define_singleton_method(:open) { raise Kudamono::Error, "no TTY" }
+    app.post { state.seen << "before" }
+    assert_raise(Kudamono::Error) { run_instance(app, closed) }
+    app.post { state.seen << "late" }
+    assert_equal 1, app.kudamono.posts.size
+    run_instance(app, FakeTerminal.new([0, posting(app) { state.seen << "during" }]))
+    assert_equal %w[before during], app.state.seen
+  end
 end

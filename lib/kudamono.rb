@@ -3,6 +3,7 @@
 require_relative "kudamono/version"
 require_relative "kudamono/error"
 require_relative "kudamono/width"
+require_relative "kudamono/motion"
 require_relative "kudamono/style"
 require_relative "kudamono/ansi"
 require_relative "kudamono/rect"

@@ -19,7 +19,7 @@ module Kudamono
         index.respond_to?(:nan?) && index.nan? ? 0 : index
       end
 
-      def inner_width(max) = children.map { |child| child.natural_width(max) }.max || 0
+      def inner_width(max) = children.map { |child| shown_width(child, max) }.max || 0
 
       def inner_height(width)
         naturals = children.map { |child| child.natural_height(within(child.width, width)) }
@@ -28,10 +28,13 @@ module Kudamono
 
       def draw_children(canvas, rect)
         heights = heights_within(rect)
-        top = rect.y - scroll(heights, rect.height)
+        # A gap as high as the area already hides the neighbours, and an endless one
+        # would leave no number to draw at.
+        gap = @scroll_to ? [@gap, rect.height].min : @gap
+        top = rect.y - scroll(heights, rect.height, gap)
         children.zip(heights) do |child, height|
           child.render(canvas, Rect.new(rect.x, top, within(child.width, rect.width), height))
-          top += height + @gap
+          top += height + gap
         end
       end
 
@@ -47,11 +50,11 @@ module Kudamono
 
       # How far to move the children up to show the one asked for, from its start
       # if it is taller than the area.
-      def scroll(heights, visible)
+      def scroll(heights, visible, gap)
         return 0 unless @scroll_to && !children.empty?
 
         index = @scroll_to.clamp(0, children.size - 1).floor
-        top = heights.take(index).sum + between(index + 1, @gap)
+        top = heights.take(index).sum + between(index + 1, gap)
         (top + heights[index] - visible).clamp(0, top)
       end
     end

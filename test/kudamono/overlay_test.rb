@@ -88,4 +88,44 @@ class OverlayTest < WidgetTestCase
     node = overlay(label(""), label("x"), valign: nil)
     assert_equal ["", "  x", ""], lines(node, 5, 3)
   end
+
+  def backgrounds(node, width, height)
+    paint(node, width, height).send(:rows).map { |row| row.map { |cell| cell.style.bg } }
+  end
+
+  test "a layer above the first keeps the backgrounds behind the overlay" do
+    layers = -> { [label("aaaaaa"), label("x")] }
+    own = overlay(*layers.call, bg: :blue)
+    around = tree(W::Vertical.new(bg: :blue), overlay(*layers.call))
+    [own, around].each do |node|
+      assert_equal ["aaxaaa"], lines(node, 6, 1)
+      assert_equal [[:blue] * 6], backgrounds(node, 6, 1)
+    end
+    inner = overlay(label("aaaa", bg: :red), label("x", width: 2), width: 4)
+    nested = overlay(label("cccccc", bg: :green), inner, bg: :blue)
+    assert_equal [%i[green red blue blue red green]], backgrounds(nested, 6, 1)
+  end
+
+  test "restoring what is under a layer respects clipping and wide characters" do
+    node = overlay(label("日本語", wrap: false), label("x", width: 4), bg: :blue)
+    assert_equal [" x"], lines(node, 6, 1)
+    assert_equal [[:blue] * 6], backgrounds(node, 6, 1)
+    layered = tree(W::Overlay.new(height: 3), label(""), label("y\ny\ny", width: 1))
+    scrolled = tree(W::Vertical.new(scroll_to: 1, bg: :red), label("top"), layered)
+    assert_equal [" y", " y"], lines(scrolled, 3, 2)
+    assert_equal [[:red] * 3] * 2, backgrounds(scrolled, 3, 2)
+  end
+
+  test "endless padding leaves only the border" do
+    endless = -> (**options) { overlay(label("a"), label("b"), padding: Float::INFINITY, **options) }
+    assert_equal ["", ""], lines(endless.call, 4, 2)
+    assert_equal ["┌──┐", "└──┘"], lines(endless.call(border: :single), 4, 2)
+  end
+
+  test "a layer hidden with height 0 adds no width" do
+    hidden = overlay(label(""), label("a hidden detail", height: 0), label("ok"))
+    assert_equal 2, hidden.natural_width(40)
+    dialog = tree(W::Vertical.new(border: :single), label("ok"), label("a hidden detail", height: 0))
+    assert_equal ["", "  ┌──┐", "  │ok│", "  └──┘", ""], lines(overlay(label(""), dialog), 8, 5)
+  end
 end

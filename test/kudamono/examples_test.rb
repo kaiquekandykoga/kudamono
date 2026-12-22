@@ -279,4 +279,32 @@ class ExamplesTest < AppTestCase
     assert_equal ["Apple"], screen.state.found
     assert_equal " apple ", screen.state.query
   end
+
+  test "search ignores Unicode spaces around the query" do
+    screen = start(Search, width: 60, height: 20)
+    screen.type("\u3000apple\u00A0")
+    assert_equal ["Apple"], screen.state.found
+  end
+
+  test "output counts an emoji of several code points as one character" do
+    screen = start(Output, width: 40, height: 6)
+    screen.paste("\u{1F44D}\u{1F3FD}")
+    assert_include screen.to_s, "pasted 1 character ·"
+  end
+
+  test "todo strips the spaces around an item" do
+    screen = start(Todo, width: 40, height: 10)
+    screen.type("\u3000 Buy  milk \u00A0")
+    screen.press(:enter)
+    assert_equal ["Buy fruit", "Buy  milk"], screen.state.items
+  end
+
+  test "signup greets the name without the spaces around it" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.type(" Ada\u3000")
+    screen.press(:tab)
+    screen.type("pw")
+    screen.press(:enter)
+    assert_equal "Welcome, Ada!", screen.state.message
+  end
 end

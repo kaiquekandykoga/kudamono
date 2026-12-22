@@ -18,22 +18,23 @@ module Kudamono
       def new(...) = super.tap(&:kudamono)
 
       def title(text = nil)
-        return @title = text if text
+        return kudamono_words.title = text if text
 
-        @title || inherited_value(:title)
+        kudamono_words.title || inherited_value(:title)
       end
 
       def state(**defaults)
-        @defaults = own_defaults.merge(defaults)
+        kudamono_words.defaults.merge!(defaults.transform_keys(&:to_sym))
       end
 
       # Binds keys, or every otherwise unhandled key when none are given. With
       # `change:`, the block runs when that state changes.
       def on(*keys, change: nil, &block)
-        Array(change).each { |name| own_watchers[name.to_sym] = block }
-        return @catch_all = block if keys.empty? && !change
+        change ||= nil # false means none too
+        each_of(change) { |name| kudamono_words.watchers[state_name(name)] = block } unless change.nil?
+        return kudamono_words.catch_all = block if keys.empty? && !change
 
-        each_of(keys) { |key| own_bindings[Context.binding_key(key)] = block }
+        each_of(keys) { |key| kudamono_words.bindings[Context.binding_key(key)] = block }
       end
 
       def every(seconds, &block)
@@ -43,20 +44,20 @@ module Kudamono
 
         raise ArgumentError, "every needs a block" unless block
 
-        own_timers << Runtime::Timer.new(seconds, block)
+        kudamono_words.timers << Runtime::Timer.new(seconds, block)
       end
 
       def view(&block)
-        return @view = block if block
+        return kudamono_words.view = block if block
 
-        @view || inherited_value(:view)
+        kudamono_words.view || inherited_value(:view)
       end
 
-      def defaults = (inherited_value(:defaults) || {}).merge(own_defaults)
-      def bindings = (inherited_value(:bindings) || {}).merge(own_bindings)
-      def watchers = (inherited_value(:watchers) || {}).merge(own_watchers)
-      def timers = (inherited_value(:timers) || []) + own_timers
-      def catch_all = @catch_all || inherited_value(:catch_all)
+      def defaults = (inherited_value(:defaults) || {}).merge(kudamono_words.defaults)
+      def bindings = (inherited_value(:bindings) || {}).merge(kudamono_words.bindings)
+      def watchers = (inherited_value(:watchers) || {}).merge(kudamono_words.watchers)
+      def timers = (inherited_value(:timers) || []) + kudamono_words.timers
+      def catch_all = kudamono_words.catch_all || inherited_value(:catch_all)
 
       def run(**options) = new.run(**options)
 
@@ -65,20 +66,38 @@ module Kudamono
 
       private
 
-      # Arrays, ranges and sets stand for the keys in them, however deep.
+      # Arrays, ranges and other enumerables stand for what is in them, however deep.
       def each_of(keys, &block)
         case keys
-        when Array, Range, Set then keys.each { |key| each_of(key, &block) }
+        when Hash, Struct then yield keys
+        when Range then each_in_range(keys, &block)
+        when Enumerable
+          refuse_endless(keys) if keys.respond_to?(:size) && keys.size == Float::INFINITY
+          keys.each { |key| each_of(key, &block) }
         else yield keys
         end
       end
 
+      # A range of control keys is not meant to take over Tab, Enter and Backspace.
+      def each_in_range(range, &block)
+        refuse_endless(range) if range.end.nil? || range.end == Float::INFINITY
+
+        range.each { |key| each_of(key, &block) unless Context::SAME_BYTE.key?(key.to_s.to_sym) }
+      end
+
+      def refuse_endless(keys)
+        raise ArgumentError, "on can't take the endless #{keys.inspect}"
+      end
+
+      def state_name(name)
+        return name.to_sym if name.respond_to?(:to_sym)
+
+        raise ArgumentError, "on(change:) takes the names of states, not #{name.inspect}"
+      end
+
       def inherited_value(name) = (superclass.kudamono(name) unless self == App)
 
-      def own_defaults = @defaults || {}
-      def own_bindings = @bindings ||= {}
-      def own_watchers = @watchers ||= {}
-      def own_timers = @timers ||= []
+      def kudamono_words = @kudamono_words ||= Context::Words.blank
     end
 
     def state = kudamono.state

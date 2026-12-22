@@ -173,6 +173,81 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The gem has a homepage and links to its source and changelog.
 - The README lists `:ctrl_backslash`, `:ctrl_right_bracket`, `:ctrl_caret` and
   `:ctrl_underscore`.
+- In the forms of kitty and `modifyOtherKeys`, Ctrl with 2 to 8 and with `~` are the keys
+  that other terminals send, such as `:ctrl_space` for Ctrl+2.
+- Ctrl+Shift+minus is `:ctrl_underscore` there too.
+- The text that kitty reports along with a key is what gets typed.
+- Text from an input method that arrives without a key is typed. Before, it was lost.
+- Alt with a key of a keypad in application mode, such as `:alt_0`.
+- Ctrl with a letter on a keyboard layout that isn't Latin, such as a Cyrillic one.
+- Keys from terminals that send 8-bit control characters are no longer typed as text.
+- A key sequence that never ends no longer takes ever more time and memory.
+- Text that moves the cursor to the start of the line, as progress bars do with `ESC [ G`,
+  starts a new line, as with a carriage return. Before, the texts were joined.
+- So does text that goes back to a saved cursor position.
+- Moving to the next line with `ESC E` or `ESC [ E` breaks the line.
+- So does moving down with `ESC D` or `ESC [ B`.
+- Moving forward with `ESC [ C` leaves spaces, as in the output of system information tools.
+- Moving to a column with `ESC [ 20 G` fills up to it with spaces.
+- Moving back with `ESC [ D` prints over what is there, as backspaces do.
+- A character repeated with `ESC [ b` is repeated.
+- Lines drawn with the terminal's line drawing letters are lines. Before, they were letters
+  such as `lqqk`.
+- Several backspaces in a row print over what is before them, so `10%` becomes `11%`.
+- A backspace, a space and a backspace erase a character.
+- Joined consonants of Indian scripts, such as Devanagari, take the columns that terminals
+  give them.
+- An underlined `label` with a background no longer underlines the empty space after its
+  text.
+- The background of an outer layout stays behind the upper layers of an `overlay`.
+- Pasting a line that ends in a Unicode line break, or in an escape sequence after its line
+  break, no longer adds a space at the end.
+- An endless `gap:` in a layout with `scroll_to:` no longer raises an error.
+- Neither does an endless `padding:` on an `overlay`.
+- A `title:` made only of spaces leaves the border whole.
+- A title that is cut short no longer ends in spaces.
+- Fixed sizes are kept when the gaps around children without room take the rest.
+- A colour string in another encoding works, and an invalid one raises the usual error.
+- Emoji and symbols that some terminals draw one column wide, such as single flag letters,
+  leave nothing behind in their second column.
+- A child of a `horizontal` that is left without any width no longer adds height.
+- Neither does one in a cell of a `grid`.
+- A child with `height: 0` no longer adds width.
+- A very long text in an `input` no longer slows down drawing.
+- An `input` edits the text that the state has at that moment. Before, a key that came
+  after a change of the state in the same event could bring the old text back.
+- `on` takes keys in other encodings.
+- `on` takes accented characters written with a separate combining accent.
+- `on(:ctrl_i)`, `on(:ctrl_j)`, `on(:ctrl_m)` and `on(:ctrl_h)` are `:tab`, `:enter`,
+  `:enter` and `:backspace`, also with Alt. Before, their blocks never ran.
+- `on(:space)` is `on(" ")`. Before, its block never ran.
+- `on` with an endless range raises an error. Before, it hung.
+- `on` takes any `Enumerable` of keys.
+- `on(change: false)` is the same as leaving `change:` out. Before, it raised an error.
+- `on(change:)` takes nested arrays and sets of names.
+- `on(change:)` with something that can't be a name raises an error that says so.
+- So does `input` with something that can't be a name, such as `nil`.
+- A state declared both as a string and as a symbol is one state, and the last default wins.
+- An app may have instance variables called `@title`, `@view`, `@timers` and so on.
+- `focus` on a name that the view lacks no longer undoes a `focus` just before it.
+- After `focus(nil)` in a dialog, closing it gives the focus back to what had it before.
+- `redraw` sets the terminal up again, so an app works after an editor that it has run.
+- The terminal title of an app is back when an app that it has run has quit.
+- An app no longer crashes when Ruby's output has another encoding than UTF-8.
+- `on(change:)` notices a default of a hash that was changed in place.
+- `on(change:)` runs at once when the view changes the state. Before, it waited for the
+  next event.
+- Posts to an app whose terminal could not be opened no longer pile up.
+- `Kudamono::Testing` presses keys in every form that `on` takes.
+- `deliver` in `Kudamono::Testing` always shows the current state.
+- `advance` in `Kudamono::Testing` raises an error for a negative time.
+- `type` and `paste` in `Kudamono::Testing` take numbers and symbols.
+- The search example ignores Unicode spaces around the query.
+- The output example counts an emoji as one character.
+- The todo example leaves out the spaces around a new item.
+- The signup example greets without the spaces around the name.
+- The README says which defaults of the state are copied for each app, and which are shared.
+- The README lists `:alt_tab` and `:alt_ctrl_x`.
 
 ## [0.3.1]
 

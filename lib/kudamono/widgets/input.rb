@@ -16,17 +16,18 @@ module Kudamono
         @placeholder = Width.clean(placeholder || "").tr("\n", " ")
         @mask = mask && mask_glyph(mask)
         @value = Width.clean(@state[@key])
-        @chars = @value.grapheme_clusters
+        @chars = Width.clusters(@value).to_a
         # The cursor belongs to the text it was left in: the app has changed it.
         @memory.delete(:cursor) unless @memory[:value] == @value
         move(cursor)
       end
 
       def handle(key)
+        take_over_changes
         case key
-        when String then insert_cleaned(key)
+        when String then insert_cleaned(Width.clean(key))
         # The break copied along with a line is not part of it.
-        when Keys::Paste then insert_cleaned(key.text.sub(/[\r\n]+\z/, ""))
+        when Keys::Paste then insert_cleaned(Width.clean(key.text).sub(/(?<!\n)\n+\z/, ""))
         when :backspace then cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join)
         when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join)
         when :ctrl_u then edit("", @chars.drop(cursor).join)
@@ -53,7 +54,17 @@ module Kudamono
 
       def insert(text) = edit(@chars[0...cursor].join + text, @chars.drop(cursor).join)
 
-      def insert_cleaned(text) = insert(Width.clean(text).tr("\n", " "))
+      def insert_cleaned(text) = insert(text.tr("\n", " "))
+
+      # The app may have changed the state since this widget was made.
+      def take_over_changes
+        value = Width.clean(@state[@key])
+        return if value == @value
+
+        @value = value
+        @chars = Width.clusters(value).to_a
+        move(@chars.size)
+      end
 
       def previous_word_start
         position = cursor
@@ -68,13 +79,14 @@ module Kudamono
       def edit(before, after)
         text = before + after
         replace(text) unless text == @value
-        move(before.grapheme_clusters.size)
+        move(Width.clusters(before).to_a.size)
       end
 
       def replace(text)
-        @value = text
+        # The app may change the string it is given in place.
+        @value = text.dup
         @state[@key] = text
-        @chars = text.grapheme_clusters
+        @chars = Width.clusters(text).to_a
       end
 
       def submit
@@ -86,16 +98,24 @@ module Kudamono
 
       # Never nothing, which would leave the text to be read.
       def mask_glyph(mask)
-        chosen = first_visible(Width.clean(mask).grapheme_clusters) unless mask == true
+        chosen = first_visible(Width.clusters(Width.clean(mask)).to_a) unless mask == true
         chosen || "•"
       end
 
-      def glyphs
-        @chars.map { |char| @mask || char.tr("\r\n", " ") }
+      def glyph(index) = @mask || @chars[index].tr("\r\n", " ")
+
+      # Made one at a time, as the text can be far longer than what is drawn of it.
+      def glyphs_from(index) = (index...@chars.size).lazy.map { |at| glyph(at) }
+
+      # The glyphs from `first` on that have a chance of being seen in `columns`, each
+      # visible one taking at least one of them.
+      def fitting(first, columns)
+        seen = 0
+        glyphs_from(first).take_while { |glyph| (seen += Width.of(glyph).positive? ? 1 : 0) <= columns }.to_a
       end
 
       def content_width(max)
-        [[Width.of(glyphs.join), Width.of(@placeholder)].max + 1, max].min
+        [[Width.of(fitting(0, max).join), Width.of(@placeholder)].max + 1, max].min
       end
 
       def content_height(_width) = 1
@@ -107,17 +127,16 @@ module Kudamono
 
       def draw_placeholder(canvas, rect)
         canvas.write(rect.x, rect.y, Width.truncate(@placeholder, rect.width), style.merge(dim: true))
-        draw_cursor(canvas, rect.x, rect.y, @placeholder.grapheme_clusters) if focused
+        draw_cursor(canvas, rect.x, rect.y, Width.clusters(@placeholder).to_a) if focused
       end
 
       def draw_value(canvas, rect)
-        shown = glyphs
-        first = focused ? scroll(shown, rect.width) : 0
-        canvas.write(rect.x, rect.y, Width.truncate(shown.drop(first).join, rect.width), style)
+        first = focused ? scroll(rect.width) : 0
+        canvas.write(rect.x, rect.y, Width.truncate(fitting(first, rect.width).join, rect.width), style)
         return unless focused
 
-        column = rect.x + Width.of(shown[first...cursor].join)
-        draw_cursor(canvas, column, rect.y, shown.drop(cursor))
+        column = rect.x + Width.of((first...cursor).map { |index| glyph(index) }.join)
+        draw_cursor(canvas, column, rect.y, glyphs_from(cursor))
       end
 
       def draw_cursor(canvas, column, row, rest)
@@ -129,14 +148,16 @@ module Kudamono
 
       def first_visible(glyphs) = glyphs.find { |glyph| Width.of(glyph).positive? }
 
-      # The first glyph to show so that the cursor fits in `columns`.
-      def scroll(shown, columns)
-        room = columns - Width.of(under_cursor(shown.drop(cursor)))
-        used = Width.of(shown.take(cursor).join)
-        first = 0
-        while first < cursor && used > room
-          used -= Width.of(shown[first])
-          first += 1
+      # The first glyph to show so that the cursor fits in `columns`, found from the
+      # cursor back.
+      def scroll(columns)
+        room = columns - Width.of(under_cursor(glyphs_from(cursor)))
+        first = cursor
+        while first.positive?
+          room -= Width.of(glyph(first - 1))
+          break if room.negative?
+
+          first -= 1
         end
         first
       end

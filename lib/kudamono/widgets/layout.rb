@@ -18,7 +18,7 @@ module Kudamono
         @gap = spacing(:gap, gap)
         border ||= :single if title
         text = Width.clean(title || "").tr("\n", " ")
-        @title = text unless Width.of(text).zero?
+        @title = text unless Width.of(text.gsub(/[[:space:]]/, "")).zero?
         @border = border && BORDERS.fetch(border) { raise ArgumentError, "unknown border #{border.inspect}" }.chars
         @inset = spacing(:padding, padding) + (@border ? 1 : 0)
         @children = []
@@ -43,6 +43,9 @@ module Kudamono
 
       def frame = @inset * 2
 
+      # What a child adds to the natural width: none if it is hidden with a height of 0.
+      def shown_width(child, max) = child.height == 0 ? 0 : child.natural_width(max)
+
       # A child's own size limits it, but never takes it out of its cell.
       def within(own, cell) = own ? [own, cell].min : cell
 
@@ -65,10 +68,13 @@ module Kudamono
         end
       end
 
-      # The room the fixed sizes after each position take, gaps included: none if they
-      # cannot all fit anyway.
+      # The room to leave after each position for the fixed sizes there, gaps
+      # included: none if they cannot all fit anyway.
       def reserved(sizes, total, gap, fixed)
         kept = sizes.zip(fixed).filter_map { |size, is_fixed| size if is_fixed }
+        # Even a child squeezed to nothing has its gaps, if there is room for them all.
+        return reserved_with_all_gaps(sizes, gap, fixed) if kept.sum + between(sizes.size, gap) <= total
+
         needed = kept.sum + between(kept.size, gap)
         return Array.new(sizes.size, 0) unless needed.finite? && needed <= total && (kept.empty? || gap.finite?)
 
@@ -76,6 +82,19 @@ module Kudamono
         sizes.zip(fixed).reverse.map do |size, is_fixed|
           here = after
           after += size + gap if is_fixed
+          here
+        end.reverse
+      end
+
+      def reserved_with_all_gaps(sizes, gap, fixed)
+        after = 0
+        seen = false
+        (sizes.size - 1).downto(0).map do |index|
+          here = seen ? after + between(sizes.size - index, gap) : 0
+          if fixed[index]
+            after += sizes[index]
+            seen = true
+          end
           here
         end.reverse
       end
@@ -144,6 +163,9 @@ module Kudamono
         draw_border(canvas, rect) if @border
         inner = Rect.new(rect.x + @inset, rect.y + @inset,
                          [rect.width - frame, 0].max, [rect.height - frame, 0].max)
+        # Endless padding puts an empty inside at no number at all.
+        return if inner.width.zero? || inner.height.zero?
+
         canvas.clip(inner) { draw_children(canvas, inner) }
       end
 
@@ -167,8 +189,14 @@ module Kudamono
       def draw_title(canvas, rect)
         return unless @title && rect.width > 4
 
-        text = Width.truncate(@title, rect.width - 4)
+        text = cut_title(rect.width - 4)
         canvas.write(rect.x + 1, rect.y, " #{text} ", style) unless Width.of(text).zero?
+      end
+
+      # A title that is cut after a space would leave a hole before the border.
+      def cut_title(columns)
+        text = Width.truncate(@title, columns)
+        text == @title ? text : text.sub(/(?<![[:space:]])[[:space:]]+\z/, "")
       end
     end
   end

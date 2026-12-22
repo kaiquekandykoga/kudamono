@@ -9,7 +9,10 @@ Output = Kudamono.app do
 
   on("q", :esc) { quit }
   on(:ctrl_l) { redraw }
-  on(:paste) { |text| state.note = "pasted #{text.size} character#{"s" unless text.size == 1}" }
+  on(:paste) do |text|
+    count = text.each_grapheme_cluster.count
+    state.note = "pasted #{count} character#{"s" unless count == 1}"
+  end
 
   view do
     shown = state.lines.last([screen.height - 3, 0].max)

@@ -66,8 +66,9 @@ module Kudamono
 
     # A terminal that is gone is not an error here: the next `read` reports the end.
     def write(data)
-      @output.write(data)
-      @output.flush
+      output = unconverted
+      output.write(data)
+      output.flush
     rescue Errno::EIO
       nil
     end
@@ -77,6 +78,15 @@ module Kudamono
     end
 
     private
+
+    # Terminals get the text's own UTF-8 bytes. An output with an encoding would
+    # convert them, so its descriptor is written to without one.
+    def unconverted
+      return @output unless @output.respond_to?(:external_encoding) && @output.external_encoding && @output.fileno
+
+      @output.flush
+      IO.new(@output.fileno, "wb", autoclose: false)
+    end
 
     # Linux cannot leave raw mode on a terminal that is gone. Only that failure is
     # ignored: errors of the block, and from entering raw mode, still raise.

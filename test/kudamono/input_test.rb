@@ -254,6 +254,56 @@ class InputTest < WidgetTestCase
     press("\n")
     assert_not_include @state.draft, "\n"
   end
+
+  test "a paste drops whatever becomes a line break at its end" do
+    ["ab\u2028", "ab\u0085", "ab\v\f", "ab\n\e[0m", "ab\u2029\r\n\a"].each do |pasted|
+      @state.draft = ""
+      @memory.clear
+      press(paste(pasted))
+      assert_equal "ab", @state.draft, pasted.inspect
+    end
+  end
+
+  test "drawing measures only what is near the cursor" do
+    @state.draft = "a世" * 150_000
+    [{}, { mask: true }].each do |options|
+      node = input(**options)
+      canvas = Kudamono::Canvas.new(40, 1)
+      rect = Kudamono::Rect.new(0, 0, 40, 1)
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      node.render(canvas, rect)
+      node.natural_width(40)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.1, options.inspect
+      assert_match(/[世•] \z|[世•]\z/, canvas.to_s)
+    end
+  end
+
+  test "zero width and wide clusters scroll the same from the cursor" do
+    @state.draft = "ab\u200B\u200B世\u200Bc\u200B"
+    assert_equal "c[ ]", shown(2)
+    assert_equal "[ ]", shown(1)
+    press(:left, :left)
+    assert_equal "世[c]", shown(3)
+    assert_equal "[c]", shown(2)
+  end
+
+  test "a key edits the text the state has now, not the one the input was made with" do
+    @state.draft = "old"
+    node = input
+    node.handle(:home)
+    @state.draft = "Q"
+    node.handle("x")
+    assert_equal "Qx", @state.draft
+    @state.draft << "y"
+    node.handle("z")
+    assert_equal "Qxyz", @state.draft
+    @state.draft = "new"
+    node.handle(:backspace)
+    assert_equal "ne", @state.draft
+    @state.draft = "sent"
+    node.handle(:enter)
+    assert_equal ["sent"], @sent
+  end
 end
 
 class InputCursorTest < AppTestCase
