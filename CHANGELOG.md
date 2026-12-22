@@ -5,8 +5,14 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `screen`, with the `width` and `height` of the terminal in cells.
+
 ### Changed
 
+- The view runs again when the terminal is resized, and first runs once the
+  size is known: when `run` has opened the terminal.
 - A line feed is now `:enter`, so Ctrl+J can no longer be bound separately from
   Enter.
 - Drawing is several times faster, with the same output.

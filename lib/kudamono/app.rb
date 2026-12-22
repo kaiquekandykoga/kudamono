@@ -65,6 +65,9 @@ module Kudamono
       kudamono.quit = true
     end
 
+    # The size of the terminal in cells.
+    def screen = kudamono.screen
+
     # Focuses the input or button called `name`; nil removes focus.
     def focus(name) = kudamono.focus_on(name&.to_sym)
 

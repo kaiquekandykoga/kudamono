@@ -203,4 +203,37 @@ class AppTest < AppTestCase
     error = assert_raise(Kudamono::Error) { Kudamono.run { title "no view" } }
     assert_match(/view/, error.message)
   end
+
+  test "screen is the size of the screen in cells" do
+    ui = start(width: 12, height: 3) { view { label "#{screen.width}x#{screen.height}" } }
+    assert_equal "12x3", ui.to_s.rstrip
+  end
+
+  test "screen raises before the app runs" do
+    app = Kudamono.app { view { label "x" } }.new
+    error = assert_raise(Kudamono::Error) { app.screen }
+    assert_match(/size.*run/, error.message)
+  end
+
+  test "screen works in helpers and in key, timer and button blocks" do
+    ui = start(width: 12, height: 3) do
+      state seen: []
+      def size = [screen.width, screen.height]
+      on("k") { state.seen << [:key, *size] }
+      every(1) { state.seen << [:timer, screen.width] }
+      view { button("b") { state.seen << [:button, screen.height] } }
+    end
+    ui.press("k", :enter)
+    ui.advance(1)
+    assert_equal [[:key, 12, 3], [:button, 3], [:timer, 12]], ui.state.seen
+  end
+
+  test "an app may have its own helper called screen" do
+    ui = start(width: 8, height: 1) do
+      def screen = "mine"
+      view { label screen }
+    end
+    ui.resize(10, 1)
+    assert_equal "mine", ui.to_s.rstrip
+  end
 end

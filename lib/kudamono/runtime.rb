@@ -16,17 +16,15 @@ module Kudamono
 
     attr_reader :app
 
-    def initialize(app, width: 0, height: 0, clock: nil)
+    def initialize(app, clock: nil)
       @app = app
       @context = app.kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
       @bindings = app.class.bindings
       @catch_all = app.class.catch_all
-      @width = width
-      @height = height
+      @screen = nil
       @clock = clock
       @timers = app.class.timers.map { |t| Schedule.new(t.interval, t.block, clock.call + t.interval) }
-      refresh
     end
 
     def running? = !@context.quit
@@ -36,6 +34,7 @@ module Kudamono
       terminal.open do
         terminal.title = app.class.title if app.class.title
         @painted = nil
+        resize(*terminal.size)
         paint(terminal)
         nil while running? && step(terminal, parser)
       end
@@ -65,13 +64,19 @@ module Kudamono
       refresh if running?
     end
 
+    # Sets the screen's size and, if that changed it, rebuilds the view and
+    # returns true. The view first runs here, once the size is known.
     def resize(width, height)
-      @width = width
-      @height = height
+      screen = Rect.new(0, 0, width, height)
+      return false if screen == @screen
+
+      @context.screen = @screen = screen
+      refresh
+      true
     end
 
     def canvas
-      Canvas.new(@width, @height).tap { |canvas| @root.render(canvas, Rect.new(0, 0, @width, @height)) }
+      Canvas.new(@screen.width, @screen.height).tap { |canvas| @root.render(canvas, @screen) }
     end
 
     private
@@ -81,10 +86,11 @@ module Kudamono
       data = terminal.read(wait)
       return false if data == :eof
 
+      resized = resize(*terminal.size)
       keys = data ? parser.feed(data) : parser.flush
       keys.each { |key| press(key) }
       fired = tick
-      paint(terminal) if fired || !keys.empty? || terminal.size != [@width, @height]
+      paint(terminal) if resized || fired || !keys.empty?
       true
     end
 
@@ -94,7 +100,6 @@ module Kudamono
     def paint(terminal)
       return unless running?
 
-      resize(*terminal.size)
       current = canvas
       output = current.diff(@painted)
       terminal.write(output) unless output.empty?

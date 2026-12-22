@@ -11,8 +11,8 @@ module Kudamono
     class Screen
       def initialize(app_class, width, height)
         @now = 0.0
-        @runtime = Runtime.new(app_class.new, width: width, height: height, clock: -> { @now })
-        render
+        @runtime = Runtime.new(app_class.new, clock: -> { @now })
+        resize(width, height)
       end
 
       def press(*keys)

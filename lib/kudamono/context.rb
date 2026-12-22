@@ -12,6 +12,7 @@ module Kudamono
 
     attr_reader :state, :blurred
     attr_accessor :focus, :quit
+    attr_writer :screen
 
     def initialize(defaults)
       @state = State.new(defaults)
@@ -22,6 +23,8 @@ module Kudamono
       @containers = []
       @occurrences = Hash.new(0)
     end
+
+    def screen = @screen || raise(Error, "the screen size isn't known until the app runs")
 
     # Focuses the widget with that key; nil removes focus.
     def focus_on(key)

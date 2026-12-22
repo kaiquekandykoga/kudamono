@@ -5,7 +5,7 @@ require "app_helper"
 class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
-    attr_reader :output, :titles, :timeouts, :size, :now
+    attr_reader :output, :titles, :timeouts, :size, :now, :state
 
     def initialize(*steps)
       @steps = steps
@@ -16,7 +16,13 @@ class RuntimeTest < AppTestCase
       @now = 0.0
     end
 
-    def open = yield
+    def open
+      @state = :open
+      yield
+    ensure
+      @state = :restored
+    end
+
     def write(data) = @output << data
     def title=(title)
       @titles << title
@@ -118,5 +124,66 @@ class RuntimeTest < AppTestCase
     terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.1, nil])
     trace.enable { run_app(terminal) { view { label "x" } } }
     assert_equal 1, renders
+  end
+
+  test "the view first runs once the terminal's size is known" do
+    terminal = FakeTerminal.new
+    app = run_app(terminal) do
+      state sizes: []
+      view do
+        state.sizes << [screen.width, screen.height]
+        label "x" * (screen.width - 4)
+      end
+    end
+    assert_equal [[10, 2]], app.state.sizes
+    assert_include terminal.output.first, "xxxxxx"
+  end
+
+  test "an error in the first build leaves the terminal restored" do
+    terminal = FakeTerminal.new
+    assert_raise_message("boom") { run_app(terminal) { view { raise "boom" } } }
+    assert_equal :restored, terminal.state
+  end
+
+  test "a missing view raises before the terminal is touched" do
+    terminal = FakeTerminal.new
+    assert_raise(Kudamono::Error) { run_app(terminal) { title "x" } }
+    assert_nil terminal.state
+  end
+
+  test "keys that arrive with a resize see the new size" do
+    terminal = FakeTerminal.new([0, "a", [8, 3]])
+    app = run_app(terminal) do
+      state seen: nil
+      on("a") { state.seen = [screen.width, screen.height] }
+      view { label "x" }
+    end
+    assert_equal [8, 3], app.state.seen
+  end
+
+  test "reads the terminal's size once per step" do
+    terminal = FakeTerminal.new([0, "a", [8, 3]], [0, nil])
+    reads = 0
+    terminal.define_singleton_method(:size) do
+      reads += 1
+      super()
+    end
+    run_app(terminal) { view { label "x" } }
+    assert_equal 3, reads # once on opening, then once for each step
+  end
+
+  test "the view does not run on idle steps" do
+    terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.1, nil, [10, 2]])
+    app = run_app(terminal) do
+      state runs: 0
+      view { label state.runs += 1 }
+    end
+    assert_equal 1, app.state.runs
+  end
+
+  test "a resize alone repaints a view that depends on the screen" do
+    terminal = FakeTerminal.new([0, nil, [8, 3]])
+    run_app(terminal) { view { label "w#{screen.width}" } }
+    assert_include terminal.output.last, "w8"
   end
 end

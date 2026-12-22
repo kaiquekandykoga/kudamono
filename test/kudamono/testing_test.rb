@@ -43,4 +43,33 @@ class TestingTest < AppTestCase
     screen.type("é \n\t")
     assert_equal ["é", " ", :enter, :tab], screen.state.keys
   end
+
+  test "resize runs the view again with the new screen size" do
+    ui = start(width: 10, height: 1) { view { label "#{screen.width}x#{screen.height}" } }
+    ui.resize(20, 3)
+    assert_equal "20x3", ui.to_s.rstrip
+  end
+
+  test "resizing to the same size does not run the view" do
+    ui = start(width: 10, height: 1) do
+      state runs: 0
+      view { label state.runs += 1 }
+    end
+    ui.resize(10, 1)
+    assert_equal 1, ui.state.runs
+  end
+
+  test "focus and an input's cursor survive a resize" do
+    ui = start(width: 10, height: 2) do
+      state a: "", b: ""
+      view do
+        input :a
+        input :b
+      end
+    end
+    ui.press(:tab, "x", "z", :left)
+    ui.resize(20, 4)
+    ui.press("y")
+    assert_equal ["", "xyz"], [ui.state.a, ui.state.b]
+  end
 end
