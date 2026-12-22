@@ -4,18 +4,15 @@ require_relative "node"
 
 module Kudamono
   module Widgets
-    # A widget bound to a state key that receives keys while focused.
+    # A widget that receives keys while focused. `key` says which one it is from
+    # one view build to the next.
     class Focusable < Node
       attr_reader :key
       attr_accessor :focused
 
-      # `memory` outlives the widget, which is rebuilt after every event.
-      def initialize(key, state:, memory:, on_enter: nil, **options)
+      def initialize(key, **options)
         super(**options)
-        @key = key.to_sym
-        @state = state
-        @memory = memory
-        @on_enter = on_enter
+        @key = key
         @focused = false
       end
     end

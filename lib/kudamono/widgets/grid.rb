@@ -1,0 +1,104 @@
+# frozen_string_literal: true
+
+require_relative "layout"
+
+module Kudamono
+  module Widgets
+    # Children in cells, filled left to right and then top to bottom. A track
+    # (a column or a row) is a size in cells, :auto or :grow.
+    class Grid < Layout
+      def initialize(columns:, rows: [], gap: 0, column_gap: gap, row_gap: gap, **options)
+        super(gap: gap, **options)
+        @columns = tracks(:columns, columns)
+        raise ArgumentError, "invalid columns #{columns.inspect}" if @columns.empty?
+
+        @rows = tracks(:rows, rows)
+        @column_gap = column_gap
+        @row_gap = row_gap
+      end
+
+      private
+
+      def tracks(name, spec)
+        return Array.new(spec, :grow) if size?(spec)
+        raise ArgumentError, "invalid #{name} #{spec.inspect}" unless spec.is_a?(Array)
+
+        spec.each do |track|
+          next if size?(track) || track == :auto || track == :grow
+
+          raise ArgumentError, "invalid #{name} track #{track.inspect}"
+        end
+      end
+
+      def size?(value) = value.is_a?(Integer) && value.positive?
+
+      def row_kinds
+        needed = children.size.fdiv(@columns.size).ceil
+        @rows + Array.new([needed - @rows.size, 0].max, :auto)
+      end
+
+      def inner_width(max) = spread(natural_tracks(@columns, column_naturals(max)), @column_gap)
+
+      def inner_height(width)
+        widths = sizes(@columns, column_naturals(width), width, @column_gap)
+        spread(natural_tracks(row_kinds, row_naturals(widths)), @row_gap)
+      end
+
+      def spread(sizes, gap) = sizes.sum + (gap * [sizes.size - 1, 0].max)
+
+      def column_naturals(max)
+        Array.new(@columns.size) do |column|
+          cells = children.drop(column).each_slice(@columns.size).map(&:first)
+          cells.map { |child| child.natural_width(max) }.max || 0
+        end
+      end
+
+      def row_naturals(widths)
+        Array.new(row_kinds.size) do |row|
+          cells = children[row * widths.size, widths.size] || []
+          cells.zip(widths).map { |child, width| child.natural_height(within(child.width, width)) }.max || 0
+        end
+      end
+
+      # Track sizes with nothing cut off: every growing track is as large as the largest.
+      def natural_tracks(kinds, naturals)
+        largest = kinds.zip(naturals).filter_map { |kind, size| size if kind == :grow }.max
+        track_sizes(kinds, naturals, growing: largest)
+      end
+
+      # Track sizes when laid out in `total` cells.
+      def sizes(kinds, naturals, total, gap)
+        weights = kinds.map { |kind| kind == :grow ? 1 : 0 }
+        bases = track_sizes(kinds, naturals, growing: 0)
+        distribute(bases, weights, total - (gap * [kinds.size - 1, 0].max))
+      end
+
+      def track_sizes(kinds, naturals, growing:)
+        kinds.zip(naturals).map { |kind, natural| { grow: growing, auto: natural }.fetch(kind, kind) }
+      end
+
+      # A child's own size limits it, but never takes it out of its cell.
+      def within(own, cell) = own ? [own, cell].min : cell
+
+      def draw_children(canvas, rect)
+        widths = sizes(@columns, column_naturals(rect.width), rect.width, @column_gap)
+        heights = sizes(row_kinds, row_naturals(widths), rect.height, @row_gap)
+        tops = offsets(rect.y, heights, @row_gap)
+        lefts = offsets(rect.x, widths, @column_gap)
+        children.each_with_index do |child, index|
+          row, column = index.divmod(widths.size)
+          child.render(canvas, Rect.new(lefts[column], tops[row],
+                                        within(child.width, widths[column]), within(child.height, heights[row])))
+        end
+      end
+
+      def offsets(start, sizes, gap)
+        sizes.map do |size|
+          offset = start
+          start += size + gap
+          offset
+        end
+      end
+    end
+  end
+end

@@ -6,8 +6,12 @@ module Kudamono
   module Widgets
     # A one line text field editing a state string.
     class Input < Focusable
-      def initialize(key, placeholder: "", mask: nil, **options)
-        super(key, **options)
+      # `memory` outlives the widget, which is rebuilt after every event.
+      def initialize(key, state:, memory:, on_enter: nil, placeholder: "", mask: nil, **options)
+        super(key.to_sym, **options)
+        @state = state
+        @memory = memory
+        @on_enter = on_enter
         @placeholder = Width.clean(placeholder).tr("\n", " ")
         @mask = mask == true ? "•" : mask && mask.to_s.each_grapheme_cluster.first
         @value = Width.clean(@state[@key])

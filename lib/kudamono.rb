@@ -9,7 +9,7 @@ require_relative "kudamono/canvas"
 require_relative "kudamono/keys"
 require_relative "kudamono/terminal"
 require_relative "kudamono/state"
-%w[node text column row box spacer focusable list input progress table].each do |widget|
+%w[node label layout vertical horizontal grid focusable input button].each do |widget|
   require_relative "kudamono/widgets/#{widget}"
 end
 require_relative "kudamono/context"

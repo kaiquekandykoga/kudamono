@@ -8,7 +8,7 @@ class TestingTest < AppTestCase
     every(1) { state.ticks += 1 }
     every(0.1) { state.fast += 1 }
     on("q") { quit }
-    view { text "ticks #{state.ticks}" }
+    view { label "ticks #{state.ticks}" }
   end
 
   test "advance fires timers as time passes" do
@@ -29,7 +29,7 @@ class TestingTest < AppTestCase
   end
 
   test "resize redraws at the new size" do
-    screen = start(width: 10, height: 1) { view { text "aaaa bbbb" } }
+    screen = start(width: 10, height: 1) { view { label "aaaa bbbb" } }
     screen.resize(4, 2)
     assert_equal "aaaa\nbbbb", screen.to_s
   end
@@ -38,18 +38,9 @@ class TestingTest < AppTestCase
     screen = start do
       state keys: []
       on { |key| state.keys << key }
-      view { text "" }
+      view { label "" }
     end
     screen.type("é \n\t")
     assert_equal ["é", " ", :ctrl_j, :tab], screen.state.keys
-  end
-
-  test "page keys use the drawn height" do
-    screen = start(height: 3) do
-      state at: 0
-      view { list :at, (1..10).to_a, grow: 1 }
-    end
-    screen.press(:page_down)
-    assert_equal 3, screen.state.at
   end
 end

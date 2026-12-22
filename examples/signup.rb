@@ -1,0 +1,39 @@
+# frozen_string_literal: true
+
+require_relative "../lib/kudamono"
+
+Signup = Kudamono.app do
+  title "Sign up"
+  state name: "", password: "", message: ""
+
+  on(:esc) { quit }
+
+  def submit
+    blank = [state.name, state.password].any? { |value| value.strip.empty? }
+    state.message = blank ? "Name and password are required" : "Welcome, #{state.name}!"
+  end
+
+  def clear
+    state.name = state.password = state.message = ""
+    focus :name
+  end
+
+  view do
+    vertical title: "Sign up", border: :round, padding: 1, gap: 1 do
+      grid columns: [:auto, :grow], column_gap: 2 do
+        label "Name"
+        input :name, placeholder: "Ada"
+        label "Password"
+        input(:password, mask: true) { submit }
+      end
+      horizontal gap: 1 do
+        button("Create account") { submit }
+        button("Clear") { clear }
+      end
+      label state.message
+    end
+    label "tab: next  enter: press  esc: quit", dim: true
+  end
+end
+
+Signup.run if $PROGRAM_NAME == __FILE__

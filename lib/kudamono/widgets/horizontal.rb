@@ -1,23 +1,22 @@
 # frozen_string_literal: true
 
-require_relative "column"
+require_relative "layout"
 
 module Kudamono
   module Widgets
     # Children side by side.
-    class Row < Column
+    class Horizontal < Layout
       private
 
-      def content_width(max) = children.sum { |child| child.natural_width(max) } + gaps
+      def inner_width(max) = children.sum { |child| child.natural_width(max) } + gaps
 
-      def content_height(width)
+      def inner_height(width)
         children.zip(widths(width)).map { |child, w| child.natural_height(w) }.max || 0
       end
 
       def widths(total) = share(total, :width) { |child| child.natural_width(total) }
 
-      def draw(canvas, rect)
-        fill(canvas, rect)
+      def draw_children(canvas, rect)
         left = rect.x
         children.zip(widths(rect.width)) do |child, width|
           height = [child.height || rect.height, rect.height].min

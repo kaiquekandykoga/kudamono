@@ -70,7 +70,7 @@ class IntegrationTest < Test::Unit::TestCase
   end
 
   test "the terminal is restored when a handler raises" do
-    app = 'Kudamono.run { on("x") { raise "boom" }; view { text "ready" } }'
+    app = 'Kudamono.run { on("x") { raise "boom" }; view { label "ready" } }'
     session(RbConfig.ruby, "-Ilib", "-rkudamono", "-e", app) do |writer|
       expect(/ready/)
       writer.write("x")

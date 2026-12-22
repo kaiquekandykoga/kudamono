@@ -1,0 +1,104 @@
+# frozen_string_literal: true
+
+require "widget_helper"
+
+class GridTest < WidgetTestCase
+  def grid(*texts, **options) = tree(W::Grid.new(**options), *texts.map { |text| cell(text) })
+
+  def cell(text) = text.is_a?(String) ? label(text, wrap: false) : text
+
+  test "children fill equal cells left to right, then top to bottom" do
+    assert_equal ["a  b", "c"], lines(grid("a", "b", "c", columns: 2), 6, 2)
+    assert_equal ["a    b", "", "c", ""], lines(grid("a", "b", "c", columns: 2, rows: 2), 10, 4)
+  end
+
+  test "equal tracks share every cell of the space" do
+    assert_equal ["aaabbbcccc"], lines(grid("a" * 9, "b" * 9, "c" * 9, columns: 3), 10, 1)
+  end
+
+  test "tracks are fixed, automatic or growing" do
+    node = grid("abcdef", "gh", "ijklmnop", "q", "rstu", "v", columns: [3, :auto, :grow])
+    assert_equal ["abcgh  ijklm", "q  rstuv"], lines(node, 12, 2)
+  end
+
+  test "fixed and growing rows, with further rows as tall as their content" do
+    node = grid("a", "b", "c\nd", columns: 1, rows: [2, :grow])
+    assert_equal ["a", "", "b", "", "c", "d"], lines(node, 1, 6)
+  end
+
+  test "listed rows exist without children" do
+    node = grid("a", columns: 1, rows: [:auto, 2, 1], row_gap: 1)
+    assert_equal 6, node.natural_height(5)
+  end
+
+  test "gap sets both directions, and either can be overridden" do
+    assert_equal ["a b", "", "c d"], lines(grid("a", "b", "c", "d", columns: [:auto, :auto], gap: 1), 5, 3)
+    node = grid("a", "b", "c", "d", columns: [:auto, :auto], gap: 1, column_gap: 3, row_gap: 0)
+    assert_equal ["a   b", "c   d", ""], lines(node, 5, 3)
+  end
+
+  test "a child's own size counts for automatic tracks and stays inside its cell" do
+    node = grid(label("x", width: 3, height: 2, bg: :red), "y", "z", columns: [:auto, :auto])
+    assert_equal ["x  y", "", "z"], lines(node, 8, 3)
+    squeezed = grid(label("abcdef", width: 6, wrap: false), "z", columns: [3, :auto])
+    assert_equal ["abcz"], lines(squeezed, 4, 1)
+    narrow = paint(grid(label("", width: 1, height: 1, bg: :red), columns: 1, rows: [2]), 3, 2).diff(nil)
+    assert_include narrow, "\e[0;41m \e[0m  "
+  end
+
+  test "grow on a child means nothing in a grid" do
+    assert_equal ["a  b"], lines(grid(label("a", grow: 5), "b", columns: 2), 6, 1)
+  end
+
+  test "automatic rows are measured with the real column widths" do
+    node = grid(label("aa bb"), label("c"), label("d"), columns: [2, :auto])
+    assert_equal ["aac", "bb", "d"], lines(node, 3, 3)
+    assert_equal 3, node.natural_height(3)
+  end
+
+  test "bad tracks raise and name the value" do
+    [0, -2, [], "2", nil, :grow, 1.5].each do |bad|
+      error = assert_raise(ArgumentError) { W::Grid.new(columns: bad) }
+      assert_include error.message, bad.inspect
+    end
+    [0, :wide, -1, 2.0, "3"].each do |bad|
+      error = assert_raise(ArgumentError) { W::Grid.new(columns: [1, bad]) }
+      assert_include error.message, bad.inspect
+      error = assert_raise(ArgumentError) { W::Grid.new(columns: 1, rows: [bad]) }
+      assert_include error.message, bad.inspect
+    end
+    assert_nothing_raised { W::Grid.new(columns: 1, rows: []) }
+    assert_raise(ArgumentError) { W::Grid.new }
+  end
+
+  test "natural size makes every growing track as large as the largest" do
+    node = grid("a", "bbbb", "cc", "d\ne\nf", columns: [:grow, :grow], gap: 1, padding: 1)
+    assert_equal 11, node.natural_width(40)
+    assert_equal 7, node.natural_height(11)
+    mixed = grid("aaa", "b", columns: [5, :auto, :grow], border: :single)
+    assert_equal 8, mixed.natural_width(40)
+    bordered = grid("a", "bbbb", columns: 2, border: :single)
+    assert_equal ["┌─────────┐", "│a   bbbb │", "└─────────┘"], lines(bordered, 11, 3)
+  end
+
+  test "a grid laid out at its natural size cuts nothing off" do
+    node = grid("ab", "cdefg", "h", columns: [:grow, :grow, :auto], column_gap: 1)
+    width = node.natural_width(40)
+    assert_equal ["ab    cdefg h"], lines(node, width, node.natural_height(width))
+  end
+
+  test "a title widens the natural size" do
+    assert_equal 9, grid("a", columns: 1, title: "title").natural_width(40)
+  end
+
+  test "overflow is clipped and tiny sizes never crash" do
+    node = grid("世界", "abc", "d", columns: [:auto, 4, :grow], rows: [3], gap: 2, border: :round, title: "t", padding: 1)
+    [[0, 0], [1, 1], [1, 0], [0, 1], [2, 2], [3, 9], [9, 3]].each do |width, height|
+      assert_nothing_raised { paint(node, width, height) }
+      assert_nothing_raised { node.natural_height(width) + node.natural_width(width) }
+    end
+    assert_nothing_raised { paint(W::Grid.new(columns: 2), 4, 4) }
+    assert_equal 0, W::Grid.new(columns: 2).natural_height(4)
+    assert_equal ["abc"], lines(grid("abcd", "e", columns: [:auto, :auto]), 3, 1)
+  end
+end

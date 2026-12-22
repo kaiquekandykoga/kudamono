@@ -7,8 +7,11 @@ module Kudamono
   # Everything an app instance has to remember. Kept in one object so that
   # the only private name an app can clash with is `kudamono`.
   class Context
-    attr_reader :state
-    attr_accessor :focus, :blurred, :quit
+    # The identity of a widget the app gave no name; never equal to a name.
+    Anonymous = Data.define(:site, :occurrence)
+
+    attr_reader :state, :blurred
+    attr_accessor :focus, :quit
 
     def initialize(defaults)
       @state = State.new(defaults)
@@ -17,11 +20,21 @@ module Kudamono
       @quit = false
       @memory = {}
       @containers = []
+      @occurrences = Hash.new(0)
     end
+
+    # Focuses the widget with that key; nil removes focus.
+    def focus_on(key)
+      @focus = key
+      @blurred = key.nil?
+    end
+
+    def anonymous_key(site) = Anonymous.new(site, @occurrences[site] += 1)
 
     # Collects the widgets the block adds.
     def build(root)
       @containers = [root]
+      @occurrences.clear
       yield
       root
     ensure
@@ -45,9 +58,9 @@ module Kudamono
       node
     end
 
-    def binding_for(app, kind, key, block)
+    def binding_for(app, key, block)
       on_enter = block && ->(*args) { app.instance_exec(*args, &block) }
-      { state: state, memory: (@memory[[kind, key.to_sym]] ||= {}), on_enter: on_enter }
+      { state: state, memory: (@memory[key.to_sym] ||= {}), on_enter: on_enter }
     end
   end
 end

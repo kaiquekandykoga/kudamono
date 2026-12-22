@@ -6,23 +6,34 @@ Todo = Kudamono.app do
   title "Todo"
   state items: ["Buy fruit"], draft: "", selected: 0
 
-  on(:ctrl_d) { state.items.delete_at(state.selected) }
+  on(:up) { choose state.selected - 1 }
+  on(:down) { choose state.selected + 1 }
+  on(:ctrl_d) do
+    state.items.delete_at(state.selected)
+    choose state.selected
+  end
   on(:esc) { quit }
 
-  def summary = "#{state.items.size} items"
+  def choose(index)
+    state.selected = index.clamp(0, [state.items.size - 1, 0].max)
+  end
 
   view do
-    box title: "Todo", border: :round, fg: :cyan, grow: 1 do
+    vertical title: "Todo", border: :round, fg: :cyan, grow: 1 do
       input(:draft, placeholder: "New item") do |value|
         state.items << value unless value.strip.empty?
         state.draft = ""
       end
-      list :selected, state.items, grow: 1
+      vertical grow: 1, scroll_to: state.selected do
+        state.items.each_with_index do |item, index|
+          label item, wrap: false, reverse: index == state.selected
+        end
+      end
     end
-    row gap: 2 do
-      text summary, bold: true
-      spacer
-      text "tab: switch  ^d: delete  esc: quit", dim: true
+    horizontal gap: 2 do
+      label "#{state.items.size} items", bold: true
+      label "", grow: 1
+      label "up/down: select  ^d: delete  esc: quit", dim: true
     end
   end
 end

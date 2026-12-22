@@ -13,7 +13,7 @@ class WidgetTestCase < Test::Unit::TestCase
 
   def lines(node, width, height) = paint(node, width, height).to_s.split("\n", -1)
 
-  def text(content, **options) = W::Text.new(content, **options)
+  def label(content, **options) = W::Label.new(content, **options)
 
   def tree(node, *children)
     children.each { |child| node << child }

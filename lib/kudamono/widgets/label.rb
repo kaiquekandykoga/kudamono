@@ -4,7 +4,8 @@ require_relative "node"
 
 module Kudamono
   module Widgets
-    class Text < Node
+    # A block of text, wrapped and aligned.
+    class Label < Node
       ALIGNMENTS = { left: 0, center: 0.5, right: 1 }.freeze
 
       def initialize(content, align: :left, wrap: true, **options)
