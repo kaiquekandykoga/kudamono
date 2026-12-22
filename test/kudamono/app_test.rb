@@ -203,4 +203,142 @@ class AppTest < AppTestCase
     error = assert_raise(Kudamono::Error) { Kudamono.run { title "no view" } }
     assert_match(/view/, error.message)
   end
+
+  test "screen is the size of the screen in cells" do
+    ui = start(width: 12, height: 3) { view { label "#{screen.width}x#{screen.height}" } }
+    assert_equal "12x3", ui.to_s.rstrip
+  end
+
+  test "screen raises before the app runs" do
+    app = Kudamono.app { view { label "x" } }.new
+    error = assert_raise(Kudamono::Error) { app.screen }
+    assert_match(/size.*run/, error.message)
+  end
+
+  test "screen works in helpers and in key, timer and button blocks" do
+    ui = start(width: 12, height: 3) do
+      state seen: []
+      def size = [screen.width, screen.height]
+      on("k") { state.seen << [:key, *size] }
+      every(1) { state.seen << [:timer, screen.width] }
+      view { button("b") { state.seen << [:button, screen.height] } }
+    end
+    ui.press("k", :enter)
+    ui.advance(1)
+    assert_equal [[:key, 12, 3], [:button, 3], [:timer, 12]], ui.state.seen
+  end
+
+  test "an app may have its own helper called screen" do
+    ui = start(width: 8, height: 1) do
+      def screen = "mine"
+      view { label screen }
+    end
+    ui.resize(10, 1)
+    assert_equal "mine", ui.to_s.rstrip
+  end
+
+  test "post needs a block" do
+    app = Kudamono.app { view { label "x" } }.new
+    assert_raise(ArgumentError) { app.post }
+  end
+
+  test "post returns nil" do
+    app = Kudamono.app { view { label "x" } }.new
+    assert_nil app.post { nil }
+  end
+
+  test "posts made after quitting are dropped, so they don't pile up" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.quit
+    assert_nil app.post { nil }
+    assert_equal 0, app.kudamono.posts.size
+  end
+
+  # Another thread must never be the one to build what post needs.
+  test "an app has what post needs as soon as it is made" do
+    app = Kudamono.app { view { label "x" } }.new.freeze
+    assert_nothing_raised { app.post { nil } }
+  end
+
+  test "post works from a signal handler before run" do
+    ui = start do
+      state seen: false
+      view { label "x" }
+    end
+    app = ui.app
+    previous = Signal.trap("USR2") { app.post { state.seen = true } }
+    begin
+      Process.kill("USR2", Process.pid)
+    ensure
+      Signal.trap("USR2", previous)
+    end
+    ui.deliver
+    assert_true ui.state.seen
+  end
+
+  test "a subclass initialize may use state without calling super" do
+    app = Class.new(Kudamono::App) do
+      state name: "a"
+      view { label state.name }
+
+      def initialize
+        state.name = "b"
+      end
+    end
+    assert_equal "b", start(app).to_s.rstrip
+  end
+
+  test "on(:paste) gets the text of a paste that no widget took, with the app as self" do
+    ui = start(width: 20, height: 2) do
+      state seen: []
+      on(:paste) { |text| state.seen << [self.class, text] }
+      on { |key| state.seen << key }
+      view do
+        button("b") { state.seen << :pressed }
+        label state.seen.size
+      end
+    end
+    ui.paste("quit\n")
+    assert_equal [[ui.app.class, "quit\n"]], ui.state.seen
+    assert_equal "1", ui.to_s.lines.last.rstrip
+  end
+
+  test "a focused input takes a paste before on(:paste)" do
+    ui = start do
+      state text: "", pasted: []
+      on(:paste) { |text| state.pasted << text }
+      view { input :text }
+    end
+    ui.paste("in")
+    assert_equal ["in", []], [ui.state.text, ui.state.pasted]
+  end
+
+  test "a paste nobody takes is dropped, never reaching the catch-all" do
+    ui = start do
+      state seen: []
+      on("q") { quit }
+      on { |key| state.seen << key }
+      view { label "" }
+    end
+    ui.paste("q")
+    assert_true ui.running?
+    assert_equal [], ui.state.seen
+  end
+
+  test "control characters in a paste never reach the screen" do
+    ui = start(width: 20, height: 2) do
+      state typed: "", pasted: ""
+      on(:paste) { |text| state.pasted = text }
+      view do
+        input :typed
+        label state.pasted
+      end
+    end
+    ui.paste("a\e[31mb")
+    ui.app.focus(nil)
+    ui.press(:f1) # so that the view is built without focus
+    ui.paste("a\e[31mb")
+    assert_equal "a\e[31mb", ui.state.pasted
+    assert_equal ["ab", "ab"], ui.to_s.lines.map(&:rstrip)
+  end
 end

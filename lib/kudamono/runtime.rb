@@ -10,23 +10,27 @@ module Kudamono
     MONOTONIC = -> { Process.clock_gettime(Process::CLOCK_MONOTONIC) }
     # The longest wait for input, so resizes are noticed.
     IDLE = 0.1
+    # How long the rest of an escape sequence may take, before ESC counts as a key.
+    ESCAPE_WAIT = 0.1
+    # During a paste, only a read after a pause of KEY_GAP can be a key press, and
+    # only one of PASTE_WAIT can be a typed character: pasted text comes faster.
+    KEY_GAP = 0.02
+    PASTE_WAIT = 1
     # Forgives floating point error when comparing times.
     EPSILON = 1e-9
     Schedule = Struct.new(:interval, :block, :due)
 
     attr_reader :app
 
-    def initialize(app, width: 0, height: 0, clock: nil)
+    def initialize(app, clock: nil)
       @app = app
       @context = app.kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
       @bindings = app.class.bindings
       @catch_all = app.class.catch_all
-      @width = width
-      @height = height
+      @screen = nil
       @clock = clock
       @timers = app.class.timers.map { |t| Schedule.new(t.interval, t.block, clock.call + t.interval) }
-      refresh
     end
 
     def running? = !@context.quit
@@ -34,10 +38,14 @@ module Kudamono
     def run(terminal)
       parser = Keys.new
       terminal.open do
+        @context.wake = terminal.method(:wake)
         terminal.title = app.class.title if app.class.title
         @painted = nil
+        resize(*terminal.size)
         paint(terminal)
         nil while running? && step(terminal, parser)
+      ensure
+        @context.wake = nil
       end
     end
 
@@ -58,6 +66,18 @@ module Kudamono
       !due.empty?
     end
 
+    # Runs the posts waiting now, so that a flood can't lock out the keys.
+    def deliver
+      waiting = @context.posts.size
+      waiting.times do
+        break unless running?
+
+        app.instance_exec(&@context.posts.pop)
+      end
+      refresh if waiting.positive? && running?
+      waiting.positive?
+    end
+
     def press(key)
       return unless running?
 
@@ -65,13 +85,19 @@ module Kudamono
       refresh if running?
     end
 
+    # Sets the screen's size and, if that changed it, rebuilds the view and
+    # returns true. The view first runs here, once the size is known.
     def resize(width, height)
-      @width = width
-      @height = height
+      screen = Rect.new(0, 0, width, height)
+      return false if screen == @screen
+
+      @context.screen = @screen = screen
+      refresh
+      true
     end
 
     def canvas
-      Canvas.new(@width, @height).tap { |canvas| @root.render(canvas, Rect.new(0, 0, @width, @height)) }
+      Canvas.new(@screen.width, @screen.height).tap { |canvas| @root.render(canvas, @screen) }
     end
 
     private
@@ -81,24 +107,68 @@ module Kudamono
       data = terminal.read(wait)
       return false if data == :eof
 
-      keys = data ? parser.feed(data) : parser.flush
+      resized = resize(*terminal.size)
+      keys = read_keys((data unless data == :wake), parser)
       keys.each { |key| press(key) }
+      posted = deliver
       fired = tick
-      paint(terminal) if fired || !keys.empty? || terminal.size != [@width, @height]
+      paint(terminal) if resized || posted || fired || !keys.empty?
       true
     end
 
-    def wait = next_due ? (next_due - @clock.call).clamp(0, IDLE) : IDLE
+    # What the parser holds unfinished is flushed at a deadline, not on an empty
+    # read: a read also ends early for a timer. A paste has no deadline.
+    def read_keys(data, parser)
+      return feed(data, parser) if data
+      return [] unless @deadline && @clock.call >= @deadline - EPSILON
+
+      @deadline = nil
+      parser.flush
+    end
+
+    def feed(data, parser)
+      keys = parser.pasting? && typed?(data, parser) ? parser.flush : []
+      @heard = @clock.call
+      keys.concat(parser.feed(data))
+      @deadline = (@heard + ESCAPE_WAIT if parser.pending_escape?)
+      keys
+    end
+
+    def typed?(data, parser)
+      pause = @clock.call - @heard
+      return false if pause < KEY_GAP - EPSILON || parser.continues_paste_end?(data)
+
+      key = lone_key(data)
+      !key.nil? && (!text?(key) || pause >= PASTE_WAIT - EPSILON)
+    end
+
+    # The key, if `data` is exactly one whole key; a longer read can't be.
+    def lone_key(data)
+      return if data.bytesize > Keys::LONGEST_SEQUENCE
+
+      parser = Keys.new
+      found = parser.feed(data) + parser.flush # a lone ESC is a key only once flushed
+      found.first if found.size == 1 && !found.first.is_a?(Keys::Paste)
+    end
+
+    def text?(key) = key.is_a?(String) || key == :enter || key == :tab
+
+    def wait
+      return 0 unless @context.posts.empty?
+
+      wake = [next_due, @deadline].compact.min
+      wake ? (wake - @clock.call).clamp(0, IDLE) : IDLE
+    end
 
     # Writes what differs from the screen; an unchanged view costs nothing.
     def paint(terminal)
       return unless running?
 
-      resize(*terminal.size)
       current = canvas
-      output = current.diff(@painted)
+      output = current.diff(@context.redraw ? nil : @painted)
       terminal.write(output) unless output.empty?
       @painted = current
+      @context.redraw = false
     end
 
     # Rebuilds the widget tree from state, then settles which widget has focus.
@@ -127,6 +197,7 @@ module Kudamono
 
     def dispatch(key)
       return if @focusables.find(&:focused)&.handle(key)
+      return dispatch_paste(key.text) if key.is_a?(Keys::Paste)
 
       if (binding = @bindings[key])
         app.instance_exec(key, &binding)
@@ -137,6 +208,12 @@ module Kudamono
       elsif @catch_all
         app.instance_exec(key, &@catch_all)
       end
+    end
+
+    # A paste is not a key, so it has no defaults and no catch-all.
+    def dispatch_paste(text)
+      binding = @bindings[:paste]
+      app.instance_exec(text, &binding) if binding
     end
 
     def cycle_focus(step)

@@ -11,8 +11,8 @@ module Kudamono
     class Screen
       def initialize(app_class, width, height)
         @now = 0.0
-        @runtime = Runtime.new(app_class.new, width: width, height: height, clock: -> { @now })
-        render
+        @runtime = Runtime.new(app_class.new, clock: -> { @now })
+        resize(width, height)
       end
 
       def press(*keys)
@@ -27,6 +27,13 @@ module Kudamono
       def type(text)
         parser = Keys.new
         press(*parser.feed(text), *parser.flush)
+      end
+
+      # Sends text the way a terminal pastes it, which never includes the end marker.
+      def paste(text)
+        text = text.b
+        nil while text.gsub!(Keys::PASTE_END, "")
+        type("#{Keys::PASTE_START}#{text}#{Keys::PASTE_END}")
       end
 
       def advance(seconds)
@@ -46,8 +53,15 @@ module Kudamono
         self
       end
 
+      def deliver
+        @runtime.deliver
+        render
+        self
+      end
+
+      def app = @runtime.app
       def to_s = @canvas.to_s
-      def state = @runtime.app.state
+      def state = app.state
       def running? = @runtime.running?
 
       private

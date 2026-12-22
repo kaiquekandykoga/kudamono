@@ -13,15 +13,47 @@ module Kudamono
     ZERO = /[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF]/
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
+    UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
+    # A whole CSI or OSC sequence, or one with intermediate bytes such as "\e(B". An
+    # OSC body stops at any ESC, which keeps matching linear on hostile text.
+    SEQUENCE = /\e(?:\[[0-?]*[ -\/]*[@-~]|\][^\a\e\n]*(?:\a|\e\\)|[ -\/]+[0-~])/
+    # Characters that are each their own cluster and one column wide: Latin, Greek,
+    # Cyrillic, punctuation, arrows, maths, box drawing and blocks.
+    NARROW = /\A[\n\x20-\x7E\u00A0-\u00AC\u00AE-\u02FF\u0370-\u0482\u048A-\u052F\u1E00-\u1FFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2190-\u22FF\u2500-\u25FC]*\z/
+    # Widths of clusters longer than one byte, which are slow to work out.
+    WIDTHS = {}
+    MAX_CACHED_WIDTHS = 4096
+    private_constant :WIDTHS, :MAX_CACHED_WIDTHS
+
     module_function
 
     def of(string)
+      return string.size if narrow?(string)
+
       string.each_grapheme_cluster.sum { |cluster| of_cluster(cluster) }
     end
 
     def of_cluster(cluster)
       return 1 if cluster.bytesize == 1 # ASCII, by far the most common
 
+      WIDTHS[cluster] || cache_width(cluster)
+    end
+
+    # Whether every character is one column, so that String#size is the width.
+    def narrow?(string)
+      return true if string.ascii_only?
+
+      # Other encodings and broken strings would make match? raise.
+      string.encoding == Encoding::UTF_8 && string.valid_encoding? && string.match?(NARROW)
+    end
+
+    def cache_width(cluster)
+      width = measure(cluster)
+      WIDTHS.clear if WIDTHS.size >= MAX_CACHED_WIDTHS
+      WIDTHS[cluster] = width
+    end
+
+    def measure(cluster)
       return 2 if cluster.match?(EMOJI_SEQUENCE)
 
       cluster.each_char.sum { |char| of_char(char) }.clamp(0, 2)
@@ -36,17 +68,34 @@ module Kudamono
       range&.cover?(code) ? 2 : 1
     end
 
-    # Makes any app value safe to draw: valid UTF-8 without control characters.
+    # Makes any app value safe to draw: valid UTF-8 without escape sequences or control
+    # characters.
     def clean(value)
       text = value.to_s
+      # b returns a plain copy, so the caller's own string is never handed back.
+      return text.b.force_encoding(Encoding::UTF_8) if text.ascii_only? && !text.match?(UNSAFE_ASCII)
+
+      # Controls go last, so that nothing a removal joins together gets through.
+      printable(decode(text).gsub(SEQUENCE, ""))
+    end
+
+    def decode(value)
+      text = value.to_s
       text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
-      text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+    end
+
+    # Decoded text without control characters.
+    def printable(text)
       text.tr("\t", " ").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/, "")
     end
 
     def truncate(string, columns)
+      text = clean(string)
+      return text[0, columns.clamp(0, text.size)] if narrow?(text)
+
       used = 0
-      clean(string).each_grapheme_cluster.take_while { |c| (used += of_cluster(c)) <= columns }.join
+      text.each_grapheme_cluster.take_while { |c| (used += of_cluster(c)) <= columns }.join
     end
 
     def wrap(string, columns)

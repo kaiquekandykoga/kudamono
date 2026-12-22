@@ -12,7 +12,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "control bytes are symbols" do
-    assert_equal %i[enter ctrl_j tab backspace backspace ctrl_a ctrl_d ctrl_z ctrl_space ctrl_backslash],
+    assert_equal %i[enter enter tab backspace backspace ctrl_a ctrl_d ctrl_z ctrl_space ctrl_backslash],
                  feed("\r\n\t\x7F\b\x01\x04\x1A\x00\x1C")
   end
 
@@ -43,6 +43,23 @@ class KeysTest < Test::Unit::TestCase
     assert_equal %i[f1], feed("\e[1;2P")
   end
 
+  test "Linux console function keys" do
+    assert_equal %i[f1 f2 f3 f4 f5], feed("\e[[A\e[[B\e[[C\e[[D\e[[E")
+  end
+
+  test "Linux console function keys split at any byte" do
+    bytes = "\e[[A"
+    (1...bytes.bytesize).each do |at|
+      assert_equal [], feed(bytes.byteslice(0, at))
+      assert_equal [:f1], feed(bytes.byteslice(at..))
+    end
+  end
+
+  test "other bytes after the Linux console prefix are kept" do
+    assert_equal ["z"], feed("\e[[z")
+    assert_equal [:up], feed("\e[[\e[A")
+  end
+
   test "modifiers on special keys are ignored" do
     assert_equal %i[up delete], feed("\e[1;5A\e[3;2~")
   end
@@ -61,6 +78,10 @@ class KeysTest < Test::Unit::TestCase
   test "a broken sequence does not swallow what follows" do
     assert_equal [:enter, :up], feed("\e[1\r\e[A")
     assert_equal ["a"], feed("\e[#{"1" * 100}~a").last(1)
+  end
+
+  test "alt line feed is alt enter" do
+    assert_equal %i[alt_enter], feed("\e\n")
   end
 
   test "alt combinations" do
@@ -86,6 +107,93 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [:alt_O], keys.flush
     feed("\e[1;")
     assert_equal [], keys.flush
+    feed("\e[[")
+    assert_equal [], keys.flush
     assert_equal ["a"], feed("a")
+  end
+
+  test "knows when it holds an unfinished escape sequence" do
+    assert_false keys.pending_escape?
+    ["\e", "[", "1;"].each do |bytes|
+      feed(bytes)
+      assert_true keys.pending_escape?
+    end
+    feed("5A")
+    assert_false keys.pending_escape?
+  end
+
+  test "an unfinished character is not an unfinished escape sequence" do
+    feed("世".b[0])
+    assert_false keys.pending_escape?
+  end
+
+  def paste(text) = Kudamono::Keys::Paste.new(text)
+
+  test "a paste is one value and nothing inside it is a key" do
+    assert_equal [paste("q\t\e[A\x03\e[200~\e")], feed("\e[200~q\t\e[A\x03\e[200~\e\e[201~")
+    assert_equal ["a"], feed("a")
+  end
+
+  test "keys around pastes keep their order" do
+    assert_equal ["a", paste("b"), :up, paste("c"), "d"], feed("a\e[200~b\e[201~\e[A\e[200~c\e[201~d")
+  end
+
+  test "an empty paste is still a paste, and an end marker alone is ignored" do
+    assert_equal [paste("")], feed("\e[200~\e[201~")
+    assert_equal ["a", "b"], feed("a\e[201~b")
+  end
+
+  test "a paste may be split across feeds at any byte" do
+    bytes = "x\e[200~é世\e[20q\e[201~y".b
+    (0..bytes.bytesize).each do |first|
+      (first..bytes.bytesize).each do |second|
+        parts = [bytes.byteslice(0, first), bytes.byteslice(first...second), bytes.byteslice(second..)]
+        assert_equal ["x", paste("é世\e[20q"), "y"], parts.flat_map { |part| feed(part) }, "split at #{first}, #{second}"
+      end
+    end
+  end
+
+  test "pasted text is valid UTF-8 with newlines as line feeds and nothing else changed" do
+    assert_equal [paste("a\nb\nc\nd\n\ne\t\u0007\uFFFD")],
+                 feed("\e[200~a\r\nb\rc\nd\n\re\t\x07\xFF\e[201~".b)
+  end
+
+  test "knows when it holds an unfinished paste, which is no escape sequence" do
+    assert_false keys.pasting?
+    ["\e[200~", "a", "\e[20"].each do |bytes|
+      feed(bytes)
+      assert_true keys.pasting?
+      assert_false keys.pending_escape?
+    end
+    feed("1~")
+    assert_false keys.pasting?
+  end
+
+  test "flush ends an unfinished paste, and later bytes are keys again" do
+    feed("\e[200~\e[Aq\r")
+    assert_equal [paste("\e[Aq\n")], keys.flush
+    assert_false keys.pasting?
+    assert_equal [], keys.flush
+    assert_equal ["a", :ctrl_c], feed("a\x03")
+
+    feed("\e[200~")
+    assert_equal [paste("")], keys.flush
+  end
+
+  test "flush leaves a partial end marker out of the paste" do
+    (1...6).each do |size|
+      feed("\e[200~a~#{"\e[201~"[0, size]}")
+      assert_equal [paste("a~")], keys.flush, "marker cut after #{size} bytes"
+      assert_equal ["z"], feed("z")
+    end
+  end
+
+  test "knows whether bytes would carry on the end marker of a paste" do
+    feed("\e[200~ab")
+    ["\e", "\e[20", "\e[201~"].each { |bytes| assert_true keys.continues_paste_end?(bytes), bytes.inspect }
+    ["~", "x", "é", "\e[A", "\e[201~x"].each { |bytes| assert_false keys.continues_paste_end?(bytes), bytes.inspect }
+    feed("\e[201")
+    assert_true keys.continues_paste_end?("~")
+    ["\e", "x"].each { |bytes| assert_false keys.continues_paste_end?(bytes), bytes.inspect }
   end
 end

@@ -12,6 +12,40 @@ module Kudamono
     PLAIN = Style.new
     BLANK = Cell.new(" ", PLAIN)
 
+    # Cells by style, then character: shared so that diff can tell by identity that
+    # most cells have not changed.
+    class CellCache
+      MAX_STYLES = 256
+      MAX_CELLS = 16_384
+
+      def initialize
+        clear
+      end
+
+      def for(style)
+        @styles.fetch(style) do
+          clear if @styles.size >= MAX_STYLES
+          @styles[style] = {}
+        end
+      end
+
+      # `cells` is what `for` gave; after a clear it still works, but is forgotten.
+      def add(cells, char, style)
+        clear if @size >= MAX_CELLS
+        @size += 1
+        cells[char] = Cell.new(char.freeze, style)
+      end
+
+      private
+
+      def clear
+        @styles = {}
+        @size = 0
+      end
+    end
+    CELLS = CellCache.new
+    private_constant :CellCache, :CELLS
+
     attr_reader :width, :height
 
     def initialize(width, height)
@@ -22,13 +56,10 @@ module Kudamono
     end
 
     def write(x, y, text, style = PLAIN)
-      Width.clean(text).tr("\n", " ").each_grapheme_cluster do |cluster|
-        size = Width.of_cluster(cluster)
-        next if size.zero?
+      text = Width.clean(text).tr("\n", " ")
+      return write_narrow(x, y, text, style) if Width.narrow?(text)
 
-        place(x, y, cluster, size, style)
-        x += size
-      end
+      write_clusters(x, y, text, style)
     end
 
     def clip(rect)
@@ -49,8 +80,9 @@ module Kudamono
       out = +""
       pen = Pen.new(out)
       @rows.each_with_index do |row, y|
+        old = previous.rows[y] unless full
         row.each_with_index do |cell, x|
-          pen.draw(x, y, cell) if !cell.char.empty? && (full || cell != previous.rows[y][x])
+          pen.draw(x, y, cell) if !cell.char.empty? && (full || (!cell.equal?(old[x]) && cell != old[x]))
         end
       end
       out.prepend("\e[0m\e[2J") if full
@@ -81,6 +113,51 @@ module Kudamono
     attr_reader :rows
 
     private
+
+    # Every character is one column, so the clip is worked out only once.
+    def write_narrow(x, y, text, style)
+      return unless y >= @clip.y && y < @clip.y + @clip.height
+
+      first = [x, @clip.x].max
+      last = [x + text.size, @clip.x + @clip.width].min
+      return unless first < last
+
+      row = @rows[y]
+      cells = CELLS.for(style)
+      text[first - x, last - first].each_char.with_index(first) do |char, column|
+        if row[column].equal?(BLANK) && row[column + 1]&.char != ""
+          row[column] = cells[char] || CELLS.add(cells, char, style)
+        else
+          put(column, y, char, style)
+        end
+      end
+    end
+
+    def write_clusters(x, y, text, style)
+      cells = CELLS.for(style)
+      text.each_grapheme_cluster do |cluster|
+        size = Width.of_cluster(cluster)
+        next if size.zero?
+
+        if blank?(x, y, size)
+          row = @rows[y]
+          row[x] = cells[cluster] || CELLS.add(cells, cluster, style)
+          row[x + 1] = cells[""] || CELLS.add(cells, +"", style) if size == 2
+        else
+          place(x, y, cluster, size, style)
+        end
+        x += size
+      end
+    end
+
+    # Whether a cluster can go straight in: inside the clip, with nothing to repair.
+    def blank?(x, y, size)
+      return false unless y >= @clip.y && y < @clip.y + @clip.height
+      return false unless x >= @clip.x && x + size <= @clip.x + @clip.width
+
+      row = @rows[y]
+      row[x].equal?(BLANK) && (size == 1 || row[x + 1].equal?(BLANK)) && row[x + size]&.char != ""
+    end
 
     def place(x, y, cluster, size, style)
       visible = (x...(x + size)).select { |column| @clip.cover?(column, y) }

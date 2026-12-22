@@ -14,6 +14,9 @@ module Kudamono
     Timer = Data.define(:interval, :block)
 
     class << self
+      # Builds the context before any other thread can hold the app.
+      def new(...) = super.tap(&:kudamono)
+
       def title(text = nil)
         return @title = text if text
 
@@ -64,6 +67,22 @@ module Kudamono
     def quit
       kudamono.quit = true
     end
+
+    # Paints every cell next time, for when something else wrote on the screen.
+    def redraw
+      kudamono.redraw = true
+      nil
+    end
+
+    # Runs the block later on the app's own thread, then draws again.
+    def post(&block)
+      raise ArgumentError, "post needs a block" unless block
+
+      kudamono.post(block)
+    end
+
+    # The size of the terminal in cells.
+    def screen = kudamono.screen
 
     # Focuses the input or button called `name`; nil removes focus.
     def focus(name) = kudamono.focus_on(name&.to_sym)

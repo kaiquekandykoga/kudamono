@@ -55,6 +55,7 @@ More in `examples/`, run with `ruby -Ilib examples/todo.rb`:
 | `signup.rb`    | A form: inputs aligned by a grid, buttons, moving focus       |
 | `todo.rb`      | A selectable, scrolling list made of labels                   |
 | `dashboard.rb` | Panels, progress bars, a table and a timer                    |
+| `output.rb`    | The output of a command as it arrives: `post`, `screen` and `on(:paste)` |
 
 ## Reference
 
@@ -69,7 +70,7 @@ and they may call widget words, which makes them components.
 | -------------------------- | ------------------------------------------------------------- |
 | `title "name"`             | Terminal title                                                |
 | `state name: default, ...` | Declares state; each app instance gets its own copy           |
-| `on(*keys) { \|key\| }`      | Binds keys; with no keys, catches every unhandled key         |
+| `on(*keys) { \|key\| }`      | Binds keys (or `:paste`); with no keys, catches every unhandled key |
 | `every(seconds) { }`       | Timer                                                         |
 | `view { }`                 | Describes the screen from the state                           |
 | `run`                      | Takes over the terminal until `quit`; returns the app         |
@@ -79,9 +80,19 @@ Subclasses inherit all of these.
 | Inside blocks   | Meaning                                                         |
 | --------------- | --------------------------------------------------------------- |
 | `state.name`    | Read or write state (`state[:name]` too); unknown names raise   |
+| `screen.width`, `screen.height` | The size of the terminal in cells; the view runs again when it is resized |
 | `quit`          | Leave the app                                                   |
+| `redraw`        | Paint every cell next time, not only the ones that changed      |
+| `post { }`      | Run the block on the app's thread, then draw; see Background work |
 | `focus(:name)`  | Focus the input or button called `name`; `focus(nil)` blurs     |
 | `focused?(:name)` | Whether it has focus                                          |
+
+If another program has written over the screen, `redraw` repairs it, for
+example from a key:
+
+```ruby
+on(:ctrl_l) { redraw }
+```
 
 ### Layouts
 
@@ -120,6 +131,11 @@ a height to share, usually by giving it `grow: 1`.
 | `label value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right` |
 | `input :name, placeholder: "", mask: nil { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
 | `button value, name: nil { }` | Runs the block on Enter or Space; `name:` is for `focus` and `focused?` |
+
+A `label` draws the colours in its text, so `label "\e[32mok\e[0m"` is a green "ok".
+They go on top of the label's own style, which `\e[0m` returns to, and each label
+starts afresh. Any other escape sequence is removed and never reaches the terminal.
+Most commands print colours only when asked to, for example with `--color=always`.
 
 A button without a `name:` is recognised between renders by the line its block is
 on and its position among the buttons from that line. Its label may change freely,
@@ -169,11 +185,25 @@ Printable keys are strings (`"a"`, `"+"`, `" "`). The others are symbols:
 - `:enter`, `:tab`, `:shift_tab`, `:esc`, `:backspace`, `:delete`, `:insert`
 - `:up`, `:down`, `:left`, `:right`, `:home`, `:end`, `:page_up`, `:page_down`
 - `:f1` to `:f12`
-- `:ctrl_a` to `:ctrl_z` (Ctrl+I is `:tab`, Ctrl+M is `:enter`, Ctrl+H is
-  `:backspace`), `:ctrl_space`
+- `:ctrl_a` to `:ctrl_z` (Ctrl+I is `:tab`, Ctrl+J is `:enter`, Ctrl+M is
+  `:enter`, Ctrl+H is `:backspace`), `:ctrl_space`
 - `:alt_x` and so on, including `:alt_enter`, `:alt_space`, `:alt_backspace`
 
 Modifiers on arrows and other special keys are ignored.
+
+Pasted text is not read as key presses. It goes to the focused input, which
+inserts it on one line, without submitting. Otherwise it goes to
+`on(:paste) { |text| }`, and without one it is dropped. It never reaches
+`on { |key| }`. A terminal without bracketed paste still sends pasted text as
+keys.
+
+However slowly it arrives, a paste stays in one piece. If the terminal never says
+where it ends, press Ctrl+C, an arrow or Backspace, or any key after a pause of a
+second: that ends the paste, and keys work again.
+
+```ruby
+on(:paste) { |text| state.lines += text.lines(chomp: true) }
+```
 
 A key goes to the focused widget first, then to your bindings, then to the
 defaults (Tab and Shift+Tab move focus, Ctrl+C quits), then to `on { |key| }`.
@@ -181,8 +211,40 @@ A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
 | ------- | ------------ |
-| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:enter` (with a block) |
+| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:enter` (with a block), pasted text |
 | `button` | `:enter`, `" "` |
+
+### Background work
+
+`post { }` is a method of the app. It hands a block to the app's own thread.
+The block runs like a key block, and then the screen is drawn again. `post`
+returns at once. You can call it from any thread or signal handler.
+
+```ruby
+def follow(io)
+  @reader = Thread.new do
+    io.each_line(chomp: true) { |line| post { state.lines << line } }
+    post { state.note = "done" }
+  end
+end
+```
+
+Change state only inside `post`. Then state is only ever changed on one thread,
+and you need no locks.
+
+`run` doesn't stop your threads or processes. Stop what you started when it
+returns.
+
+Posts made before `run` run once it starts. Posts made after `quit` are
+dropped.
+
+To quit cleanly on `TERM`, you need the instance:
+
+```ruby
+app = Counter.new
+Signal.trap("TERM") { app.post { quit } }
+app.run
+```
 
 ## Testing your app
 
@@ -204,8 +266,18 @@ class CounterTest < Test::Unit::TestCase
 end
 ```
 
-The screen also has `type("text")`, `advance(seconds)` for timers,
-`resize(width, height)` and `running?`.
+The screen also has `type("text")`, `paste("text")`, `advance(seconds)` for
+timers, `resize(width, height)` and `running?`.
+
+`app` returns the app, and `deliver` runs the posts that are waiting, then
+draws. Posts only run in `deliver`, so tests need no threads:
+
+```ruby
+screen.app.post { quit }
+screen.deliver
+
+assert_false screen.running?
+```
 
 ## Development
 

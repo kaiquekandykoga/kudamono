@@ -41,6 +41,121 @@ class TestingTest < AppTestCase
       view { label "" }
     end
     screen.type("é \n\t")
-    assert_equal ["é", " ", :ctrl_j, :tab], screen.state.keys
+    assert_equal ["é", " ", :enter, :tab], screen.state.keys
+  end
+
+  test "resize runs the view again with the new screen size" do
+    ui = start(width: 10, height: 1) { view { label "#{screen.width}x#{screen.height}" } }
+    ui.resize(20, 3)
+    assert_equal "20x3", ui.to_s.rstrip
+  end
+
+  test "resizing to the same size does not run the view" do
+    ui = start(width: 10, height: 1) do
+      state runs: 0
+      view { label state.runs += 1 }
+    end
+    ui.resize(10, 1)
+    assert_equal 1, ui.state.runs
+  end
+
+  test "focus and an input's cursor survive a resize" do
+    ui = start(width: 10, height: 2) do
+      state a: "", b: ""
+      view do
+        input :a
+        input :b
+      end
+    end
+    ui.press(:tab, "x", "z", :left)
+    ui.resize(20, 4)
+    ui.press("y")
+    assert_equal ["", "xyz"], [ui.state.a, ui.state.b]
+  end
+
+  test "redraw has no visible effect" do
+    ui = start(width: 10, height: 1) do
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end
+    ui.press(:ctrl_l)
+    assert_equal "x", ui.to_s.rstrip
+  end
+
+  test "deliver runs a post on the app, then draws" do
+    ui = start(width: 10, height: 1) do
+      state seen: nil
+      view { label state.seen.class }
+    end
+    app = ui.app
+    app.post { state.seen = self }
+    assert_same ui, ui.deliver
+    assert_same app, ui.state.seen
+    assert_not_equal "NilClass", ui.to_s.rstrip
+  end
+
+  test "deliver runs only the posts waiting when it starts, in order" do
+    ui = start(width: 10, height: 1) do
+      state seen: []
+      def again
+        state.seen << :again
+        post { again } if state.seen.count(:again) < 3
+      end
+      view { label state.seen.size }
+    end
+    ui.app.post { ui.app.again }
+    ui.app.post { state.seen << :second }
+    ui.deliver
+    assert_equal %i[again second], ui.state.seen
+    ui.deliver
+    assert_equal %i[again second again], ui.state.seen
+  end
+
+  test "quit in a post stops the app and the posts after it" do
+    ui = start do
+      state seen: []
+      view { label "x" }
+    end
+    ui.app.post { quit }
+    ui.app.post { state.seen << :after }
+    ui.deliver
+    assert_false ui.running?
+    assert_equal [], ui.state.seen
+    ui.deliver
+    assert_equal [], ui.state.seen
+  end
+
+  test "press and advance leave posts waiting for deliver" do
+    ui = start(Clock)
+    ui.app.post { state.ticks = 100 }
+    ui.press("z")
+    ui.advance(1)
+    assert_equal 1, ui.state.ticks
+    ui.deliver
+    assert_equal "ticks 100", ui.to_s.rstrip
+  end
+
+  test "paste goes through the parser as one edit, without end markers of its own" do
+    ui = start(width: 30, height: 1) do
+      state text: "", edits: []
+      view do
+        input :text
+        state.edits << state.text unless state.edits.last == state.text
+      end
+    end
+    assert_same ui, ui.paste("a\r\nb\e[20\e[201~1~c")
+    assert_equal ["", "a bc"], ui.state.edits
+    assert_equal "a bc", ui.to_s.rstrip
+    ui.press("d")
+    assert_equal "a bcd", ui.state.text
+  end
+
+  test "paste takes bytes that are not valid UTF-8" do
+    ui = start do
+      state text: ""
+      view { input :text }
+    end
+    ui.paste("é\xFF")
+    assert_equal "é\uFFFD", ui.state.text
   end
 end

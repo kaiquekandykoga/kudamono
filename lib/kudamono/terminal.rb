@@ -1,16 +1,15 @@
 # frozen_string_literal: true
 
 require "io/console"
-require "io/wait"
 require_relative "error"
 require_relative "width"
 
 module Kudamono
   # The only object that touches the TTY.
   class Terminal
-    # Save title, alternate screen, hide cursor; and the reverse.
-    ENTER = "\e[22;0t\e[?1049h\e[?25l"
-    LEAVE = "\e[0m\e[?25h\e[?1049l\e[23;0t"
+    # Save title, alternate screen, hide cursor, bracketed paste; and the reverse.
+    ENTER = "\e[22;0t\e[?1049h\e[?25l\e[?2004h"
+    LEAVE = "\e[0m\e[?2004l\e[?25h\e[?1049l\e[23;0t"
     FALLBACK_SIZE = [80, 24].freeze
 
     def initialize(input: $stdin, output: $stdout)
@@ -24,10 +23,12 @@ module Kudamono
       end
 
       @input.raw do
+        @wakes, @waker = IO.pipe
         write(ENTER)
         yield
       ensure
         restore
+        close_pipe
       end
     end
 
@@ -36,16 +37,24 @@ module Kudamono
       columns.positive? && rows.positive? ? [columns, rows] : FALLBACK_SIZE
     end
 
-    # Bytes that arrived, nil after `timeout` seconds without any, or :eof.
+    # Bytes that arrived, :wake if only `wake` was called, nil after `timeout`
+    # seconds without either, or :eof.
     def read(timeout)
-      return unless @input.wait_readable(timeout)
+      ready, = IO.select([@input, @wakes].compact, nil, nil, timeout)
+      return unless ready
 
-      bytes = @input.read_nonblock(4096, exception: false)
-      return :eof if bytes.nil?
-
-      bytes unless bytes == :wait_readable
+      woken = drain if ready.include?(@wakes)
+      (read_input if ready.include?(@input)) || (:wake if woken)
     rescue EOFError, Errno::EIO
       :eof
+    end
+
+    # Ends a `read` that is waiting. Safe from any thread and from signal handlers.
+    def wake
+      @waker&.write_nonblock(".", exception: false)
+      nil
+    rescue IOError, Errno::EPIPE
+      # Closed since it was read, so there is no wait left to end.
     end
 
     def write(data)
@@ -58,6 +67,24 @@ module Kudamono
     end
 
     private
+
+    def close_pipe
+      [@waker, @wakes].each { |io| io&.close }
+      @waker = @wakes = nil
+    end
+
+    # Empties the pipe, which holds no more than this.
+    def drain
+      @wakes.read_nonblock(65_536, exception: false)
+      true
+    end
+
+    def read_input
+      bytes = @input.read_nonblock(4096, exception: false)
+      return :eof if bytes.nil?
+
+      bytes unless bytes == :wait_readable
+    end
 
     def restore
       write(LEAVE)

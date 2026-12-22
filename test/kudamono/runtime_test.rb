@@ -5,19 +5,29 @@ require "app_helper"
 class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
-    attr_reader :output, :titles, :timeouts, :size, :now
+    attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes
 
     def initialize(*steps)
       @steps = steps
       @output = []
       @titles = []
       @timeouts = []
+      @wakes = 0
       @size = [10, 2]
       @now = 0.0
     end
 
-    def open = yield
+    def open
+      @state = :open
+      yield
+    ensure
+      @state = :restored
+    end
+
     def write(data) = @output << data
+    def wake
+      @wakes += 1
+    end
     def title=(title)
       @titles << title
     end
@@ -27,7 +37,8 @@ class RuntimeTest < AppTestCase
       seconds, bytes, size = @steps.shift || [0, :eof]
       @now += seconds
       @size = size if size
-      bytes
+      # A lambda stands for what happens elsewhere during the wait.
+      bytes.respond_to?(:call) ? bytes.call : bytes
     end
   end
 
@@ -77,6 +88,76 @@ class RuntimeTest < AppTestCase
     assert_equal [:esc], app.state.got
   end
 
+  # Every key the app got, with the time it got it.
+  def keys_pressed(terminal, interval: nil)
+    app = run_app(terminal) do
+      state got: []
+      every(interval) { nil } if interval
+      on { |key| state.got << [key, terminal.now.round(3)] }
+      view { label "" }
+    end
+    app.state.got
+  end
+
+  test "an arrow split around a timer is still an arrow" do
+    terminal = FakeTerminal.new([0, "\e"], [0.05, nil], [0.01, "[A"])
+    assert_equal [[:up, 0.06]], keys_pressed(terminal, interval: 0.05)
+  end
+
+  test "a lone escape is delivered once, though a timer never lets a read wait that long" do
+    terminal = FakeTerminal.new([0, "\e"], *[[0.03, nil]] * 6)
+    assert_equal [[:esc, 0.12]], keys_pressed(terminal, interval: 0.03)
+  end
+
+  test "more bytes of an unfinished sequence push the escape deadline back" do
+    terminal = FakeTerminal.new([0, "\e"], [0.08, "["], [0.05, nil], [0.05, nil])
+    assert_equal [[:"alt_[", 0.18]], keys_pressed(terminal)
+  end
+
+  test "the wait is shortened to the escape deadline" do
+    terminal = FakeTerminal.new([0, "\e"], [0.06, nil])
+    run_app(terminal) do
+      every(0.06) { nil }
+      view { label "" }
+    end
+    assert_equal [0.06, 0.06, 0.04], terminal.timeouts.map { |t| t.round(3) }
+  end
+
+  test "bytes that arrive at the escape deadline still complete the sequence" do
+    terminal = FakeTerminal.new([0, "\e"], [0.1, "[A"])
+    assert_equal [[:up, 0.1]], keys_pressed(terminal)
+  end
+
+  test "an arrow or backspace after a lost end marker ends the paste at once" do
+    { "\e[A" => :up, "\x7F" => :backspace }.each do |bytes, key|
+      terminal = FakeTerminal.new([0, "\e[200~ab"], [0.1, bytes])
+      assert_equal [["ab", 0.1], [key, 0.1]], pastes_and_keys(terminal)
+    end
+  end
+
+  test "a letter after a second's pause ends a paste that lost its end marker" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [0.99, "c"], [1, "d"], [0, "e"])
+    assert_equal [["abc", 1.99], ["d", 1.99], ["e", 1.99]], pastes_and_keys(terminal)
+  end
+
+  test "an end marker split anywhere, with any pause, still ends the paste" do
+    marker = "\e[201~"
+    (1...marker.bytesize).each do |at|
+      terminal = FakeTerminal.new([0, "\e[200~ab"], [5, marker[0, at]], [5, marker[at..]], [1, nil])
+      assert_equal [["ab", 10.0]], pastes_and_keys(terminal), "split at #{at}"
+    end
+  end
+
+  test "a second escape ends a paste that lost its end marker and is then a key" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [5, "\e"], [0.1, "\e"], [0.1, nil])
+    assert_equal [["ab", 5.1], [:esc, 5.2]], pastes_and_keys(terminal)
+  end
+
+  test "a paste start marker read on its own inside a paste is not a key" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [5, "\e[200~"], [0.1, "\e[201~"])
+    assert_equal [["ab\e[200~", 5.1]], pastes_and_keys(terminal)
+  end
+
   test "waits until the next timer, at most a tenth of a second" do
     terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.05, nil])
     app = run_app(terminal) do
@@ -118,5 +199,375 @@ class RuntimeTest < AppTestCase
     terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.1, nil])
     trace.enable { run_app(terminal) { view { label "x" } } }
     assert_equal 1, renders
+  end
+
+  test "the view first runs once the terminal's size is known" do
+    terminal = FakeTerminal.new
+    app = run_app(terminal) do
+      state sizes: []
+      view do
+        state.sizes << [screen.width, screen.height]
+        label "x" * (screen.width - 4)
+      end
+    end
+    assert_equal [[10, 2]], app.state.sizes
+    assert_include terminal.output.first, "xxxxxx"
+  end
+
+  test "an error in the first build leaves the terminal restored" do
+    terminal = FakeTerminal.new
+    assert_raise_message("boom") { run_app(terminal) { view { raise "boom" } } }
+    assert_equal :restored, terminal.state
+  end
+
+  test "a missing view raises before the terminal is touched" do
+    terminal = FakeTerminal.new
+    assert_raise(Kudamono::Error) { run_app(terminal) { title "x" } }
+    assert_nil terminal.state
+  end
+
+  test "keys that arrive with a resize see the new size" do
+    terminal = FakeTerminal.new([0, "a", [8, 3]])
+    app = run_app(terminal) do
+      state seen: nil
+      on("a") { state.seen = [screen.width, screen.height] }
+      view { label "x" }
+    end
+    assert_equal [8, 3], app.state.seen
+  end
+
+  test "reads the terminal's size once per step" do
+    terminal = FakeTerminal.new([0, "a", [8, 3]], [0, nil])
+    reads = 0
+    terminal.define_singleton_method(:size) do
+      reads += 1
+      super()
+    end
+    run_app(terminal) { view { label "x" } }
+    assert_equal 3, reads # once on opening, then once for each step
+  end
+
+  test "the view does not run on idle steps" do
+    terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.1, nil, [10, 2]])
+    app = run_app(terminal) do
+      state runs: 0
+      view { label state.runs += 1 }
+    end
+    assert_equal 1, app.state.runs
+  end
+
+  test "a resize alone repaints a view that depends on the screen" do
+    terminal = FakeTerminal.new([0, nil, [8, 3]])
+    run_app(terminal) { view { label "w#{screen.width}" } }
+    assert_include terminal.output.last, "w8"
+  end
+
+  test "redraw paints every cell again, though the view is unchanged" do
+    terminal = FakeTerminal.new([0, "\f"])
+    run_app(terminal) do
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end
+    assert_equal 2, terminal.output.size
+    assert_include terminal.output.last, "\e[2J"
+    assert_equal terminal.output.first, terminal.output.last
+  end
+
+  test "a redraw applies once; the paint after it is a diff" do
+    terminal = FakeTerminal.new([0, "\f"], [0, "a"])
+    run_app(terminal) do
+      state seen: ""
+      on(:ctrl_l) { redraw }
+      on("a") { state.seen = "a" }
+      view { label "x#{state.seen}" }
+    end
+    assert_equal 3, terminal.output.size
+    assert_not_include terminal.output.last, "\e[2J"
+    assert_not_include terminal.output.last, "x"
+  end
+
+  test "redraw returns nil" do
+    terminal = FakeTerminal.new
+    app = Kudamono.app { view { label "x" } }.new
+    assert_nil app.redraw
+    app.run(terminal: terminal, clock: -> { terminal.now })
+  end
+
+  test "several redraws before a paint cause one full paint" do
+    terminal = FakeTerminal.new([0, "\f\f"], [0, nil])
+    run_app(terminal) do
+      on(:ctrl_l) { 2.times { redraw } }
+      view { label "x" }
+    end
+    assert_equal 2, terminal.output.size
+  end
+
+  test "a redraw before run is covered by the first paint" do
+    terminal = FakeTerminal.new([0, "a"])
+    app = Kudamono.app do
+      state seen: ""
+      on("a") { state.seen = "a" }
+      view { label "x#{state.seen}" }
+    end.new
+    app.redraw
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal 2, terminal.output.size
+    assert_not_include terminal.output.last, "\e[2J"
+  end
+
+  test "an app's own redraw helper is not called by the runtime" do
+    terminal = FakeTerminal.new([0, "a"])
+    app = run_app(terminal) do
+      state calls: 0
+      def redraw = state.calls += 1
+      view { label "x" }
+    end
+    assert_equal 0, app.state.calls
+  end
+
+  def run_instance(app, terminal) = app.run(terminal: terminal, clock: -> { terminal.now })
+
+  # A step in which another thread posts the block and so ends the wait.
+  def posting(app, &block)
+    lambda do
+      app.post(&block)
+      :wake
+    end
+  end
+
+  test "a post that ends the wait runs and is painted" do
+    app = Kudamono.app do
+      state seen: "-"
+      view { label state.seen }
+    end.new
+    terminal = FakeTerminal.new([0, posting(app) { state.seen = "posted" }])
+    run_instance(app, terminal)
+    assert_equal "posted", app.state.seen
+    assert_equal 2, terminal.output.size
+    assert_include terminal.output.last, "posted"
+  end
+
+  test "with nothing posted, neither idle steps nor wake-ups build or paint" do
+    terminal = FakeTerminal.new([0.1, nil], [0, :wake], [0, :wake])
+    app = run_app(terminal) do
+      state runs: 0
+      view { label state.runs += 1 }
+    end
+    assert_equal 1, app.state.runs
+    assert_equal 1, terminal.output.size
+  end
+
+  test "post wakes the terminal while the app runs, and only then" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.post { nil }
+    terminal = FakeTerminal.new([0, posting(app) { nil }])
+    assert_equal 0, terminal.wakes
+    run_instance(app, terminal)
+    assert_equal 1, terminal.wakes
+    app.post { nil }
+    assert_equal 1, terminal.wakes
+  end
+
+  test "an error in a post is raised from run, with the terminal restored and wake cleared" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.post { raise "boom" }
+    terminal = FakeTerminal.new([0, nil])
+    assert_raise_message("boom") { run_instance(app, terminal) }
+    assert_equal :restored, terminal.state
+    app.post { nil }
+    assert_equal 0, terminal.wakes
+  end
+
+  test "posts made before run are run by the first step, without waiting" do
+    app = Kudamono.app do
+      state seen: []
+      view { label state.seen.join }
+    end.new
+    app.post { state.seen << "a" }
+    app.post { state.seen << "b" }
+    terminal = FakeTerminal.new([0, nil])
+    run_instance(app, terminal)
+    assert_equal %w[a b], app.state.seen
+    assert_equal 0, terminal.timeouts.first
+    assert_equal Kudamono::Runtime::IDLE, terminal.timeouts.last
+    assert_equal 2, terminal.output.size
+  end
+
+  test "many posts waiting cause one build and one paint" do
+    app = Kudamono.app do
+      state count: 0, runs: 0
+      view do
+        state.runs += 1
+        label state.count
+      end
+    end.new
+    terminal = FakeTerminal.new([0, -> { 50.times { app.post { state.count += 1 } } && :wake }])
+    run_instance(app, terminal)
+    assert_equal [50, 2], [app.state.count, app.state.runs]
+    assert_equal 2, terminal.output.size
+  end
+
+  test "a post that posts itself runs once a step, and keys are still handled" do
+    app = Kudamono.app do
+      state log: []
+      def again
+        state.log << :post
+        post { again }
+      end
+      on("k") { state.log << :key }
+      view { label "" }
+    end.new
+    app.post { again }
+    terminal = FakeTerminal.new([0, nil], [0, "k"], [0, nil])
+    run_instance(app, terminal)
+    assert_equal %i[post key post post], app.state.log
+    assert_equal [0, 0, 0, 0], terminal.timeouts
+  end
+
+  test "a post made by a key block runs in the same step" do
+    terminal = FakeTerminal.new([0, "a"])
+    app = run_app(terminal) do
+      state seen: "-"
+      on("a") { post { state.seen = "p" } }
+      view { label state.seen }
+    end
+    assert_equal "p", app.state.seen
+    assert_equal 2, terminal.output.size
+    assert_include terminal.output.last, "p"
+  end
+
+  test "the end of input runs no posts" do
+    app = Kudamono.app do
+      state ran: false
+      view { label "x" }
+    end.new
+    input_ends = lambda do
+      app.post { state.ran = true }
+      :eof
+    end
+    terminal = FakeTerminal.new([0, input_ends])
+    run_instance(app, terminal)
+    assert_false app.state.ran
+  end
+
+  test "quit in a post stops the app before the posts and timers after it" do
+    app = Kudamono.app do
+      state ran: []
+      every(1) { state.ran << :timer }
+      view { label "x" }
+    end.new
+    app.post { quit }
+    app.post { state.ran << :post }
+    terminal = FakeTerminal.new([1, nil], [1, nil])
+    run_instance(app, terminal)
+    assert_equal [], app.state.ran
+    assert_equal 1, terminal.timeouts.size
+    assert_equal 1, terminal.output.size
+  end
+
+  test "a step handles keys, then posts, then timers" do
+    app = Kudamono.app do
+      state log: []
+      every(1) { state.log << :timer }
+      on("k") { state.log << :key }
+      view { label "" }
+    end.new
+    app.post { state.log << :post }
+    run_instance(app, FakeTerminal.new([1, "k"]))
+    assert_equal %i[key post timer], app.state.log
+  end
+
+  test "a lone escape arrives while posts keep coming" do
+    app = Kudamono.app do
+      state got: []
+      on(:esc) { |key| state.got << key }
+      view { label "" }
+    end.new
+    busy = posting(app) { nil }
+    terminal = FakeTerminal.new([0, "\e"], [0.05, busy], [0.05, busy])
+    run_instance(app, terminal)
+    assert_equal [:esc], app.state.got
+  end
+
+  test "an arrow split around a wake-up is still an arrow" do
+    terminal = FakeTerminal.new([0, "\e"], [0.05, :wake], [0.01, "[A"])
+    assert_equal [[:up, 0.06]], keys_pressed(terminal)
+  end
+
+  test "an app's own post helper is not called by the runtime" do
+    terminal = FakeTerminal.new([0, "a"], [0, :wake])
+    app = run_app(terminal) do
+      state calls: 0
+      def post = state.calls += 1
+      view { label "x" }
+    end
+    assert_equal 0, app.state.calls
+  end
+
+  # Every paste and key the app got, with the time it got it.
+  def pastes_and_keys(terminal, interval: nil)
+    app = run_app(terminal) do
+      state got: []
+      every(interval) { nil } if interval
+      on(:paste) { |text| state.got << [text, terminal.now.round(3)] }
+      on { |key| state.got << [key, terminal.now.round(3)] }
+      view { label state.got.size }
+    end
+    app.state.got
+  end
+
+  test "typed ctrl+c ends an unfinished paste at once and then quits" do
+    terminal = FakeTerminal.new([0, "\e[200~ab\e[20"], [0.1, "\x03"], [0, "c"])
+    app = run_app(terminal) do
+      state got: []
+      on(:paste) { |text| state.got << [text, terminal.now.round(3)] }
+      view { label "" }
+    end
+    assert_equal [["ab", 0.1]], app.state.got
+    assert_equal 2, terminal.timeouts.size
+  end
+
+  test "ctrl+c among other pasted bytes, or right after them, stays part of the paste" do
+    terminal = FakeTerminal.new([0, "\e[200~"], [0.1, "0123\x03" "5678"], [0.01, "\x03"], [0.1, "a\x03"], [0.1, "\e[201~"])
+    assert_equal [["0123\x035678\x03a\x03", 0.31]], pastes_and_keys(terminal)
+  end
+
+  test "a paste trickling in byte by byte for more than a second stays one paste" do
+    terminal = FakeTerminal.new([0, "\e[200~"], *[[0.005, "x"]] * 300, [0.005, "\e[201~"])
+    assert_equal [["x" * 300, 1.505]], pastes_and_keys(terminal)
+  end
+
+  test "big pieces of a paste with long pauses between them stay one paste" do
+    piece = "123456789"
+    terminal = FakeTerminal.new([0, "\e[200~"], *[[0.9, piece], [0.05, nil]] * 3, [0.5, "\e[201~"])
+    assert_equal [[piece * 3, 3.35]], pastes_and_keys(terminal)
+  end
+
+  test "an end marker split into two slow reads still ends the paste" do
+    terminal = FakeTerminal.new([0, "\e[200~ab\e[2"], [0.05, "01~\e"], [0.1, nil])
+    assert_equal [["ab", 0.05], [:esc, 0.15]], pastes_and_keys(terminal)
+  end
+
+  test "a paste that stalls between big pieces stays one paste" do
+    piece = "123456789"
+    terminal = FakeTerminal.new([0, "\e[200~#{piece}"], [30, nil], [0, :wake], [30, piece], [30, :wake], [0, "\e[201~"])
+    assert_equal [[piece * 2, 90.0]], pastes_and_keys(terminal, interval: 7)
+  end
+
+  test "a paste trickling in a character at a time for seconds stays one paste" do
+    chars = ["a", "b", "\n", "\t", "é"] * 30
+    terminal = FakeTerminal.new([0, "\e[200~"], *chars.map { |char| [0.03, char] }, [0.03, "\e[201~"])
+    assert_equal [[chars.join, 4.53]], pastes_and_keys(terminal)
+  end
+
+  test "a paste in small pieces that follow each other slowly stays one paste" do
+    terminal = FakeTerminal.new([0, "\e[200~"], *[[0.1, "12345678"]] * 30, [0.1, "\e[201~"])
+    assert_equal [["12345678" * 30, 3.1]], pastes_and_keys(terminal)
+  end
+
+  test "an unfinished paste puts no deadline on the wait" do
+    terminal = FakeTerminal.new([0, "\e[200~"], [0.95, nil], [5, nil])
+    run_app(terminal) { view { label "" } }
+    assert_equal [Kudamono::Runtime::IDLE] * 4, terminal.timeouts
   end
 end

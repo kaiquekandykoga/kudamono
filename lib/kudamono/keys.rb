@@ -5,7 +5,7 @@ module Kudamono
   # characters and a Symbol for everything else.
   class Keys
     CONTROL = {
-      0x00 => :ctrl_space, 0x08 => :backspace, 0x09 => :tab, 0x0D => :enter, 0x7F => :backspace,
+      0x00 => :ctrl_space, 0x08 => :backspace, 0x09 => :tab, 0x0A => :enter, 0x0D => :enter, 0x7F => :backspace,
       0x1C => :ctrl_backslash, 0x1D => :ctrl_right_bracket, 0x1E => :ctrl_caret, 0x1F => :ctrl_underscore
     }.freeze
     # Final bytes shared by CSI (ESC [) and SS3 (ESC O) sequences.
@@ -15,6 +15,8 @@ module Kudamono
     }.freeze
     CSI = FINALS.merge("Z" => :shift_tab).freeze
     SS3 = FINALS.merge("M" => :enter).freeze
+    # The Linux console sends F1 to F5 as ESC [ [ letter.
+    LINUX = { "A" => :f1, "B" => :f2, "C" => :f3, "D" => :f4, "E" => :f5 }.freeze
     # ESC [ number ~
     TILDE = {
       1 => :home, 2 => :insert, 3 => :delete, 4 => :end, 5 => :page_up, 6 => :page_down, 7 => :home,
@@ -22,24 +24,41 @@ module Kudamono
       19 => :f8, 20 => :f9, 21 => :f10, 23 => :f11, 24 => :f12
     }.freeze
     LONGEST_SEQUENCE = 32
+    # What a terminal puts around pasted text once asked to.
+    PASTE_START = "\e[200~"
+    PASTE_END = "\e[201~"
+
+    # Text pasted into the terminal.
+    Paste = Data.define(:text)
 
     def initialize
       @buffer = +"".b
+      # While pasting, where the end marker could start; nil otherwise.
+      @searched = nil
     end
 
     def feed(bytes)
       @buffer << bytes.b
       keys = []
-      while (size, key = parse)
+      while (size, key = pasting? ? paste : parse)
         @buffer = @buffer.byteslice(size..)
         keys << key if key
       end
       keys
     end
 
-    # Called when input pauses: a waiting ESC was a key press, not a prefix.
+    def pending_escape? = !pasting? && @buffer.start_with?("\e")
+
+    def pasting? = !@searched.nil?
+
+    # Whether `bytes`, read next, could be more of the marker that ends a paste.
+    def continues_paste_end?(bytes) = PASTE_END.b.start_with?(partial_end + bytes.b)
+
+    # Called when input pauses: a waiting ESC was a key press, not a prefix, and
+    # an unfinished paste has lost its end marker.
     def flush
-      return [] unless @buffer.start_with?("\e")
+      return [cut_paste] if pasting?
+      return [] unless pending_escape?
 
       pending = @buffer
       @buffer = +"".b
@@ -70,6 +89,8 @@ module Kudamono
     end
 
     def csi
+      return linux if @buffer.getbyte(2) == "[".ord
+
       params = @buffer.byteslice(2..)[/\A[\x20-\x3F]*/n]
       size = params.bytesize + 2
       return [size, nil] if size > LONGEST_SEQUENCE
@@ -82,8 +103,53 @@ module Kudamono
 
     def csi_key(params, final)
       return unless params.match?(/\A[\d;]*\z/)
+      return start_paste if "\e[#{params}#{final}" == PASTE_START
 
       final == "~" ? TILDE[params.to_i] : CSI[final]
+    end
+
+    def start_paste
+      @searched = 0
+      nil
+    end
+
+    # Like `parse`, for the text up to the end of a paste. Each byte is searched
+    # about once, however many pieces the paste arrives in.
+    def paste
+      at = @buffer.index(PASTE_END, @searched)
+      unless at
+        @searched = [@buffer.bytesize - PASTE_END.bytesize + 1, 0].max
+        return
+      end
+
+      @searched = nil
+      [at + PASTE_END.bytesize, as_paste(@buffer.byteslice(0, at))]
+    end
+
+    # Ends a paste without its end marker, of which a part may have arrived.
+    def cut_paste
+      text = @buffer.byteslice(0, @buffer.bytesize - partial_end.bytesize)
+      @buffer = +"".b
+      @searched = nil
+      as_paste(text)
+    end
+
+    # As much of the end marker as the buffer ends with, maybe nothing.
+    def partial_end
+      size = (PASTE_END.bytesize - 1).downto(1).find { |n| @buffer.end_with?(PASTE_END.byteslice(0, n)) }
+      PASTE_END.byteslice(0, size.to_i).b
+    end
+
+    def as_paste(bytes)
+      Paste.new(bytes.force_encoding(Encoding::UTF_8).scrub.gsub(/\r\n?/, "\n"))
+    end
+
+    def linux
+      final = @buffer.byteslice(3, 1)
+      return if final.empty?
+
+      key = LINUX[final]
+      [key ? 4 : 3, key]
     end
 
     def ss3

@@ -1,0 +1,124 @@
+# frozen_string_literal: true
+
+require "widget_helper"
+
+class LabelTest < WidgetTestCase
+  # What is on the row: the style of each column, grouped where it is the same.
+  def runs(node, width, height = 1, row = 0)
+    cells = paint(node, width, height).send(:rows)[row]
+    cells.chunk_while { |a, b| a.style == b.style }.map { |same| [same.map(&:char).join, same.first.style] }
+  end
+
+  def style(**options) = Kudamono::Style.new(**options)
+
+  test "text is drawn in the colours it carries" do
+    assert_equal [["ok", style(fg: :green)], [" no", style]], runs(label("\e[32mok\e[0m no"), 5)
+  end
+
+  test "leading spaces keep their own colour after trailing spaces were dropped" do
+    node = label("ab\e[41m   \e[0m\n\e[42m  \e[0mcd", wrap: true)
+    assert_equal [["  ", style(bg: :green)], ["cd ", style]], runs(node, 5, 2, 1)
+  end
+
+  test "a one column label with colours draws the same characters as a plain one" do
+    plain = "a\u6F221\uFE0F\u20E31 \u{1F468}\u200D\u{1F469}e\u0301  \u200D \u0903x\n\u6F22b"
+    coloured = plain.each_char.map.with_index { |char, i| "\e[#{31 + (i % 6)}m#{char}" }.join
+    [true, false].each do |wrap|
+      assert_equal lines(label(plain, wrap: wrap), 1, 12), lines(label(coloured, wrap: wrap), 1, 12), "wrap: #{wrap}"
+    end
+  end
+
+  test "drawing twice gives the same colours" do
+    node = label("\e[31mab\e[32mcd")
+    expected = [["ab", style(fg: :red)], ["cd", style(fg: :green)]]
+    2.times { assert_equal expected, runs(node, 4) }
+  end
+
+  test "a cluster that wrapping splits at a space is still drawn" do
+    node = label("\e[31m \u0903x")
+    assert_equal [["x", style(fg: :red)]], runs(node, 1, 2, 1)
+  end
+
+  test "colours sit on top of the label's style, which a reset goes back to" do
+    own = { fg: :blue, bg: :white, reverse: true, dim: true }
+    node = label("a\e[31;1mb\e[0mc\e[39;49;22;27md", **own)
+    assert_equal [["a", style(**own)], ["b", style(**own, fg: :red, bold: true)], ["cd", style(**own)]], runs(node, 4)
+  end
+
+  test "a background painted behind keeps showing" do
+    canvas = Kudamono::Canvas.new(3, 1)
+    canvas.write(0, 0, "   ", style(bg: :blue))
+    label("\e[31ma\e[0mb").render(canvas, Kudamono::Rect.new(0, 0, 3, 1))
+    assert_equal [style(fg: :red, bg: :blue), style(bg: :blue), style(bg: :blue)], canvas.send(:rows)[0].map(&:style)
+  end
+
+  test "coloured lines are aligned like plain ones" do
+    assert_equal [["    ", style], ["ab", style(fg: :red)]], runs(label("\e[31mab", align: :right), 6)
+    assert_equal [["  ", style], ["ab", style(fg: :red)], ["  ", style]], runs(label("\e[31mab", align: :center), 6)
+  end
+
+  test "a colour carries across wrapped and separate lines, and not to other labels" do
+    node = label("ab \e[31mcd ef\ngh")
+    assert_equal [["ab ", style]], runs(node, 3, 4, 0)
+    (1..3).each { |row| assert_equal style(fg: :red), runs(node, 3, 4, row)[0][1], row.to_s }
+    assert_equal ["ab", "cd", "ef", "gh"], lines(node, 3, 4).map(&:rstrip)
+    assert_equal [["gh", style]], runs(label("gh"), 2)
+  end
+
+  test "lines that are not wrapped keep their colours past a truncated one" do
+    node = label("a\e[31mbcd\e[32mef\n\ng\e[0mh", wrap: false)
+    assert_equal [["a", style], ["bc", style(fg: :red)]], runs(node, 3, 3, 0)
+    assert_equal [["g", style(fg: :green)], ["h ", style]], runs(node, 3, 3, 2)
+  end
+
+  test "a colour change inside a chopped word lands where it was" do
+    node = label("abc\e[31mdef")
+    assert_equal [["ab", style]], runs(node, 2, 3, 0)
+    assert_equal [["c", style], ["d", style(fg: :red)]], runs(node, 2, 3, 1)
+    assert_equal [["ef", style(fg: :red)]], runs(node, 2, 3, 2)
+  end
+
+  test "wide and accented characters keep their columns next to colour changes" do
+    node = label("漢\e[31m字e\e[32m\u0301é\e[0mz")
+    assert_equal ["漢字e\u0301éz"], lines(node, 7, 1)
+    assert_equal [["漢", style], ["字e\u0301", style(fg: :red)], ["é", style(fg: :green)], ["z", style]], runs(node, 7)
+  end
+
+  test "empty text and text of only sequences are one empty line, as an empty label" do
+    ["", "\e[31m", "\e[2J\e[0m"].each do |text|
+      assert_equal lines(label(""), 4, 1), lines(label(text), 4, 1), text.inspect
+      assert_equal [0, 1], [label(text).natural_width(9), label(text).natural_height(9)], text.inspect
+    end
+  end
+
+  test "natural size ignores the sequences" do
+    node = label("\e[38;2;1;2;3mab\e[0m\nc")
+    assert_equal [2, 2], [node.natural_width(9), node.natural_height(9)]
+  end
+
+  test "only sequences made by Kudamono reach the terminal" do
+    bytes = paint(label("\e[2J\e]0;x\a\e[?25h\e[31;5;58;5;1mred\a"), 5, 1).diff(nil)
+    assert_equal "\e[0m\e[2J\e[1;1H\e[0;31mred\e[0m  \e[0m", bytes
+  end
+
+  test "a long text with many colours is wrapped and coloured to the last row" do
+    node = label("\e[31ma\e[32mb " * 50_000)
+    assert_equal [("ab " * 13).rstrip] * 20, lines(node, 40, 20)
+    assert_equal [["a", style(fg: :red)], ["b ", style(fg: :green)]], runs(node, 40, 20, 19).first(2)
+  end
+
+  test "a wide character that is not wrapped does not break one column" do
+    assert_equal ["", "a"], lines(label("\e[31m漢\na", wrap: false), 1, 2)
+  end
+
+  test "a cluster that wrapping joins across a dropped character is drawn whole" do
+    node = label("a  \e[32m\u200D")
+    assert_equal ["a\u200D"], lines(node, 1, 1)
+  end
+
+  test "a cluster takes the colour it starts with" do
+    node = label("\e[31me\e[32m\u0301x\u{1F468}\u200D\e[34m\u{1F469}y")
+    assert_equal [["e\u0301", style(fg: :red)], ["x\u{1F468}\u200D\u{1F469}", style(fg: :green)],
+                  ["y", style(fg: :blue)]], runs(node, 5)
+  end
+end

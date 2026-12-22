@@ -106,4 +106,20 @@ class InputTest < WidgetTestCase
     press("é")
     assert_equal "a\uFFFDé", @state.draft
   end
+
+  def paste(text) = Kudamono::Keys::Paste.new(text)
+
+  test "a paste is inserted at the cursor, which ends up after it" do
+    press("a", "d", :left)
+    assert_true press(paste("bc"))
+    assert_equal "abcd", @state.draft
+    press("!")
+    assert_equal "abc!d", @state.draft
+  end
+
+  test "a paste loses control characters, has spaces for newlines and never submits" do
+    press(paste("a\e[31mb\nc\td\u0007\n"))
+    assert_equal "ab c d ", @state.draft
+    assert_equal [], @sent
+  end
 end

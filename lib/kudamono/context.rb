@@ -10,18 +10,36 @@ module Kudamono
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
-    attr_reader :state, :blurred
-    attr_accessor :focus, :quit
+    attr_reader :state, :blurred, :posts
+    attr_accessor :focus, :quit, :redraw
+    # `wake` ends the runtime's wait; it is nil when nothing is running.
+    attr_writer :screen, :wake
 
     def initialize(defaults)
       @state = State.new(defaults)
       @focus = nil
       @blurred = false
       @quit = false
+      @redraw = false
+      @posts = Queue.new
+      @wake = nil
       @memory = {}
       @containers = []
       @occurrences = Hash.new(0)
     end
+
+    # May be called from any thread and from signal handlers, so it takes no lock.
+    def post(block)
+      return if @quit
+
+      @posts << block
+      # Read once: the runtime may clear it from another thread.
+      wake = @wake
+      wake&.call
+      nil
+    end
+
+    def screen = @screen || raise(Error, "the screen size isn't known until the app runs")
 
     # Focuses the widget with that key; nil removes focus.
     def focus_on(key)
