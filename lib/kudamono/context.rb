@@ -11,7 +11,7 @@ module Kudamono
     Anonymous = Data.define(:site, :occurrence)
 
     attr_reader :state, :blurred
-    attr_accessor :focus, :quit
+    attr_accessor :focus, :quit, :redraw
     attr_writer :screen
 
     def initialize(defaults)
@@ -19,6 +19,7 @@ module Kudamono
       @focus = nil
       @blurred = false
       @quit = false
+      @redraw = false
       @memory = {}
       @containers = []
       @occurrences = Hash.new(0)

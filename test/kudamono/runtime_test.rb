@@ -186,4 +186,67 @@ class RuntimeTest < AppTestCase
     run_app(terminal) { view { label "w#{screen.width}" } }
     assert_include terminal.output.last, "w8"
   end
+
+  test "redraw paints every cell again, though the view is unchanged" do
+    terminal = FakeTerminal.new([0, "\f"])
+    run_app(terminal) do
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end
+    assert_equal 2, terminal.output.size
+    assert_include terminal.output.last, "\e[2J"
+    assert_equal terminal.output.first, terminal.output.last
+  end
+
+  test "a redraw applies once; the paint after it is a diff" do
+    terminal = FakeTerminal.new([0, "\f"], [0, "a"])
+    run_app(terminal) do
+      state seen: ""
+      on(:ctrl_l) { redraw }
+      on("a") { state.seen = "a" }
+      view { label "x#{state.seen}" }
+    end
+    assert_equal 3, terminal.output.size
+    assert_not_include terminal.output.last, "\e[2J"
+    assert_not_include terminal.output.last, "x"
+  end
+
+  test "redraw returns nil" do
+    terminal = FakeTerminal.new
+    app = Kudamono.app { view { label "x" } }.new
+    assert_nil app.redraw
+    app.run(terminal: terminal, clock: -> { terminal.now })
+  end
+
+  test "several redraws before a paint cause one full paint" do
+    terminal = FakeTerminal.new([0, "\f\f"], [0, nil])
+    run_app(terminal) do
+      on(:ctrl_l) { 2.times { redraw } }
+      view { label "x" }
+    end
+    assert_equal 2, terminal.output.size
+  end
+
+  test "a redraw before run is covered by the first paint" do
+    terminal = FakeTerminal.new([0, "a"])
+    app = Kudamono.app do
+      state seen: ""
+      on("a") { state.seen = "a" }
+      view { label "x#{state.seen}" }
+    end.new
+    app.redraw
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal 2, terminal.output.size
+    assert_not_include terminal.output.last, "\e[2J"
+  end
+
+  test "an app's own redraw helper is not called by the runtime" do
+    terminal = FakeTerminal.new([0, "a"])
+    app = run_app(terminal) do
+      state calls: 0
+      def redraw = state.calls += 1
+      view { label "x" }
+    end
+    assert_equal 0, app.state.calls
+  end
 end

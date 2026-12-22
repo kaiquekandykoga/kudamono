@@ -65,6 +65,12 @@ module Kudamono
       kudamono.quit = true
     end
 
+    # Paints every cell next time, for when something else wrote on the screen.
+    def redraw
+      kudamono.redraw = true
+      nil
+    end
+
     # The size of the terminal in cells.
     def screen = kudamono.screen
 

@@ -8,6 +8,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `screen`, with the `width` and `height` of the terminal in cells.
+- `redraw`, to paint every cell again when something else wrote over the screen.
 
 ### Changed
 

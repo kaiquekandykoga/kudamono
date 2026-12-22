@@ -81,8 +81,16 @@ Subclasses inherit all of these.
 | `state.name`    | Read or write state (`state[:name]` too); unknown names raise   |
 | `screen.width`, `screen.height` | The size of the terminal in cells; the view runs again when it is resized |
 | `quit`          | Leave the app                                                   |
+| `redraw`        | Paint every cell next time, not only the ones that changed      |
 | `focus(:name)`  | Focus the input or button called `name`; `focus(nil)` blurs     |
 | `focused?(:name)` | Whether it has focus                                          |
+
+If another program has written over the screen, `redraw` repairs it, for
+example from a key:
+
+```ruby
+on(:ctrl_l) { redraw }
+```
 
 ### Layouts
 

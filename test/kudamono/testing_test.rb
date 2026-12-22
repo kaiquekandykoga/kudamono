@@ -72,4 +72,13 @@ class TestingTest < AppTestCase
     ui.press("y")
     assert_equal ["", "xyz"], [ui.state.a, ui.state.b]
   end
+
+  test "redraw has no visible effect" do
+    ui = start(width: 10, height: 1) do
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end
+    ui.press(:ctrl_l)
+    assert_equal "x", ui.to_s.rstrip
+  end
 end

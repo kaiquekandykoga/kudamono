@@ -101,9 +101,10 @@ module Kudamono
       return unless running?
 
       current = canvas
-      output = current.diff(@painted)
+      output = current.diff(@context.redraw ? nil : @painted)
       terminal.write(output) unless output.empty?
       @painted = current
+      @context.redraw = false
     end
 
     # Rebuilds the widget tree from state, then settles which widget has focus.
