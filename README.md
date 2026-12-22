@@ -1,5 +1,8 @@
 # Kudamono
 
+[![Gem Version](https://badge.fury.io/rb/kudamono.svg)](https://rubygems.org/gems/kudamono)
+[![Release](https://github.com/kaiquekandykoga/kudamono/actions/workflows/release.yml/badge.svg)](https://github.com/kaiquekandykoga/kudamono/actions/workflows/release.yml)
+
 A compact terminal UI framework for Ruby. You declare state, key bindings,
 timers and a view; Kudamono draws the view again after every event and writes
 only what changed. It has no runtime dependencies and needs Ruby 3.2 or newer.
@@ -10,11 +13,8 @@ helper method that combines them.
 
 ## Install
 
-The gem is not published yet. Build it from a checkout:
-
 ```sh
-gem build kudamono.gemspec
-gem install ./kudamono-0.1.0.gem
+gem install kudamono    # or, in an app with a Gemfile: bundle add kudamono
 ```
 
 ## A counter in 60 seconds
@@ -288,6 +288,15 @@ bin/console                # irb with Kudamono loaded
 ```
 
 See `AGENTS.md` for the rules of the codebase.
+
+## Releasing
+
+Every push to `master` runs CI and then publishes the gem to RubyGems.org if
+the version in `lib/kudamono/version.rb` is not published yet. To release, bump
+the version, update `CHANGELOG.md` and merge. The workflow tags the release
+(`vX.Y.Z`) and pushes the gem using
+[trusted publishing](https://guides.rubygems.org/trusted-publishing/), so no API
+key is stored in GitHub.
 
 ## License
 

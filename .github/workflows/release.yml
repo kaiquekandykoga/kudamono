@@ -1,0 +1,67 @@
+name: Release
+
+# Every push to master runs CI and, when it passes, publishes the gem if
+# lib/kudamono/version.rb names a version that is not on RubyGems.org yet.
+# Bump the version to release. Run it by hand from the Actions tab (on master)
+# to retry a release without pushing a commit.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Publish to RubyGems.org
+    needs: ci
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # to push the version tag
+      id-token: write # for RubyGems.org trusted publishing
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # release-gem sets up its own short-lived credentials to push the tag.
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+          bundler-cache: true
+      - name: Check whether this version is already published
+        id: version
+        run: |
+          version=$(ruby -Ilib -rkudamono/version -e 'print Kudamono::VERSION')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          status=$(curl -s --retry 3 -o /dev/null -w '%{http_code}' "https://rubygems.org/api/v2/rubygems/kudamono/versions/$version.json")
+          case "$status" in
+            200)
+              echo "kudamono $version is already on RubyGems.org; nothing to release."
+              echo "published=true" >> "$GITHUB_OUTPUT"
+              ;;
+            404)
+              echo "published=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::RubyGems.org answered $status; cannot tell whether kudamono $version is published."
+              exit 1
+              ;;
+          esac
+      - name: Release kudamono ${{ steps.version.outputs.version }}
+        if: steps.version.outputs.published == 'false'
+        uses: rubygems/release-gem@v1
+        with:
+          # RubyGems.org account that owns the gem. Needed only for the first
+          # push, when trusted publishing creates the gem from a pending
+          # trusted publisher.
+          owner: "112394"

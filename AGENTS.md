@@ -61,6 +61,8 @@ gem build kudamono.gemspec                       # check packaging
 - Tests mirror `lib/`: `test/kudamono/<name>_test.rb`, using `Test::Unit::TestCase`
   and `test "description" do`. Test apps through `Kudamono::Testing`.
 - User-visible changes update `README.md` and `CHANGELOG.md`.
+- A new version in `lib/kudamono/version.rb` is published to RubyGems.org as soon as it
+  reaches `master` and CI passes. Bump it only when asked to release.
 
 ## Architecture
 
