@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0]
+
 ### Added
 
 - `overlay`, a layout that draws its children on top of each other, for dialogs and
