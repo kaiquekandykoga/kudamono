@@ -13,9 +13,9 @@ module Kudamono
         raise ArgumentError, "unknown option #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
 
         # A computed size can come out negative, which would pull siblings backwards.
-        @width = width && cells(width)
-        @height = height && cells(height)
-        @grow = grow || 0
+        @width = width && cells(:width, width)
+        @height = height && cells(:height, height)
+        @grow = grow ? number(:grow, grow) : 0
         @style = Style.new(**style)
       end
 
@@ -25,6 +25,7 @@ module Kudamono
 
       def render(canvas, rect)
         return if rect.width <= 0 || rect.height <= 0
+        return if rect.y >= canvas.height || rect.y + rect.height <= 0
 
         canvas.clip(rect) { draw(canvas, rect) }
       end
@@ -37,9 +38,15 @@ module Kudamono
 
       private
 
+      def number(name, value)
+        return value if value.is_a?(Numeric) && value.real?
+
+        raise ArgumentError, "invalid #{name} #{value.inspect}"
+      end
+
       # NaN is not positive either, so it counts as none, like a negative size.
-      def cells(size)
-        return 0 unless size.positive?
+      def cells(name, size)
+        return 0 unless number(name, size).positive?
 
         size.finite? ? size.floor : size
       end

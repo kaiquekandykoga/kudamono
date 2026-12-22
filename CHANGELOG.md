@@ -115,6 +115,64 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `Kudamono::Testing` types and pastes text in other encodings.
 - The todo example says "1 item", and the output example "1 character". The output example
   keeps the newest line in sight when a line holds line breaks.
+- Ctrl+C and Ctrl with other letters in terminals that send them as `ESC [ 99 ; 5 u` or
+  `ESC [ 27 ; 5 ; 99 ~`, such as kitty and Ghostty, also with Shift. Before, they did nothing.
+- In the same forms, Ctrl with `[`, `\`, `]`, `^`, `_`, `/` and `@`.
+- In the same forms, Ctrl+Space is `:ctrl_space`. Before, it typed a space.
+- In the same forms, Alt with a character.
+- In the same forms, plain and shifted characters.
+- The numeric keypad in the keyboard protocol of kitty.
+- Keys that terminals report with an event type or alternate codes, such as repeats.
+- A terminal's late reply about colours that arrives in two pieces is no longer typed.
+- Neither are such replies about its capabilities and graphics.
+- Pasting a line with its line break into an `input` no longer adds a space at the end.
+- A carriage return within a line, as in the output of progress bars, starts a new line.
+  Before, it was deleted, which joined the texts.
+- Underlined text whose underscore is printed second no longer turns into underscores.
+- Bold letters with combining accents are no longer doubled.
+- Neither are bold wide characters with one backspace for each column.
+- On older Rubies, the newest combining characters take no column.
+- A colour string changed in place is drawn.
+- An emoji that a terminal draws one column wide, such as a keycap, no longer leaves the
+  character that was behind its second column.
+- What follows a joined emoji, such as a family, is drawn again in terminals that draw its
+  parts side by side.
+- A fixed `width:` in a `horizontal` is kept when a long widget comes before it. Before, the
+  fixed one could be squeezed out of sight.
+- So is a fixed `height:` in a `vertical` without `scroll_to:`.
+- So is a fixed column of a `grid`.
+- So is a fixed row of a `grid`.
+- `wrap: nil` means the default. Before, it turned wrapping off.
+- An endless `gap:` around a single child no longer raises an error.
+- A `scroll_to:` that is not a number, such as `0 / 0.0`, counts as 0.
+- A `width:` or `height:` of the wrong type, such as `"10"`, raises an error that names it.
+- So does a `grow:`, which failed only when it was drawn.
+- So do `gap:`, `padding:`, `column_gap:` and `row_gap:`.
+- So does a `scroll_to:`.
+- A `label` with very many lines no longer slows down every key: only the lines in sight are
+  drawn, and they are wrapped once.
+- A `Struct` in the state may have members called `members` or `dup`.
+- A `Data` in the state may have members called `class` or `instance_variables`.
+- `on` takes numbers, such as `on(1..9)`. Before, their blocks never ran.
+- `on` takes characters as symbols and names as strings, such as `on(:q)` and `on("enter")`.
+  Before, their blocks never ran.
+- `on` takes control characters, such as `on("\n")`. Before, their blocks never ran.
+- An app can use a class of its own called `Timer`.
+- An app class may have class methods called `timers`, `bindings`, `watchers`, `defaults` or
+  `catch_all`.
+- `every(nil)` and `every("1")` raise the error about a positive interval.
+- `focus` called in the view no longer leaves one widget drawn with the focus while
+  `focused?` says that another has it.
+- After `focus(nil)`, closing a dialog that was entered with Tab leaves nothing focused again.
+- An app that runs another app from a block is drawn right when that one has quit.
+- A terminal that reports only its width or only its height falls back for the other alone.
+- The output example keeps the newest 1,000 lines, so its memory doesn't grow without limit.
+- The todo example doesn't add an item made of Unicode spaces.
+- The signup example doesn't accept Unicode spaces as a name or a password.
+- The search example ignores spaces around the query.
+- The gem has a homepage and links to its source and changelog.
+- The README lists `:ctrl_backslash`, `:ctrl_right_bracket`, `:ctrl_caret` and
+  `:ctrl_underscore`.
 
 ## [0.3.1]
 

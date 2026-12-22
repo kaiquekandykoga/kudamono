@@ -9,10 +9,15 @@ module Kudamono
       # `scroll_to` is the index of a child to keep in sight when the content overflows.
       def initialize(scroll_to: nil, **options)
         super(**options)
-        @scroll_to = scroll_to
+        @scroll_to = scroll_to && child_index(scroll_to)
       end
 
       private
+
+      def child_index(value)
+        index = number(:scroll_to, value)
+        index.respond_to?(:nan?) && index.nan? ? 0 : index
+      end
 
       def inner_width(max) = children.map { |child| child.natural_width(max) }.max || 0
 
@@ -34,7 +39,7 @@ module Kudamono
       # so that it can scroll or close its border itself.
       def heights_within(rect)
         heights = share(rect.height, :height) { |child| child.natural_height(within(child.width, rect.width)) }
-        return limit(heights, rect.height, @gap) unless @scroll_to
+        return limit(heights, rect.height, @gap, children.map(&:height)) unless @scroll_to
 
         # An endless height, the child's own or from inside it, means the visible area.
         heights.map { |height| height.finite? ? height : rect.height }
@@ -46,7 +51,7 @@ module Kudamono
         return 0 unless @scroll_to && !children.empty?
 
         index = @scroll_to.clamp(0, children.size - 1).floor
-        top = heights.take(index).sum + (@gap * index)
+        top = heights.take(index).sum + between(index + 1, @gap)
         (top + heights[index] - visible).clamp(0, top)
       end
     end

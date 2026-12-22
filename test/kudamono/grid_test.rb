@@ -128,4 +128,30 @@ class GridTest < WidgetTestCase
   test "rows: nil means no listed rows" do
     assert_equal %w[a b], lines(grid("a", "b", columns: 1, rows: nil), 1, 2)
   end
+
+  test "fixed columns are reserved before an auto one" do
+    node = grid(label("a very long name here"), "42", columns: [:auto, 3])
+    assert_equal ["a very 42", "long", "name", "here"], lines(node, 10, 4)
+    assert_equal 4, node.natural_height(10)
+  end
+
+  test "fixed rows are reserved before an auto one" do
+    node = grid("1\n2\n3\n4", "s", columns: 1, rows: [:auto, 1])
+    assert_equal ["1", "2", "s"], lines(node, 1, 3)
+  end
+
+  test "an endless gap is not needed with a single child" do
+    node = grid("a", columns: 1, gap: Float::INFINITY)
+    assert_equal ["a"], lines(node, 3, 1)
+    assert_equal [1, 1], [node.natural_width(3), node.natural_height(3)]
+  end
+
+  test "column and row gaps of a wrong type are refused at once" do
+    %i[gap column_gap row_gap].each do |option|
+      ["1", true].each do |value|
+        error = assert_raise(ArgumentError) { W::Grid.new(columns: 1, option => value) }
+        assert_equal "invalid #{option} #{value.inspect}", error.message
+      end
+    end
+  end
 end

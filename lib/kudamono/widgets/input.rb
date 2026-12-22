@@ -25,7 +25,8 @@ module Kudamono
       def handle(key)
         case key
         when String then insert_cleaned(key)
-        when Keys::Paste then insert_cleaned(key.text)
+        # The break copied along with a line is not part of it.
+        when Keys::Paste then insert_cleaned(key.text.sub(/[\r\n]+\z/, ""))
         when :backspace then cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join)
         when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join)
         when :ctrl_u then edit("", @chars.drop(cursor).join)

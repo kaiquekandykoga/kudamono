@@ -10,7 +10,10 @@ Gem::Specification.new do |spec|
   spec.summary = "A compact, dependency-free TUI framework exposed as a Ruby DSL."
   spec.description = "Build terminal apps by declaring state, key bindings, timers and a view."
   spec.license = "BSD-3-Clause"
+  spec.homepage = "https://github.com/kaiquekandykoga/kudamono"
   spec.required_ruby_version = ">= 3.2"
+  spec.metadata["source_code_uri"] = spec.homepage
+  spec.metadata["changelog_uri"] = "#{spec.homepage}/blob/master/CHANGELOG.md"
   spec.metadata["rubygems_mfa_required"] = "true"
 
   spec.files = Dir.chdir(__dir__) do

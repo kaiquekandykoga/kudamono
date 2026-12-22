@@ -164,4 +164,47 @@ class LabelTest < WidgetTestCase
     assert_equal ["ab"], lines(label("ab", align: nil), 4, 1)
     assert_raise(ArgumentError) { label("ab", align: false) }
   end
+
+  # Counts the rows that are written to.
+  class Recorder < Kudamono::Canvas
+    def rows_written = @rows_written ||= []
+
+    def write(x, y, *)
+      rows_written << y
+      super
+    end
+  end
+
+  def written(node, y, height)
+    canvas = Recorder.new(3, 4)
+    node.render(canvas, Kudamono::Rect.new(0, y, 3, height))
+    [canvas.rows_written.uniq, canvas.to_s.split("\n", -1)]
+  end
+
+  test "wrap: nil is the default, to wrap" do
+    assert_equal %w[ab cd], lines(label("ab cd", wrap: nil), 3, 2)
+    assert_equal ["ab", ""], lines(label("ab cd", wrap: false), 3, 2)
+  end
+
+  test "only the rows inside the canvas are written" do
+    text = Array.new(100) { |n| n.to_s }.join("\n")
+    [text, "\e[31m#{text}\e[m"].each do |content|
+      rows, shown = written(label(content), -50, 100)
+      assert_equal [0, 1, 2, 3], rows
+      assert_equal %w[50 51 52 53], shown
+      assert_equal [], written(label(content), 4, 100).first
+      assert_equal [], written(label(content), -100, 100).first
+    end
+  end
+
+  test "a coloured label scrolled into a paragraph keeps its colours" do
+    node = label("\e[31maa bb\ncc\e[32m dd\nee")
+    canvas = Kudamono::Canvas.new(2, 3)
+    node.render(canvas, Kudamono::Rect.new(0, -1, 2, 6))
+    expected = Kudamono::Canvas.new(2, 3)
+    expected.write(0, 0, "bb", Kudamono::Style.new(fg: :red))
+    expected.write(0, 1, "cc", Kudamono::Style.new(fg: :red))
+    expected.write(0, 2, "dd", Kudamono::Style.new(fg: :green))
+    assert_equal expected.diff(nil), canvas.diff(nil)
+  end
 end

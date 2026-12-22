@@ -78,7 +78,7 @@ class WidthTest < Test::Unit::TestCase
 
   test "clean handles control characters in ascii text" do
     assert_equal "a b", W.clean("a\tb")
-    assert_equal "ab", W.clean("a\rb")
+    assert_equal "a\nb", W.clean("a\rb")
     assert_equal "a", W.clean("a\e[0m")
     assert_equal "ab", W.clean("a\x7Fb")
   end
@@ -350,5 +350,70 @@ class WidthTest < Test::Unit::TestCase
     assert_equal ["日" * 4_000], W.wrap("日" * 4_000, 8_000)
     assert_equal 1, W.wrap("日\u200b" * 4_000, 8_000).size
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
+  test "a carriage return on its own starts a new line" do
+    assert_equal "10%\n20%\n30%", W.clean("10%\r20%\r30%")
+    assert_equal "a\nb", W.clean("a\r\r\e[0mb")
+    assert_equal "é\n世", W.clean("é\e[31m\r\a世")
+    assert_equal ["10%", "20%"], W.wrap("10%\r20%", 9)
+  end
+
+  test "a carriage return next to a line feed or an end of the text is dropped" do
+    ["a\r\nb", "a\n\rb", "a\r\r\nb", "a\r\e[0m\nb", "a\n\a\r\x7Fb", "a\r\u2028b", "a\v\rb", "a\n\e[0m\rb"].each do |text|
+      assert_equal "a\nb", W.clean(text), text.dump
+    end
+    ["\ra", "a\r", "\e[0m\ra", "a\r\e[0m", "\a\ra\r\u009B"].each { |text| assert_equal "a", W.clean(text), text.dump }
+    assert_equal "", W.clean("\r\r")
+  end
+
+  test "a carriage return inside a sequence is part of it" do
+    assert_equal "ab", W.clean("a\e]0;x\ry\ab")
+    assert_equal "a\n[31mb", W.clean("a\e\r[31mb")
+  end
+
+  test "clean stays quick on carriage returns" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["\r" * 100_000, "\r\e[m" * 50_000, "\r\e" * 50_000, "a\r" * 50_000, "é\a\r" * 50_000,
+     "\r\e]" * 50_000].each { |text| W.clean(text) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
+  test "overstruck text with the underscore printed second keeps the character" do
+    assert_equal "ab", W.clean("a\b_b\b_")
+    assert_equal "a", W.clean("a\b_\b_")
+    assert_equal "a", W.clean("_\ba")
+    assert_equal "_", W.clean("_\b_")
+    assert_equal "a", W.clean("a\b_\ba")
+  end
+
+  test "overstruck combining characters are read once" do
+    assert_equal "e\u0301", W.clean("e\u0301\be\u0301")
+    assert_equal "e\u0301x", W.clean("_\be\u0301\be\u0301x")
+    assert_equal "e\u0301", W.clean("e\u0301\b_")
+    assert_equal "be\u0301", W.clean("b\bbe\u0301\be\u0301")
+  end
+
+  test "overstruck wide characters take a backspace for each column" do
+    ["漢\b\b漢", "_\b_\b漢", "__\b\b漢", "漢\b漢", "漢\b\b__", "__\b\b漢\b\b漢"].each do |text|
+      assert_equal "漢", W.clean(text), text.dump
+    end
+    assert_equal "漢字", W.clean("漢\b\b漢字\b\b字")
+    assert_equal "__a", W.clean("__\b\ba")
+  end
+
+  test "clean stays quick on overstruck marks and wide characters" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["a#{"\u0301" * 100_000}\b", "\u0301" * 100_000 + "\b", "e\u0301\b" * 50_000, "漢\b\b" * 50_000,
+     "__\b\b" * 50_000, "a\b_" * 50_000, "a#{"\b_" * 100_000}\b"].each { |text| W.clean(text) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
+  test "the newest combining marks take no column on any Ruby" do
+    [0x0897, *0x1ACF..0x1ADD, *0x1AE0..0x1AEB, *0x10D69..0x10D6D, *0x10EFA..0x10EFC, *0x113BB..0x113C0, 0x113CE,
+     0x113D0, 0x113D2, *0x113E1..0x113E2, 0x11B60, *0x11B62..0x11B64, 0x11B66, 0x11F5A, *0x1611E..0x16129,
+     *0x1612D..0x1612F, *0x1E5EE..0x1E5EF, 0x1E6E3, 0x1E6E6, *0x1E6EE..0x1E6EF, 0x1E6F5].each do |code|
+      assert_equal 0, W.of(code.chr(Encoding::UTF_8)), code.to_s(16)
+    end
   end
 end

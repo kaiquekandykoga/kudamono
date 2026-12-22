@@ -40,9 +40,13 @@ module Kudamono
       result
     end
 
+    # A member may be named like any method, so Struct's and Kernel's own are called.
     def self.copy_members(struct, copies)
-      result = copies[struct] = struct.dup
-      result.members.each { |name| result[name] = copy(result[name], copies) }
+      result = copies[struct] = Kernel.instance_method(:dup).bind_call(struct)
+      Struct.instance_method(:members).bind_call(result).each do |name|
+        value = Struct.instance_method(:[]).bind_call(result, name)
+        Struct.instance_method(:[]=).bind_call(result, name, copy(value, copies))
+      end
       result
     end
 
@@ -59,13 +63,19 @@ module Kudamono
     # A Data's members can't be set later, and the app's own initialize may convert
     # its arguments, so Data's is called on a blank one.
     def self.copy_data(data, copies)
-      result = copies[data] = data.class.allocate
-      data.instance_variables.each { |name| result.instance_variable_set(name, data.instance_variable_get(name)) }
+      result = copies[data] = Kernel.instance_method(:class).bind_call(data).allocate
+      copy_variables(data, result)
       members = Data.instance_method(:to_h).bind_call(data).transform_values { |item| copy(item, copies) }
       Data.instance_method(:initialize).bind_call(result, **members)
       result
     end
-    private_class_method :copy_items, :copy_pairs, :copy_members, :copy_elements, :copy_data
+    def self.copy_variables(from, to)
+      Kernel.instance_method(:instance_variables).bind_call(from).each do |name|
+        value = Kernel.instance_method(:instance_variable_get).bind_call(from, name)
+        Kernel.instance_method(:instance_variable_set).bind_call(to, name, value)
+      end
+    end
+    private_class_method :copy_items, :copy_pairs, :copy_members, :copy_elements, :copy_data, :copy_variables
 
     def self.undeclared(name)
       raise NoMethodError.new("undeclared state #{name.inspect}", name.to_sym)

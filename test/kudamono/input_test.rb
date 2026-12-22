@@ -182,8 +182,18 @@ class InputTest < WidgetTestCase
 
   test "a paste loses control characters, has spaces for newlines and never submits" do
     press(paste("a\e[31mb\nc\td\u0007\n"))
-    assert_equal "ab c d ", @state.draft
+    assert_equal "ab c d", @state.draft
     assert_equal [], @sent
+  end
+
+  test "a paste drops the line breaks at its end, but no others and no spaces" do
+    { "secret\n" => "secret", "secret\r\n" => "secret", "secret\n\r\n\n" => "secret",
+      "a\nb \n" => "a b ", "\na" => " a", "a \t" => "a  ", "\n" => "" }.each do |pasted, text|
+      @state.draft = ""
+      @memory.clear
+      press(paste(pasted))
+      assert_equal text, @state.draft, pasted.inspect
+    end
   end
 
   test "the cursor of a reversed input is un-reversed" do

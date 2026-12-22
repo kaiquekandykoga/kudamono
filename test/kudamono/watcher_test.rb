@@ -346,4 +346,18 @@ class WatcherTest < AppTestCase
     screen.press("a", "x")
     assert_equal 1, screen.state.calls
   end
+
+
+  test "changes inside structs and data with members named like methods count" do
+    team = Struct.new(:members)
+    student = Data.define(:class)
+    screen = start do
+      state team: team.new([]), student: student.new([]), seen: []
+      on(change: %i[team student]) { |value| state.seen << value.to_h.values.first.dup }
+      on("a") { state.team[:members] << 1 }
+      on("b") { state.student.class << 2 }
+      view { label "" }
+    end
+    assert_equal [[1], [2]], screen.press("a", "b").state.seen
+  end
 end

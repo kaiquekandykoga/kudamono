@@ -145,4 +145,25 @@ class StateTest < Test::Unit::TestCase
     assert_equal [], defaults[:tags][:x]
     assert_equal [[1], "y"], [state.tags[:y], state.auto[:y]]
   end
+
+
+  test "a struct member may be named like a method" do
+    team = Struct.new(:members, :dup, :each)
+    defaults = { team: team.new(["Ada"], [1], []) }
+    state = Kudamono::State.new(defaults)
+    state.team[:members] << "Bo"
+    state.team[:dup] << 2
+    assert_equal [["Ada"], [1]], [defaults[:team][:members], defaults[:team][:dup]]
+    assert_equal [%w[Ada Bo], [1, 2]], [state.team[:members], state.team[:dup]]
+  end
+
+  test "a data member may be named like a method" do
+    student = Data.define(:name, :class, :instance_variables, :instance_variable_get, :instance_variable_set)
+    defaults = { student: student.new(+"Ada", [1], 2, 3, 4) }
+    state = Kudamono::State.new(defaults)
+    state.student.name << "!"
+    state.student.class << 2
+    assert_equal ["Ada", [1]], [defaults[:student].name, defaults[:student].class]
+    assert_equal ["Ada!", [1, 2], 2], [state.student.name, state.student.class, state.student.instance_variables]
+  end
 end

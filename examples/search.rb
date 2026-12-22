@@ -8,7 +8,7 @@ Search = Kudamono.app do
   state query: "", found: fruits, selected: 0, picked: nil
 
   on(change: :query) do |query|
-    state.found = fruits.grep(/#{Regexp.escape(query)}/i)
+    state.found = fruits.grep(/#{Regexp.escape(query.strip)}/i)
     state.selected = 0
   end
   on(:up) { choose state.selected - 1 }

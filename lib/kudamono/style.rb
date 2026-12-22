@@ -7,8 +7,11 @@ module Kudamono
       fg ||= nil
       bg ||= nil
       [fg, bg].each { |colour| Style.check!(colour) }
-      super
+      super(fg: Style.own(fg), bg: Style.own(bg), bold:, dim:, italic:, underline:, reverse:)
     end
+
+    # The caller may change its string in place, which the diff would then not see.
+    def self.own(colour) = colour.is_a?(String) && !colour.frozen? ? colour.dup.freeze : colour
 
     def self.check!(colour)
       valid = case colour

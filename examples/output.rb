@@ -20,12 +20,18 @@ Output = Kudamono.app do
     label "#{state.note} · q to quit", dim: true, wrap: false
   end
 
+  # Only the last lines can be seen, so an endless command must not pile them up.
+  def add(line)
+    state.lines << line
+    state.lines.shift if state.lines.size > 1_000
+  end
+
   # Runs the command in its own process group, so `stop` reaches its children too.
   def follow(*command)
     input, output, @process = Open3.popen2e(*command, pgroup: true)
     input.close
     @reader = Thread.new do
-      output.each_line(chomp: true) { |line| post { state.lines << line } }
+      output.each_line(chomp: true) { |line| post { add line } }
       status = @process.value
       post { state.note = status.exited? ? "exited with #{status.exitstatus}" : "killed by signal #{status.termsig}" }
     end

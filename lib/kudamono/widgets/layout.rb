@@ -15,12 +15,12 @@ module Kudamono
 
       def initialize(gap: 0, border: nil, title: nil, padding: 0, **options)
         super(**options)
-        @gap = spacing(gap)
+        @gap = spacing(:gap, gap)
         border ||= :single if title
         text = Width.clean(title || "").tr("\n", " ")
         @title = text unless Width.of(text).zero?
         @border = border && BORDERS.fetch(border) { raise ArgumentError, "unknown border #{border.inspect}" }.chars
-        @inset = spacing(padding) + (@border ? 1 : 0)
+        @inset = spacing(:padding, padding) + (@border ? 1 : 0)
         @children = []
       end
 
@@ -39,23 +39,45 @@ module Kudamono
       private
 
       # Cells of gap or padding; none given is none.
-      def spacing(size) = size ? cells(size) : 0
+      def spacing(name, size) = size ? cells(name, size) : 0
 
       def frame = @inset * 2
 
       # A child's own size limits it, but never takes it out of its cell.
       def within(own, cell) = own ? [own, cell].min : cell
 
-      def gaps = @gap * [children.size - 1, 0].max
+      def gaps = between(children.size, @gap)
 
-      # Cuts each size to what is left of `total` after the ones before it.
-      def limit(sizes, total, gap)
+      # The gaps between `count` things. Not multiplied for one, as an endless gap times
+      # none is no number.
+      def between(count, gap) = count > 1 ? gap * (count - 1) : 0
+
+      # Cuts each size to what is left of `total` after the ones before it, keeping room
+      # for the later ones marked in `fixed`.
+      def limit(sizes, total, gap, fixed)
+        later = reserved(sizes, total, gap, fixed)
         used = 0
-        sizes.map do |size|
-          size = size.clamp(0, [total - used, 0].max)
+        sizes.each_with_index.map do |size, index|
+          room = total - used - (fixed[index] ? 0 : later[index])
+          size = size.clamp(0, [room, 0].max)
           used += size + gap
           size
         end
+      end
+
+      # The room the fixed sizes after each position take, gaps included: none if they
+      # cannot all fit anyway.
+      def reserved(sizes, total, gap, fixed)
+        kept = sizes.zip(fixed).filter_map { |size, is_fixed| size if is_fixed }
+        needed = kept.sum + between(kept.size, gap)
+        return Array.new(sizes.size, 0) unless needed.finite? && needed <= total && (kept.empty? || gap.finite?)
+
+        after = 0
+        sizes.zip(fixed).reverse.map do |size, is_fixed|
+          here = after
+          after += size + gap if is_fixed
+          here
+        end.reverse
       end
 
       # Sizes along the main axis: fixed or natural first, then the leftover

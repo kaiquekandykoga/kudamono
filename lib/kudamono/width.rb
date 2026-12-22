@@ -14,8 +14,14 @@ module Kudamono
       0x1FACD..0x1FACD, 0x1FADC..0x1FADC, 0x1FADF..0x1FADF, 0x1FAE9..0x1FAEA, 0x1FAEF..0x1FAEF,
       0x20000..0x2FFFD, 0x30000..0x3FFFD
     ].freeze
+    # Combining marks too new for the Unicode tables of the oldest supported Ruby.
+    NEW_MARKS = "\\u0897\\u1ACF-\\u1ADD\\u1AE0-\\u1AEB\\u{10D69}-\\u{10D6D}\\u{10EFA}-\\u{10EFC}\\u{113BB}-\\u{113C0}" \
+                "\\u{113CE}\\u{113D0}\\u{113D2}\\u{113E1}-\\u{113E2}\\u{11B60}\\u{11B62}-\\u{11B64}\\u{11B66}\\u{11F5A}" \
+                "\\u{1611E}-\\u{16129}\\u{1612D}-\\u{1612F}\\u{1E5EE}-\\u{1E5EF}\\u{1E6E3}\\u{1E6E6}\\u{1E6EE}-\\u{1E6EF}" \
+                "\\u{1E6F5}"
+    private_constant :NEW_MARKS
     # Not the format characters that are drawn, such as the Arabic number sign.
-    ZERO = /[[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF\uD7B0-\uD7FB]&&[^\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]]/
+    ZERO = /[[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF\uD7B0-\uD7FB]&&[^\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]]|[#{NEW_MARKS}]/
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
     UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
@@ -35,10 +41,30 @@ module Kudamono
       "\\e(?:[ -/]+[0-~]|[0-OQ-WYZ\\\\`-~])"
     ].join("|"))
     CONTROLS = "\\u0000-\\u001F\\u007F-\\u009F"
-    # A character that a backspace and another one print over, for bold or underline. A
-    # sequence is matched first, so that its last byte is not taken for such a character.
-    OVERSTRUCK = Regexp.new("(#{SEQUENCE.source})|[^#{CONTROLS}]\\u0008(?=[^ #{CONTROLS}])")
-    private_constant :CONTROLS, :OVERSTRUCK
+    # What a backspace can print over: a character with its combining marks. Not starting
+    # inside a run of marks, which would scan the run from each of them.
+    MARKS = "\\p{Mn}\\p{Me}"
+    PRINTED = "(?:[^#{CONTROLS}#{MARKS}]|(?<![#{MARKS}])[#{MARKS}])[#{MARKS}]*+"
+    VISIBLE = "[^ #{CONTROLS}]"
+    # Bold and underline as man prints them. A sequence is matched first, so that its last
+    # byte is not taken for such a character. Wide characters take two backspaces.
+    OVERSTRUCK = Regexp.new([
+      "(?<sequence>#{SEQUENCE.source})",
+      "__\\u0008\\u0008(?=(?<over>#{PRINTED}))",
+      "(?<wide>#{PRINTED})\\u0008\\u0008(?:(?<rule>__)|(?=#{VISIBLE}))",
+      # An underscore printed second rules the character, unless more is printed over both.
+      "(?<ruled>(?!_)(?=#{VISIBLE})#{PRINTED})(?:\\u0008_)++(?=(?<again>\\u0008#{VISIBLE})?)",
+      "#{PRINTED}\\u0008(?=#{VISIBLE})"
+    ].join("|"))
+    # Controls that are dropped from the text, so are not seen next to a carriage return.
+    UNSEEN = "\\u0000-\\u0008\\u000D-\\u001F\\u007F-\\u0084\\u0086-\\u009F"
+    BREAKS = "\\n\\v\\f\\u0085\\u2028\\u2029"
+    SEEN = "[^#{UNSEEN}#{BREAKS}]"
+    # A run of what is not seen. One at the start or after a break is matched apart, to be
+    # left as it is, so the other ones come after something seen.
+    RUN = "(?:#{SEQUENCE.source}|[#{UNSEEN}])"
+    UNSEEN_RUN = Regexp.new("(?<kept>(?:[#{BREAKS}]|\\A#{RUN})#{RUN}*+)|#{RUN}++(?<seen>(?=#{SEEN}))?")
+    private_constant :CONTROLS, :MARKS, :PRINTED, :VISIBLE, :OVERSTRUCK, :UNSEEN, :BREAKS, :SEEN, :RUN, :UNSEEN_RUN
     # Characters that are each their own cluster and one column wide: Latin, Greek,
     # Cyrillic, punctuation, arrows, maths, box drawing and blocks.
     NARROW = /\A[\n\x20-\x7E\u00A0-\u00AC\u00AE-\u02FF\u0370-\u0482\u048A-\u052F\u1E00-\u1FFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2190-\u22FF\u2500-\u25FC]*\z/
@@ -112,12 +138,38 @@ module Kudamono
     def decode(value)
       text = value.to_s
       text = text.dup.force_encoding(Encoding::UTF_8) if [Encoding::BINARY, Encoding::US_ASCII].include?(text.encoding)
-      overprint(text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub)
+      return_lines(overprint(text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub))
     rescue Encoding::ConverterNotFoundError
-      overprint(text.dup.force_encoding(Encoding::UTF_8).scrub)
+      return_lines(overprint(text.dup.force_encoding(Encoding::UTF_8).scrub))
     end
 
-    def overprint(text) = text.include?("\b") ? text.gsub(OVERSTRUCK) { $1 } : text
+    def overprint(text) = text.include?("\b") ? text.gsub(OVERSTRUCK) { overstruck($~) } : text
+
+    # What is left of an OVERSTRUCK match.
+    def overstruck(match)
+      if match[:sequence] then match[0]
+      elsif match[:over] then of(match[:over]) == 2 ? "" : match[0]
+      elsif match[:wide] then overstruck_wide(match)
+      elsif match[:ruled] then match[:again] ? "" : match[:ruled]
+      else ""
+      end
+    end
+
+    def overstruck_wide(match)
+      return match[0] unless of(match[:wide]) == 2
+
+      match[:rule] ? match[:wide] : ""
+    end
+
+    # A carriage return between two things that are seen starts a new line, as what
+    # follows would otherwise join what it was to print over.
+    def return_lines(text)
+      return text unless text.include?("\r")
+
+      text.gsub(UNSEEN_RUN) { new_line?($~) ? "#{$&}\n" : $& }
+    end
+
+    def new_line?(match) = match[:seen] && match[0].gsub(SEQUENCE, "").include?("\r")
 
     # Decoded text without control characters.
     def printable(text)

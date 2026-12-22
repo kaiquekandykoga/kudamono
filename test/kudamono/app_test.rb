@@ -756,4 +756,191 @@ class AppTest < AppTestCase
     keys = %w[a b c d e f g h] + [:up]
     assert_equal keys, screen.press(*keys).state.got
   end
+
+
+  # The keys, of those pressed, that reached the binding for `bound`.
+  def reaching(bound, *keys)
+    screen = start do
+      state got: []
+      on(bound) { |key| state.got << key }
+      view { label "" }
+    end
+    screen.press(*keys).state.got
+  end
+
+  test "a number as a key stands for its text" do
+    assert_equal ["1"], reaching(1, "1", "2")
+    assert_equal %w[1 9], reaching(1..9, "0", "1", "9")
+  end
+
+  test "a key may be named by a symbol or a string" do
+    assert_equal ["q"], reaching(:q, "q")
+    assert_equal [:enter], reaching("enter", :enter)
+    assert_equal [:ctrl_a], reaching("ctrl_a", :ctrl_a)
+    assert_equal ["é"], reaching(:é, "é")
+    assert_equal %w[q], reaching([Set[:q]], "q")
+  end
+
+  test "a control character as a string is the key it sends" do
+    { "\n" => :enter, "\t" => :tab, "\e" => :esc, "\x7F" => :backspace, "\x01" => :ctrl_a, :"\n" => :enter }.each do |bound, key|
+      assert_equal [key], reaching(bound, key), bound.inspect
+    end
+    assert_equal [" "], reaching(" ", " ")
+  end
+
+  test "a subclass replaces a binding however the key is written" do
+    parent = Kudamono.app do
+      state got: []
+      on("q") { state.got << :parent }
+      view { label "" }
+    end
+    child = Class.new(parent) { on(:q) { state.got << :child } }
+    assert_equal [:child], start(child).press("q").state.got
+  end
+
+  test "an app's own classes are not shadowed by the framework's" do
+    Object.const_set(:Timer, Class.new)
+    found = nil
+    app = Class.new(Kudamono::App) do
+      define_method(:noop) {}
+      class_eval "def mine = Timer"
+      view { label "" }
+    end
+    found = start(app).app.mine
+    assert_same ::Timer, found
+    assert_empty Kudamono::App.constants
+  ensure
+    Object.send(:remove_const, :Timer)
+  end
+
+  test "an app may have class methods named like what the framework reads" do
+    parent = Kudamono.app do
+      def self.timers = %w[work rest]
+      def self.bindings = nil
+      def self.watchers = nil
+      def self.defaults = nil
+      def self.catch_all = nil
+      state n: 0, log: []
+      every(1) { state.n += 1 }
+      on("a") { state.n += 10 }
+      on(change: :n) { |n| state.log << n }
+      on { |key| state.log << key }
+      view { label state.n }
+    end
+    [parent, Class.new(parent)].each do |app|
+      screen = start(app).press("a", "z").advance(1)
+      assert_equal [10, "z", 11], screen.state.log
+      assert_equal %w[work rest], app.timers
+    end
+  end
+
+  test "every rejects an interval that is no number" do
+    [nil, "1"].each do |interval|
+      assert_raise_message("every needs a positive interval") { Kudamono.app { every(interval) { nil } } }
+    end
+  end
+
+
+  # The focused one of the buttons :a and :b, as `focus`, `focused?` and the screen tell it.
+  def assert_focus(name, screen)
+    assert_equal name, screen.app.kudamono.focus
+    assert screen.app.focused?(name)
+    assert_nil screen.app.kudamono.previous_focus
+  end
+
+  test "a focus asked for in the second build is settled" do
+    screen = start do
+      state skip: true, got: []
+      view do
+        focus(:b) if focused?(:a) && state.skip
+        button("A", name: :a) { state.got << :a }
+        button("B", name: :b) { state.got << :b }
+      end
+    end
+    assert_focus :b, screen
+    assert_equal [:b], screen.press(:enter).state.got
+  end
+
+  test "a view that keeps moving the focus stops being rebuilt, and ends consistent" do
+    screen = start do
+      state runs: 0, got: []
+      view do
+        state.runs += 1
+        focus(focused?(:a) ? :b : :a) if state.runs > 1
+        button("A", name: :a) { state.got << :a }
+        button("B", name: :b) { state.got << :b }
+      end
+    end
+    assert_operator screen.state.runs, :<=, 5
+    focus = screen.app.kudamono.focus
+    assert_focus focus, screen
+    assert_equal [focus], screen.press(:enter).state.got
+  end
+
+  test "a view that asks for a missing name is built no more than twice" do
+    screen = start do
+      state runs: 0
+      view do
+        state.runs += 1
+        focus :nope
+        button("A", name: :a) {}
+      end
+    end
+    assert_equal 2, screen.state.runs
+    assert_equal :a, screen.app.kudamono.focus
+  end
+
+  # Two inputs under a dialog with a button, which F1 opens and closes.
+  def blurring_app
+    start do
+      state open: false, a: "", b: ""
+      on(:f1) { state.open = !state.open }
+      on(:f2) { focus nil }
+      on(:f3) do
+        focus nil
+        state.open = true
+      end
+      view do
+        overlay grow: 1 do
+          vertical { [input(:a), input(:b)] }
+          button("x", name: :x) {} if state.open
+        end
+      end
+    end
+  end
+
+  test "a blur is back when the dialog that was entered closes" do
+    screen = blurring_app.press(:f2, :f1, :tab)
+    assert screen.app.focused?(:x)
+    screen.press(:f1)
+    assert screen.app.focused?(nil)
+    assert_empty screen.app.kudamono.covered
+    screen.press(:tab)
+    assert screen.app.focused?(:a)
+  end
+
+  test "a widget that had the focus gets it back though the dialog was blurred" do
+    screen = blurring_app.press(:f1, :f2, :tab, :f1)
+    assert screen.app.focused?(:a)
+    screen = blurring_app.press(:f3, :tab, :f1)
+    assert screen.app.focused?(:a)
+  end
+
+  test "a blur stays when the dialog closes without being entered" do
+    screen = blurring_app.press(:f2, :f1, :f1)
+    assert screen.app.focused?(nil)
+    assert_empty screen.app.kudamono.covered
+    screen.press(:tab)
+    assert screen.app.focused?(:a)
+  end
+
+  test "a blur inside a dialog is back when a dialog over it closes" do
+    screen = stacked_app
+    screen.press(:f5, :f1, :tab, :f5, :f1, :tab)
+    assert_equal [:deeper], focused(screen)
+    screen.press(:f2)
+    assert screen.app.focused?(nil)
+    screen.press(:tab, :f2)
+    assert screen.app.focused?(nil)
+  end
 end

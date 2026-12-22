@@ -39,18 +39,37 @@ module Kudamono
     # Character codes of the keys that modifyOtherKeys and CSI u report by number, and
     # their names with Alt. Terminals use these to send Shift+Enter and the like.
     CODES = { 13 => :enter, 9 => :tab, 27 => :esc, 127 => :backspace, 8 => :backspace, 32 => " " }.freeze
-    ALT_CODES = { enter: :alt_enter, tab: :alt_tab, backspace: :alt_backspace, " " => :alt_space }.freeze
+    ALT_CODES = { enter: :alt_enter, tab: :alt_tab, backspace: :alt_backspace }.freeze
     # ESC [ 27 ; modifiers ; code ~
     OTHER_KEY = /\A27;(\d+);(\d+)\z/
-    # ESC [ code u, or ESC [ code ; modifiers u
-    CSI_U = /\A(\d+)(?:;(\d+))?\z/
+    # ESC [ code u, or ESC [ code ; modifiers u. The code may be followed by the
+    # shifted and the base layout one, as in code:shifted:base.
+    CSI_U = /\A(\d+)(?::(\d*))?(?::\d*)?(?:;(\d+))?\z/
+    # The kitty protocol may follow the modifiers with the type of the event.
+    EVENT = /\A([\d:]*;\d*):([123])\z/
+    RELEASE = "3"
+    # The codes of the numeric keypad in the kitty protocol, from 57399 on: the code of
+    # the character or of the key that each stands for, or else its name.
+    KITTY_KEYPAD = [
+      *[*"0".."9", ".", "/", "*", "-", "+"].map(&:ord), 13, "=".ord, ",".ord,
+      :left, :right, :up, :down, :page_up, :page_down, :home, :end, :insert, :delete
+    ].each.with_index(57399).to_h { |key, code| [code, key] }.freeze
     # The modifiers are sent as one more than this bit mask.
     SHIFT = 1
     ALT = 2
+    CTRL = 4
+    # Super, hyper and meta: a character key held with one of these types nothing.
+    COMMAND = 8 | 16 | 32
     LONGEST_SEQUENCE = 32
     # An OSC, or a DCS, SOS, PM or APC string: a late reply to a question that an earlier
     # program asked. Only a whole one, so that Alt+] and Alt+P are keys at once.
     STRING_REPLY = /\A\e(?:\][^\x00-\x1F\x7F]*(?:\a|\e\\)|[PX^_][^\x00-\x1F\x7F]*\e\\)/n
+    # The start of such a reply, whose rest is in a later read: an OSC with its number, a
+    # DCS up to the byte that says what it answers, or a kitty graphics APC. It may
+    # end in the ESC of the terminator.
+    UNFINISHED_REPLY = /\A\e(?:\]\d+;|P[\d;]*[+$>!|]|_G)[^\x00-\x1F\x7F]*\e?\z/n
+    # So that a reply that never ends does not hold the keys for ever.
+    LONGEST_REPLY = 4096
     # What a terminal puts around pasted text once asked to.
     PASTE_START = "\e[200~"
     PASTE_END = "\e[201~"
@@ -92,7 +111,7 @@ module Kudamono
       case pending
       when "\e[" then [:"alt_["]
       when "\eO" then [:alt_O]
-      when /\A\e[\[O]/n then []
+      when /\A\e[\[O]/n, UNFINISHED_REPLY then []
       else [:esc, *feed(pending.byteslice(1..))]
       end
     end
@@ -111,7 +130,7 @@ module Kudamono
       when 0x1B then prefixed || [1, :esc]
       when "[".ord then csi
       when "O".ord then ss3
-      else string_reply || alt
+      else string_reply || (alt unless unfinished_reply?)
       end
     end
 
@@ -142,7 +161,12 @@ module Kudamono
     end
 
     def csi_key(params, final)
-      return unless params.match?(/\A[\d;]*\z/)
+      found = EVENT.match(params)
+      return if found && found[2] == RELEASE
+
+      params = found[1] if found
+      # Only CSI u has alternate codes.
+      return unless params.match?(final == "u" ? /\A[\d:;]*\z/ : /\A[\d;]*\z/)
       return start_paste if "\e[#{params}#{final}" == PASTE_START
 
       special(params, final)
@@ -164,20 +188,74 @@ module Kudamono
 
     def tilde(params)
       found = OTHER_KEY.match(params) or return TILDE[params.to_i]
-      numbered(found[2].to_i, found[1].to_i)
+      numbered(found[2].to_i, held_keys(found[1].to_i))
     end
 
     def csi_u(params)
       found = CSI_U.match(params) or return
-      numbered(found[1].to_i, found[2].to_i)
+      code, shifted, modifiers = found.captures
+      held = held_keys(modifiers.to_i)
+      code = shifted if held.anybits?(SHIFT) && !shifted.to_s.empty?
+      kitty_key(code.to_i, held)
     end
 
-    def numbered(code, modifiers)
-      key = CODES[code] or return
-      held = [modifiers - 1, 0].max
+    def kitty_key(code, held)
+      key = KITTY_KEYPAD.fetch(code, code)
+      key.is_a?(Symbol) ? key : numbered(key, held)
+    end
+
+    def held_keys(modifiers) = [modifiers - 1, 0].max
+
+    def numbered(code, held)
+      key = CODES[code]
+      return named(key, held) if key && key != " "
+
+      character_key(code, held) unless held.anybits?(COMMAND)
+    end
+
+    def character_key(code, held)
+      return control_key(code, held) if held.anybits?(CTRL)
+
+      char = code == 32 ? " " : printable(code) or return
+      char = shifted_letter(char) if held.anybits?(SHIFT)
+      return char unless held.anybits?(ALT)
+
+      char == " " ? :alt_space : :"alt_#{char}"
+    end
+
+    # Printable ASCII, or Unicode from U+00A0 without surrogates and the private use
+    # area, where terminals number the keys that have no character.
+    def printable(code)
+      ranges = [0x21..0x7E, 0xA0..0xD7FF, 0xF900..0x10FFFF]
+      code.chr(Encoding::UTF_8) if ranges.any? { |range| range.cover?(code) }
+    end
+
+    # A letter such as "ß", which has no single capital, stays as it is.
+    def shifted_letter(char)
+      capital = char.upcase
+      capital.length == 1 ? capital : char
+    end
+
+    def named(key, held)
       return :shift_tab if key == :tab && held.anybits?(SHIFT)
 
       held.anybits?(ALT) ? ALT_CODES.fetch(key, key) : key
+    end
+
+    # The key that the byte sent for Ctrl with this character stands for.
+    def control_key(code, held)
+      # Ctrl+[ is the byte of Escape, which is no `control` byte.
+      return :esc if code == "[".ord
+
+      byte = control_byte(code) or return
+      key = control(byte).last
+      held.anybits?(ALT) ? :"alt_#{key}" : key
+    end
+
+    def control_byte(code)
+      return 0x1F if code == "/".ord
+
+      code & 0x1F if code == 32 || code.between?(64, 95) || code.between?(97, 122)
     end
 
     def rxvt_shifted
@@ -247,6 +325,10 @@ module Kudamono
     def string_reply
       found = STRING_REPLY.match(@buffer) or return
       [found[0].bytesize, nil]
+    end
+
+    def unfinished_reply?
+      @buffer.bytesize <= LONGEST_REPLY && UNFINISHED_REPLY.match?(@buffer)
     end
 
     def alt

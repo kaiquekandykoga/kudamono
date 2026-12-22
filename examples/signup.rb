@@ -9,7 +9,7 @@ Signup = Kudamono.app do
   on(:esc) { quit }
 
   def submit
-    blank = [state.name, state.password].any? { |value| value.strip.empty? }
+    blank = [state.name, state.password].any? { |value| value.match?(/\A[[:space:]]*\z/) }
     state.message = blank ? "Name and password are required" : "Welcome, #{state.name}!"
   end
 

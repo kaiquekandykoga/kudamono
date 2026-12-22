@@ -244,4 +244,39 @@ class ExamplesTest < AppTestCase
     assert_include screen.to_s, "Output"
     assert_include screen.to_s, "running · q to quit"
   end
+
+
+  test "output keeps only the newest thousand lines" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.post { 1.upto(1002) { |n| add "line #{n}" } }
+    screen.deliver
+    lines = screen.state.lines
+    assert_equal [1000, "line 3", "line 1002"], [lines.size, lines.first, lines.last]
+  end
+
+  test "todo takes no item of only non-ASCII spaces" do
+    screen = start(Todo, width: 40, height: 10)
+    screen.type("\u3000\u00A0 ")
+    screen.press(:enter)
+    assert_equal ["Buy fruit"], screen.state.items
+    assert_equal "", screen.state.draft
+  end
+
+  test "signup takes a name or password of only non-ASCII spaces as blank" do
+    [["\u3000", "pw"], ["Ada", "\u00A0"]].each do |name, password|
+      screen = start(Signup, width: 50, height: 12)
+      screen.type(name)
+      screen.press(:tab)
+      screen.type(password)
+      screen.press(:enter)
+      assert_equal "Name and password are required", screen.state.message
+    end
+  end
+
+  test "search ignores spaces around the query" do
+    screen = start(Search, width: 60, height: 20)
+    screen.type(" apple ")
+    assert_equal ["Apple"], screen.state.found
+    assert_equal " apple ", screen.state.query
+  end
 end

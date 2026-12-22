@@ -16,15 +16,31 @@ module Kudamono
         # Most text is its own clean form, which a comparison tells without allocating.
         @runs = Ansi.parse(text) if text != @content && Width.decode(text).match?(/[\e\u009B]/)
         @align = ALIGNMENTS.fetch(align.nil? ? :left : align) { raise ArgumentError, "unknown align #{align.inspect}" }
-        @wrap = wrap
+        @wrap = wrap.nil? || wrap
+        # Wrapping is slow on long text, and the widget never changes.
+        @lines = {}
+        @wrapped = {}
       end
 
       private
 
-      def content_width(max) = [lines.map { |line| Width.of(line) }.max || 0, max].min
+      def content_width(max)
+        @longest ||= lines.map { |line| Width.of(line) }.max || 0
+        [@longest, max].min
+      end
+
       def content_height(width) = lines(width).size
 
-      def lines(width = nil, text = @content)
+      def lines(width = nil)
+        @lines[width] ||= @runs && width ? wrapped(width).flatten(1) : wrap(@content, width)
+      end
+
+      # The lines of each paragraph, for the looks to be found.
+      def wrapped(width)
+        @wrapped[width] ||= paragraphs.map { |pieces| wrap(pieces.map(&:first).join, width) }
+      end
+
+      def wrap(text, width)
         return Width.wrap(text, width) if width && @wrap
 
         text.empty? ? [""] : text.split("\n", -1)
@@ -32,29 +48,45 @@ module Kudamono
 
       def draw(canvas, rect)
         super
-        coloured, looks = coloured_lines(rect.width) if @runs
-        (coloured || lines(rect.width)).each_with_index do |line, row|
-          line = Width.truncate(line, rect.width)
-          x = rect.x + ((rect.width - Width.of(line)) * @align).floor
-          next canvas.write(x, rect.y + row, line, style) unless looks
+        all = lines(rect.width)
+        rows = visible_rows(canvas, rect.y, rect.y + [rect.height, all.size].min)
+        return draw_coloured(canvas, rect, rows) if @runs
 
-          write_runs(canvas, x, rect.y + row, line, looks[row])
+        rows.each { |row| draw_line(canvas, rect, row, all[row - rect.y]) }
+      end
+
+      def draw_coloured(canvas, rect, rows)
+        top = rect.y
+        paragraphs.zip(wrapped(rect.width)) do |pieces, lines|
+          break if top >= rows.end
+
+          draw_paragraph(canvas, rect, rows, top, pieces, lines) if top + lines.size > rows.begin
+          top += lines.size
         end
       end
 
-      # The lines to draw, and the overrides of each of their characters.
-      def coloured_lines(width)
-        parts = paragraphs.map do |chars|
-          wrapped = lines(width, chars.map(&:first).join)
-          [wrapped, looks(wrapped, chars)]
+      def draw_paragraph(canvas, rect, rows, top, pieces, lines)
+        chars = pieces.flat_map { |text, overrides| text.each_char.map { |char| [char, overrides] } }
+        lines.zip(looks(lines, chars)).each.with_index(top) do |(line, looks), row|
+          draw_line(canvas, rect, row, line, looks) if rows.cover?(row)
         end
-        parts.transpose.map { |halves| halves.flatten(1) }
       end
 
-      # The characters of each line of the text, with their overrides.
+      def draw_line(canvas, rect, row, line, looks = nil)
+        line = Width.truncate(line, rect.width)
+        x = rect.x + ((rect.width - Width.of(line)) * @align).floor
+        return canvas.write(x, row, line, style) unless looks
+
+        write_runs(canvas, x, row, line, looks)
+      end
+
+      # The runs of each line of the text.
       def paragraphs
         @paragraphs ||= @runs.each_with_object([[]]) do |(text, overrides), paragraphs|
-          text.each_char { |char| char == "\n" ? paragraphs << [] : paragraphs.last << [char, overrides] }
+          text.split("\n", -1).each_with_index do |piece, index|
+            paragraphs << [] if index.positive?
+            paragraphs.last << [piece, overrides]
+          end
         end
       end
 

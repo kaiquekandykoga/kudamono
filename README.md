@@ -99,6 +99,9 @@ example from a key:
 on(:ctrl_l) { redraw }
 ```
 
+A block may run another app, such as `on("e") { Editor.run }`. The first one waits,
+and is drawn again when the other has quit.
+
 ### Changes to the state
 
 `on(change:)` takes the name of a state, or an array of names. Its block runs
@@ -213,7 +216,9 @@ A button fills the width it is given; put it in a `horizontal` to keep it compac
 
 Every layout and widget takes:
 
-- `width:`, `height:`: a fixed size in cells, rounded down.
+- `width:`, `height:`: a fixed size in cells, rounded down. When space is short, a
+  fixed size is kept and the other widgets get what is left, as long as all the fixed
+  ones fit. The same goes for the fixed columns and rows of a grid.
 - `grow:`: a weight for sharing the leftover space of a `vertical` or
   `horizontal`. A growing widget starts from zero size; a fixed size wins over
   `grow`. Cells of a grid ignore it, and in an `overlay` it means to fill it.
@@ -251,13 +256,18 @@ Printable keys are strings (`"a"`, `"+"`, `" "`). The others are symbols:
 - `:up`, `:down`, `:left`, `:right`, `:home`, `:end`, `:page_up`, `:page_down`
 - `:f1` to `:f12`
 - `:ctrl_a` to `:ctrl_z` (Ctrl+I is `:tab`, Ctrl+J is `:enter`, Ctrl+M is
-  `:enter`, Ctrl+H is `:backspace`), `:ctrl_space`
+  `:enter`, Ctrl+H is `:backspace`), `:ctrl_space`, `:ctrl_backslash`,
+  `:ctrl_right_bracket`, `:ctrl_caret`, `:ctrl_underscore` (also Ctrl+/)
 - `:alt_x` and so on, including `:alt_enter`, `:alt_space`, `:alt_backspace`
 
 Modifiers on arrows and other special keys are ignored.
 
+`on` also takes a printable key as a symbol or a number, such as `on(:q)` or
+`on(1..9)`, and the others as strings, such as `on("enter")` or `on("\n")`. The
+block always gets the key as listed here.
+
 Pasted text is not read as key presses. It goes to the focused input, which
-inserts it on one line, without submitting. Otherwise it goes to
+inserts it on one line, without the line breaks at its end and without submitting. Otherwise it goes to
 `on(:paste) { |text| }`, and without one it is dropped. It never reaches
 `on { |key| }`. A terminal without bracketed paste still sends pasted text as
 keys.

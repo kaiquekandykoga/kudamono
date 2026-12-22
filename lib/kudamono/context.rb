@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "error"
+require_relative "keys"
 require_relative "state"
 
 module Kudamono
@@ -32,9 +33,26 @@ module Kudamono
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
-    # `covered` holds the keys that had focus before a layer covered them, newest last.
+    # The key that `name`, as written in `on`, stands for: the parser gives typed
+    # characters as strings and every other key as a symbol.
+    def self.binding_key(name)
+      return name unless name.is_a?(String) || name.is_a?(Symbol) || name.is_a?(Numeric)
+
+      text = name.to_s
+      return text.to_sym if text.length > 1
+      return text unless text.match?(/\A[\x00-\x1F\x7F]\z/)
+
+      parser = Keys.new
+      (parser.feed(text) + parser.flush).first
+    end
+
+    # Stands in `covered` for a layer that covered `keys` while nothing had focus.
+    Blur = Data.define(:keys)
+
+    # `covered` holds what had focus before a layer covered it, newest last: keys
+    # or a Blur. `reachable` is what could be focused when focus was last settled.
     attr_reader :state, :posts, :covered
-    attr_accessor :focus, :blurred, :quit, :redraw
+    attr_accessor :focus, :blurred, :reachable, :quit, :redraw
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
 
@@ -43,6 +61,7 @@ module Kudamono
       @focus = nil
       @blurred = false
       @covered = []
+      @reachable = nil
       @quit = false
       @over = false
       @redraw = false

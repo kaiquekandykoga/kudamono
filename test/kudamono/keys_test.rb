@@ -245,17 +245,17 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "xterm modifyOtherKeys sequences are the keys they stand for" do
-    assert_equal [:enter, :tab, :esc, :backspace, :backspace, " "],
+    assert_equal %i[enter tab esc backspace backspace ctrl_space],
                  feed([13, 9, 27, 127, 8, 32].map { |code| "\e[27;5;#{code}~" }.join)
     assert_equal %i[alt_enter shift_tab], feed("\e[27;2;13~\e[27;3;13~\e[27;2;9~").last(2)
     assert_equal %i[alt_tab esc alt_space alt_backspace], feed("\e[27;3;9~\e[27;3;27~\e[27;3;32~\e[27;3;127~")
-    assert_equal ["a"], feed("\e[27;5;99~\e[27;5~\e[27~a")
+    assert_equal [:ctrl_c, "a"], feed("\e[27;5;99~\e[27;5~\e[27~a")
   end
 
   test "CSI u sequences are the keys they stand for" do
     assert_equal [:enter, :tab, :backspace, " ", :shift_tab], feed("\e[13;2u\e[9;5u\e[127;5u\e[32;2u\e[9;2u")
     assert_equal %i[enter esc alt_enter], feed("\e[13u\e[27u\e[13;3u")
-    assert_equal ["a"], feed("\e[99;5u\e[u\e[?1u\e[13;2:3u\e[13;2;1ua")
+    assert_equal [:ctrl_c, "a"], feed("\e[99;5u\e[u\e[?1u\e[13;2:3u\e[13;2;1ua")
   end
 
   test "a whole OSC, DCS, SOS, PM or APC string from the terminal is dropped" do
@@ -333,5 +333,118 @@ class KeysTest < Test::Unit::TestCase
   test "st's insert key is insert, and other h finals are ignored" do
     assert_equal %i[insert insert], feed("\e[4h\e\e[4h")
     assert_equal ["a"], feed("\e[h\e[2h\e[?4h\e[4;1ha")
+  end
+
+  # The same key in the CSI u and the modifyOtherKeys form.
+
+  def both(code, modifiers) = feed("\e[#{code};#{modifiers}u\e[27;#{modifiers};#{code}~")
+
+  test "control with a letter is what the control byte is, in both forms" do
+    { 97 => :ctrl_a, 99 => :ctrl_c, 65 => :ctrl_a, 122 => :ctrl_z,
+      105 => :tab, 106 => :enter, 109 => :enter, 104 => :backspace }.each do |code, key|
+      assert_equal [key, key], both(code, 5), code.to_s
+    end
+    assert_equal %i[ctrl_a ctrl_a], both(97, 6)
+    assert_equal %i[alt_ctrl_a alt_ctrl_a], both(97, 7)
+    assert_equal [:alt_ctrl_a], feed("\e\x01")
+  end
+
+  test "control with a symbol is what the control byte is, and others are ignored" do
+    { 91 => :esc, 92 => :ctrl_backslash, 93 => :ctrl_right_bracket, 94 => :ctrl_caret,
+      95 => :ctrl_underscore, 47 => :ctrl_underscore, 64 => :ctrl_space }.each do |code, key|
+      assert_equal [key, key], both(code, 5), code.to_s
+    end
+    [48, 57, 59, 63, 96, 123, 233].each { |code| assert_equal [], both(code, 5), code.to_s }
+  end
+
+  test "control with space is ctrl space, and shift with space is a space" do
+    assert_equal %i[ctrl_space ctrl_space], both(32, 5)
+    assert_equal %i[alt_ctrl_space alt_ctrl_space], both(32, 7)
+    assert_equal [" ", " "], both(32, 2)
+  end
+
+  test "alt with a character is alt and the character" do
+    assert_equal %i[alt_a alt_a], both(97, 3)
+    assert_equal %i[alt_A alt_A], both(65, 4)
+    assert_equal %i[alt_A alt_A], both(97, 4)
+    assert_equal %i[alt_é alt_é], both(233, 3)
+    assert_equal %i[alt_! alt_!], both(33, 3)
+  end
+
+  test "plain and shifted characters are typed" do
+    assert_equal ["a", "a"], both(97, 1)
+    assert_equal ["a"], feed("\e[97u")
+    assert_equal ["A", "A"], both(97, 2)
+    assert_equal ["A", "A"], both(65, 2)
+    assert_equal ["!", "!"], both(33, 2)
+    assert_equal ["é", "~", "ß"], feed("\e[233u\e[126u\e[223;2u")
+  end
+
+  test "codes that are no printable character are ignored" do
+    [0, 1, 31, 128, 159, 0xD800, 0xDFFF, 0xE000, 0xF8FF, 0x110000, 10**20].each do |code|
+      [1, 2, 3, 5].each { |modifiers| assert_equal [], both(code, modifiers), "#{code};#{modifiers}" }
+    end
+    assert_equal ["\u00A0", "\uF900", "\u{10FFFF}"], feed("\e[160u\e[63744u\e[1114111u")
+  end
+
+  test "a character with super, hyper or meta types nothing, and lock keys do not count" do
+    [9, 17, 33, 13].each do |modifiers|
+      [97, 32].each { |code| assert_equal [], both(code, modifiers), "#{code};#{modifiers}" }
+    end
+    assert_equal ["a", "a"], both(97, 65)
+    assert_equal ["a", "a"], both(97, 129)
+    assert_equal [:ctrl_a, :ctrl_a], both(97, 197)
+  end
+
+  test "the kitty keypad types its characters and moves like the other keys" do
+    typed = (57399..57416).map { |code| "\e[#{code}u" }.join
+    assert_equal [*"0".."9", ".", "/", "*", "-", "+", :enter, "=", ","], feed(typed)
+    moves = (57417..57426).map { |code| "\e[#{code}u" }.join
+    assert_equal %i[left right up down page_up page_down home end insert delete], feed(moves)
+    assert_equal [:alt_1, :alt_enter, :up], feed("\e[57400;3u\e[57414;3u\e[57419;5u")
+    assert_equal [], feed("\e[57400;9u\e[57427u\e[27;1;57400~")
+  end
+
+  test "a pressed or repeated key is the key, and a released one is nothing" do
+    assert_equal %i[up up delete delete], feed("\e[1;1:1A\e[1;1:2A\e[3;1:1~\e[3;1:2~")
+    assert_equal ["a", "a", :ctrl_a], feed("\e[97;1:1u\e[97;1:2u\e[97;5:2u")
+    assert_equal [], feed("\e[1;1:3A\e[3;1:3~\e[97;1:3u\e[13;2:3u\e[1;5:3P")
+  end
+
+  test "of alternate codes the shifted one counts with shift, and else the first" do
+    assert_equal ["!"], feed("\e[49:33;2u")
+    assert_equal ["1", "a", "A"], feed("\e[49:33u\e[97:65u\e[97::97;2u")
+    assert_equal [:ctrl_a, :ctrl_c], feed("\e[97:65;5u\e[99::99;5u")
+    assert_equal ["a"], feed("\e[97:65;2;1ua\e[1:2A\e[3:1~")
+  end
+
+  test "a late reply split over two reads is dropped whole" do
+    ["\e]11;rgb:0000/0000/0000\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eP>|kitty 0.3\e\\", "\eP1$r0m\e\\",
+     "\eP!|00\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
+      bytes = reply.b
+      from = reply.start_with?("\e]") ? reply.index(";") + 1 : reply.index(/[+$>!|G]/) + 1
+      (from...bytes.bytesize).each do |at|
+        assert_equal [], feed(bytes.byteslice(0, at)), "#{reply.inspect} cut at #{at}"
+        assert_true keys.pending_escape?
+        assert_equal ["a"], feed(bytes.byteslice(at..) + "a"), "#{reply.inspect} cut at #{at}"
+      end
+    end
+  end
+
+  test "flush drops an unfinished reply whole" do
+    ["\e]11;rgb:0000/", "\e]11;a\e", "\eP1+r54", "\eP>|k", "\e_Gi=1;"].each do |start|
+      assert_equal [], feed(start)
+      assert_equal [], keys.flush, start.inspect
+      assert_equal ["a"], feed("a")
+    end
+  end
+
+  test "a control character or too great a length makes an unfinished reply keys" do
+    assert_equal [], feed("\e]11;a")
+    assert_equal [:"alt_]", "1", "1", ";", "a", :enter], feed("\r")
+    assert_equal [:alt_P, "+", "q", :up], feed("\eP+q\e[A")
+    assert_equal 0, feed("\e]1;#{"x" * 4000}").size
+    assert_equal [:"alt_]", "1", ";", "x"], feed("x" * 100).first(4)
+    assert_equal ["a"], feed("a")
   end
 end

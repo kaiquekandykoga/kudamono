@@ -19,6 +19,10 @@ module Kudamono
     PASTE_WAIT = 1
     # Forgives floating point error when comparing times.
     EPSILON = 1e-9
+    # A view can move the focus on every build, so there has to be an end.
+    MAX_BUILDS = 5
+    # What `every` declares, and a run's schedule for it.
+    Timer = Data.define(:interval, :block)
     Schedule = Struct.new(:interval, :block, :due)
 
     attr_reader :app
@@ -27,30 +31,32 @@ module Kudamono
       @app = app
       @context = app.kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
-      @bindings = app.class.bindings
-      @catch_all = app.class.catch_all
-      @watcher = Watcher.new(app, app.class.watchers)
+      @bindings = app.class.kudamono(:bindings)
+      @catch_all = app.class.kudamono(:catch_all)
+      @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
       @clock = clock
-      @timers = app.class.timers.map { |t| Schedule.new(t.interval, t.block, clock.call + t.interval) }
+      @timers = app.class.kudamono(:timers).map { |t| Schedule.new(t.interval, t.block, clock.call + t.interval) }
     end
 
     def running? = !@context.quit
 
     def run(terminal)
-      parser = Keys.new
-      @context.restart
-      terminal.open do
-        @context.wake = terminal.method(:wake)
-        terminal.title = app.class.title if app.class.title
-        @painted = nil
-        resize(*terminal.size)
-        paint(terminal)
-        nil while running? && step(terminal, parser)
-      ensure
-        @context.wake = nil
-        @context.finish_run
-      end
+      outer = Thread.current.thread_variable_get(:kudamono_runtime)
+      Thread.current.thread_variable_set(:kudamono_runtime, self)
+      @terminal = terminal
+      serve(terminal)
+    ensure
+      Thread.current.thread_variable_set(:kudamono_runtime, outer)
+      outer&.resume
+    end
+
+    # Takes the terminal back from a run that began inside this one.
+    def resume
+      return unless running?
+
+      @terminal.resume
+      @context.redraw = true
     end
 
     def next_due = @timers.map(&:due).min
@@ -105,6 +111,23 @@ module Kudamono
     end
 
     private
+
+    # One run on the terminal, from opening to restoring it.
+    def serve(terminal)
+      parser = Keys.new
+      @context.restart
+      terminal.open do
+        @context.wake = terminal.method(:wake)
+        terminal.title = app.class.title if app.class.title
+        @painted = nil
+        resize(*terminal.size)
+        paint(terminal)
+        nil while running? && step(terminal, parser)
+      ensure
+        @context.wake = nil
+        @context.finish_run
+      end
+    end
 
     # Waits for input or a timer; false once there is nothing more to read.
     def step(terminal, parser)
@@ -181,17 +204,28 @@ module Kudamono
       # The first build always happens, as painting needs a tree.
       return unless running? || !@root
 
-      build
-      focus = resolve_focus
-      @context.settle_focus
-      if focus != @context.focus
-        @context.focus = focus
-        build if running? # so that `focused?` was right while building
-      end
-      # Not sooner: an input can be missing just from the first of two builds,
-      # which ran with a focus that turned out not to be usable.
+      focus = build_focused
+      # Not sooner: an input can be missing just from an earlier build, which ran
+      # with a focus that turned out not to be usable.
       @context.forget_unused
       @focusables.find { |widget| widget.key == focus }&.focused = true
+    end
+
+    # Builds again while the focus turns out to be another than the build was
+    # told, so that `focused?` was right while building. Returns the focus.
+    def build_focused
+      started = nil
+      1.upto(MAX_BUILDS) do |count|
+        build
+        focus = resolve_focus
+        @context.settle_focus
+        # A request for what can't be had is made again by every build.
+        done = focus == (count == 1 ? @context.focus : started)
+        @context.focus = focus
+        return focus if done || count == MAX_BUILDS || !running?
+
+        started = focus
+      end
     end
 
     def build
@@ -199,41 +233,61 @@ module Kudamono
       @focusables = @root.focusables
     end
 
-    # Keeps the focus if it can be used. If not, goes back to the widget most
+    # Keeps the focus if it can be used. If not, goes back to what was most
     # recently covered that is uncovered again, then to where it was before a
     # request that can't be met, or else to the first one.
     def resolve_focus
       present = @root.enum_for(:each).grep(Widgets::Focusable).map(&:key)
       # A request for a name the view lacks leaves a blur as it was.
       @context.blurred = true if @context.previously_blurred? && !present.include?(@context.focus)
-      return if @context.blurred
-
       reachable = @focusables.map(&:key)
       remember_covered(present, reachable)
-      current = @context.focus
-      focus = reachable.include?(current) ? current : recall(reachable)
-      @context.covered.reject! { |key| reachable.include?(key) }
+      focus = kept_or_recalled(reachable) unless @context.blurred
+      @context.covered.reject! { |entry| keys_of(entry).intersect?(reachable) }
       focus
     end
 
     def remember_covered(present, reachable)
       covered = @context.covered
-      covered.select! { |key| present.include?(key) }
+      covered.select! { |entry| keys_of(entry).intersect?(present) }
       # What was focused before a request is older than what was asked for.
-      [@context.previous_focus, @context.focus].each do |key|
-        next unless present.include?(key) && !reachable.include?(key)
-
+      held = [@context.previous_focus, @context.focus].select do |key|
+        present.include?(key) && !reachable.include?(key)
+      end
+      held.each do |key|
         covered.delete(key)
         covered << key
       end
+      remember_blur(present - reachable) if held.empty?
+      @context.reachable = reachable
+    end
+
+    # Only what has just been covered: the rest is accounted for, or never was in reach.
+    def remember_blur(hidden)
+      return unless @context.blurred || @context.previously_blurred?
+
+      hidden &= @context.reachable if @context.reachable
+      @context.covered << Context::Blur.new(hidden) unless hidden.empty?
+    end
+
+    def keys_of(entry) = entry.is_a?(Context::Blur) ? entry.keys : [entry]
+
+    def kept_or_recalled(reachable)
+      current = @context.focus
+      reachable.include?(current) ? current : recall(reachable)
     end
 
     def recall(reachable)
-      covered = @context.covered.reverse_each.find { |key| reachable.include?(key) }
-      return covered if covered
-
-      previous = @context.previous_focus
-      reachable.include?(previous) ? previous : reachable.first
+      entry = @context.covered.reverse_each.find { |covered| keys_of(covered).intersect?(reachable) }
+      case entry
+      when Context::Blur
+        @context.blurred = true
+        nil
+      when nil
+        previous = @context.previous_focus
+        reachable.include?(previous) ? previous : reachable.first
+      else entry
+      end
     end
 
     def dispatch(key)

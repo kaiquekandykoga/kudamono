@@ -223,7 +223,7 @@ class CanvasTest < Test::Unit::TestCase
     c = canvas(5, 1)
     c.write(0, 0, "e\u0301#{family}a\u200Bb")
     assert_equal "e\u0301#{family}ab", c.to_s
-    assert_equal painted("\e[0me\u0301#{family}\e[1;4Hab"), c.diff(nil)
+    assert_equal painted("\e[0me\u0301  \e[1;2H#{family}\e[1;4Hab"), c.diff(nil)
   end
 
   test "more distinct characters than any cache holds are all drawn right" do
@@ -273,5 +273,48 @@ class CanvasTest < Test::Unit::TestCase
     c.clip(Rect.new(0, 0, 0, 0)) { c.clear(Rect.new(0, 0, 4, 1)) }
     assert_equal "日本", c.to_s
     assert_nothing_raised { Kudamono::Canvas.new(0, 0).clear(Rect.new(0, 0, 3, 3)) }
+  end
+
+  test "a colour string changed in place is redrawn" do
+    colour = +"#ff0000"
+    before = canvas(1, 1)
+    before.write(0, 0, "x", Kudamono::Style.new(fg: colour))
+    colour.replace("#00ff00")
+    after = canvas(1, 1)
+    after.write(0, 0, "x", Kudamono::Style.new(fg: colour))
+    assert_equal "\e[1;1H\e[0;38;2;0;255;0mx\e[0m", after.diff(before)
+    assert_false colour.frozen?
+  end
+
+  test "a wide cluster of several code points is drawn over two spaces" do
+    ["\u263A\uFE0F", "1\uFE0F\u20E3"].each do |cluster|
+      c = canvas(3, 1)
+      c.write(1, 0, cluster)
+      assert_equal painted("\e[0m   \e[1;2H#{cluster}"), c.diff(nil), cluster.dump
+    end
+  end
+
+  test "a cluster that may be drawn wider redraws the cells it would write over" do
+    family = "👨\u200D👩\u200D👧"
+    { family => 6, "👍\u{1F3FD}" => 4 }.each do |cluster, reach|
+      before = canvas(9, 2)
+      2.times { |y| before.write(0, y, "  abcdefg") }
+      after = canvas(9, 2)
+      2.times { |y| after.write(0, y, "  abcdefg") }
+      after.write(0, 0, cluster)
+      redrawn = "abcdefg"[0, reach - 2]
+      assert_equal "\e[1;1H\e[0m  \e[1;1H#{cluster}\e[1;3H#{redrawn}\e[0m", after.diff(before), cluster.dump
+    end
+  end
+
+  test "a redrawn cluster extends what is redrawn" do
+    thumb = "👍\u{1F3FD}"
+    before = canvas(9, 1)
+    before.write(2, 0, "#{thumb}abcde")
+    after = canvas(9, 1)
+    after.write(0, 0, "#{thumb}#{thumb}abcde")
+    before_text = after.diff(before)
+    assert_include before_text, "ab"
+    assert_not_include before_text, "c"
   end
 end

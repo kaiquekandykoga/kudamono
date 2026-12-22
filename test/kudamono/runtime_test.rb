@@ -25,6 +25,7 @@ class RuntimeTest < AppTestCase
     end
 
     def write(data) = @output << data
+    def resume = @output << :resume
     def wake
       @wakes += 1
     end
@@ -714,5 +715,54 @@ class RuntimeTest < AppTestCase
     assert_raise_message("boom") { run_instance(app, FakeTerminal.new) }
     app.post { nil }
     assert_equal 0, app.kudamono.posts.size
+  end
+
+
+  # Runs an app whose "e" key runs another app, and returns the outer terminal.
+  def nesting(*steps, inner_view: -> { label "inner" }, &on_e)
+    inner = Kudamono.app { view(&inner_view) }
+    terminal = FakeTerminal.new(*steps)
+    start_inner = -> { inner.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }) }
+    run_app(terminal) do
+      on("e") { instance_exec(start_inner, &on_e) }
+      on("q") { quit }
+      view { label "outer" }
+    end
+    terminal
+  end
+
+  def assert_resumed_and_repainted(terminal)
+    at = terminal.output.index(:resume)
+    assert_not_nil at
+    assert_include terminal.output[at + 1].to_s, "\e[2J"
+  end
+
+  test "an app run from a block leaves the outer one to resume and paint everything" do
+    terminal = nesting([0, "e"]) { |start_inner| start_inner.call }
+    assert_resumed_and_repainted(terminal)
+  end
+
+  test "the outer app resumes when the inner one ends with an exception" do
+    terminal = nesting([0, "e"], inner_view: -> { raise "boom" }) do |start_inner|
+      start_inner.call
+    rescue RuntimeError
+      # So that the outer app goes on.
+    end
+    assert_resumed_and_repainted(terminal)
+  end
+
+  test "an outer app that has quit does not resume" do
+    terminal = nesting([0, "e"]) do |start_inner|
+      quit
+      start_inner.call
+    end
+    assert_not_include terminal.output, :resume
+  end
+
+  test "apps run one after the other do not resume each other" do
+    first = FakeTerminal.new
+    run_app(first) { view { label "a" } }
+    run_app(FakeTerminal.new) { view { label "b" } }
+    assert_not_include first.output, :resume
   end
 end

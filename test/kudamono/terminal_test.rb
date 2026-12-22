@@ -207,4 +207,20 @@ class TerminalTest < Test::Unit::TestCase
     assert_raise(Errno::EIO) { hung_up.open { raise Errno::EIO } }
     assert_raise(Errno::EIO) { hung_up(raw: ->(_) { raise Errno::EIO }).open { flunk } }
   end
+
+
+  test "resume goes back to the mode of open, without saving the title again" do
+    @terminal.open do
+      received
+      @terminal.resume
+      assert_equal "\e[?1049h\e[?25l\e[?2004h", received
+    end
+  end
+
+  test "each dimension a terminal does not report has its own fallback" do
+    @slave.winsize = [10, 0]
+    assert_equal [80, 10], @terminal.size
+    @slave.winsize = [0, 40]
+    assert_equal [40, 24], @terminal.size
+  end
 end

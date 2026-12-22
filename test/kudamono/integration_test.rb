@@ -188,4 +188,25 @@ class IntegrationTest < Test::Unit::TestCase
       kill_group(File.join(dir, "group")) unless File.exist?(File.join(dir, "stopped"))
     end
   end
+
+
+  test "an app that ran another goes back to its screen and paints all of it" do
+    app = <<~RUBY
+      inner = Kudamono.app { on("q") { quit }; view { label "inner" } }
+      Kudamono.run do
+        on("e") { inner.run }
+        on("q") { quit }
+        view { label "outer" }
+      end
+    RUBY
+    session(RbConfig.ruby, "-w", "-Ilib", "-rkudamono", "-e", app) do |writer|
+      expect(/outer/)
+      writer.write("e")
+      expect(/inner/)
+      writer.write("q")
+      expect(/\e\[\?1049l.*\e\[\?1049h\e\[\?25l\e\[\?2004h.*\e\[2J.*outer/m)
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
 end

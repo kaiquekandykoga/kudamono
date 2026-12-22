@@ -92,8 +92,12 @@ module Kudamono
       pen = Pen.new(out)
       @rows.each_with_index do |row, y|
         old = previous.rows[y] unless full
+        reach = 0 # the column up to which unchanged cells may have been written over
         row.each_with_index do |cell, x|
-          pen.draw(x, y, cell) if !cell.char.empty? && (full || (!cell.equal?(old[x]) && cell != old[x]))
+          next if cell.char.empty? || !(full || x < reach || (!cell.equal?(old[x]) && cell != old[x]))
+
+          pen.draw(x, y, cell)
+          reach = [reach, x + spread(cell.char)].max
         end
       end
       out.prepend("\e[0m\e[2J") if full
@@ -108,13 +112,26 @@ module Kudamono
       end
 
       def draw(x, y, cell)
-        @out << "\e[#{y + 1};#{x + 1}H" unless x == @x && y == @y
+        move(x, y) unless x == @x && y == @y
         @out << cell.style.to_s unless cell.style == @style
+        size = Width.of_cluster(cell.char)
+        # Some terminals draw such a cluster in one column, which would leave the second
+        # one as it was.
+        blank_under(x, y) if size == 2 && cell.char.length > 1
         @out << cell.char
         @style = cell.style
         @y = y
         # Terminals disagree on some wide characters, so move explicitly after one.
-        @x = Width.of_cluster(cell.char) == 1 ? x + 1 : nil
+        @x = size == 1 ? x + 1 : nil
+      end
+
+      private
+
+      def move(x, y) = @out << "\e[#{y + 1};#{x + 1}H"
+
+      def blank_under(x, y)
+        @out << "  "
+        move(x, y)
       end
     end
     private_constant :Pen
@@ -124,6 +141,11 @@ module Kudamono
     attr_reader :rows
 
     private
+
+    # The columns a cluster takes on a terminal that draws its characters apart.
+    def spread(char)
+      char.length == 1 ? 0 : char.each_char.sum { |part| Width.of_char(part) }
+    end
 
     # Every character is one column, so the clip is worked out only once.
     def write_narrow(x, y, text, style)

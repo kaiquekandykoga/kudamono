@@ -85,4 +85,12 @@ class AnsiTest < Test::Unit::TestCase
   test "8-bit SGR sequences colour as the 7-bit ones do" do
     assert_equal [["red", { fg: :red }], [".", {}]], parse("\u009B31mred\u009B0m.")
   end
+
+  test "text is what clean gives with carriage returns anywhere" do
+    ["a\rb", "\ra\r", "a\r\nb", "a\r\e[0m\nb", "a\e[31m\rb", "a\r\e[31mb", "a\r\e[0m", "\e[31mred\a\r\x7F\u009B",
+     "a\e\r[31mb", "a\e]0;x\ry\ab", "a\r\e\r\eb", "a\u009B\r1mb", "a\r\r\e[1m\r b"].each do |value|
+      assert_equal Kudamono::Width.clean(value), parse(value).map(&:first).join, value.inspect
+    end
+    assert_equal [["a", {}], ["\nb", { fg: :red }]], parse("a\r\e[31mb")
+  end
 end

@@ -13,8 +13,8 @@ module Kudamono
         raise ArgumentError, "invalid columns #{columns.inspect}" if @columns.empty?
 
         @rows = tracks(:rows, rows.nil? ? [] : rows)
-        @column_gap = spacing(column_gap || gap)
-        @row_gap = spacing(row_gap || gap)
+        @column_gap = spacing(:column_gap, column_gap || gap)
+        @row_gap = spacing(:row_gap, row_gap || gap)
       end
 
       private
@@ -44,7 +44,7 @@ module Kudamono
         spread(natural_tracks(row_kinds, row_naturals(widths)), @row_gap)
       end
 
-      def spread(sizes, gap) = sizes.sum + (gap * [sizes.size - 1, 0].max)
+      def spread(sizes, gap) = sizes.sum + between(sizes.size, gap)
 
       def column_naturals(max)
         Array.new(@columns.size) do |column|
@@ -54,11 +54,15 @@ module Kudamono
       end
 
       def column_widths(total)
-        limit(sizes(@columns, column_naturals(total), total, @column_gap), total, @column_gap)
+        limit_tracks(@columns, column_naturals(total), total, @column_gap)
       end
 
       def row_heights(widths, total)
-        limit(sizes(row_kinds, row_naturals(widths), total, @row_gap), total, @row_gap)
+        limit_tracks(row_kinds, row_naturals(widths), total, @row_gap)
+      end
+
+      def limit_tracks(kinds, naturals, total, gap)
+        limit(sizes(kinds, naturals, total, gap), total, gap, kinds.map { |kind| size?(kind) })
       end
 
       def row_naturals(widths)
@@ -78,7 +82,7 @@ module Kudamono
       def sizes(kinds, naturals, total, gap)
         weights = kinds.map { |kind| kind == :grow ? 1 : 0 }
         bases = track_sizes(kinds, naturals, growing: 0)
-        distribute(bases, weights, total - (gap * [kinds.size - 1, 0].max))
+        distribute(bases, weights, total - between(kinds.size, gap))
       end
 
       def track_sizes(kinds, naturals, growing:)

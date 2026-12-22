@@ -11,7 +11,7 @@ module Kudamono
   class App
     include DSL
 
-    Timer = Data.define(:interval, :block)
+    # No constants here: they would hide the app's own of the same name.
 
     class << self
       # Builds the context before any other thread can hold the app.
@@ -33,14 +33,17 @@ module Kudamono
         Array(change).each { |name| own_watchers[name.to_sym] = block }
         return @catch_all = block if keys.empty? && !change
 
-        each_of(keys) { |key| own_bindings[key] = block }
+        each_of(keys) { |key| own_bindings[Context.binding_key(key)] = block }
       end
 
       def every(seconds, &block)
-        raise ArgumentError, "every needs a positive interval" unless seconds.positive?
+        unless seconds.respond_to?(:positive?) && seconds.positive?
+          raise ArgumentError, "every needs a positive interval"
+        end
+
         raise ArgumentError, "every needs a block" unless block
 
-        own_timers << Timer.new(seconds, block)
+        own_timers << Runtime::Timer.new(seconds, block)
       end
 
       def view(&block)
@@ -57,6 +60,9 @@ module Kudamono
 
       def run(**options) = new.run(**options)
 
+      # App's own reader, whatever the app class has called its methods.
+      def kudamono(name) = App.singleton_class.instance_method(name).bind_call(self)
+
       private
 
       # Arrays, ranges and sets stand for the keys in them, however deep.
@@ -67,7 +73,7 @@ module Kudamono
         end
       end
 
-      def inherited_value(name) = (superclass.public_send(name) unless self == App)
+      def inherited_value(name) = (superclass.kudamono(name) unless self == App)
 
       def own_defaults = @defaults || {}
       def own_bindings = @bindings ||= {}
@@ -109,7 +115,7 @@ module Kudamono
     end
 
     # For the runtime; not part of the app's vocabulary.
-    def kudamono = @kudamono ||= Context.new(self.class.defaults)
+    def kudamono = @kudamono ||= Context.new(self.class.kudamono(:defaults))
   end
 
   # Defines an app class from a block of class words.

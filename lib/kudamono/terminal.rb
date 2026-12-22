@@ -7,8 +7,10 @@ require_relative "width"
 module Kudamono
   # The only object that touches the TTY.
   class Terminal
-    # Save title, alternate screen, hide cursor, bracketed paste; and the reverse.
-    ENTER = "\e[22;0t\e[?1049h\e[?25l\e[?2004h"
+    # Alternate screen, hidden cursor, bracketed paste.
+    MODE = "\e[?1049h\e[?25l\e[?2004h"
+    # Save the title and enter the mode; and the reverse.
+    ENTER = "\e[22;0t#{MODE}".freeze
     LEAVE = "\e[0m\e[?2004l\e[?25h\e[?1049l\e[23;0t"
     FALLBACK_SIZE = [80, 24].freeze
 
@@ -32,9 +34,12 @@ module Kudamono
       end
     end
 
+    # Back to the mode `open` set, after another run has left it.
+    def resume = write(MODE)
+
     def size
       rows, columns = @output.winsize
-      columns.positive? && rows.positive? ? [columns, rows] : FALLBACK_SIZE
+      [columns, rows].zip(FALLBACK_SIZE).map { |length, fallback| length.positive? ? length : fallback }
     rescue Errno::EIO
       FALLBACK_SIZE # The terminal is gone, which the next `read` reports.
     end

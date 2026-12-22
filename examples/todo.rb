@@ -21,7 +21,7 @@ Todo = Kudamono.app do
   view do
     vertical title: "Todo", border: :round, fg: :cyan, grow: 1 do
       input(:draft, placeholder: "New item") do |value|
-        state.items << value unless value.strip.empty?
+        state.items << value unless value.match?(/\A[[:space:]]*\z/)
         state.draft = ""
       end
       vertical grow: 1, scroll_to: state.selected do

@@ -22,7 +22,8 @@ module Kudamono
       end
 
       def widths(total)
-        limit(share(total, :width) { |child| child.natural_width(total) }, total, @gap)
+        sizes = share(total, :width) { |child| child.natural_width(total) }
+        limit(sizes, total, @gap, children.map(&:width))
       end
 
       def draw_children(canvas, rect)

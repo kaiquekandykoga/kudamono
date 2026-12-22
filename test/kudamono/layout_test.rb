@@ -397,4 +397,64 @@ class LayoutTest < WidgetTestCase
     below = tree(W::Vertical.new(scroll_to: 1), box, label("z"))
     Timeout.timeout(2) { assert_equal ["│ │", "└─┘", "z"], lines(below, 3, 3) }
   end
+
+  def long = "a very long name here"
+
+  test "horizontal reserves the fixed widths before a long child" do
+    row = tree(W::Horizontal.new, label(long), label("42", width: 3))
+    assert_equal ["a very 42", "long", "name", "here"], lines(row, 10, 4)
+    assert_equal 4, row.natural_height(10)
+    between = tree(W::Horizontal.new(gap: 1), label("a" * 20, grow: 1), label("b" * 20), label("42", width: 2))
+    assert_equal ["bbbbb 42"], lines(between, 9, 1).map(&:strip)
+  end
+
+  test "horizontal hands out in order when the fixed widths do not all fit" do
+    row = tree(W::Horizontal.new, label("abcdef"), label("gh", width: 4), label("ij", width: 4))
+    assert_equal ["abcdef"], lines(row, 6, 1)
+    endless = tree(W::Horizontal.new, label("ab"), label("c", width: Float::INFINITY))
+    assert_equal ["abc"], lines(endless, 6, 1)
+  end
+
+  test "vertical reserves the fixed heights before a long child" do
+    column = tree(W::Vertical.new(gap: 1), label("aaaaa bbbbb ccccc ddddd"), label("status", height: 1))
+    assert_equal ["aaaaa", "bbbbb", "", "status"], lines(column, 6, 4)
+    assert_equal ["1", "2", "s"], lines(tree(W::Vertical.new, label("1\n2\n3\n4"), label("s", height: 1)), 1, 3)
+  end
+
+  test "an endless gap is not needed with a single child" do
+    [W::Vertical, W::Horizontal].each do |layout|
+      node = tree(layout.new(gap: Float::INFINITY), label("a"))
+      assert_equal ["a"], lines(node, 3, 1), layout.name
+      assert_equal [1, 1], [node.natural_width(3), node.natural_height(3)], layout.name
+    end
+    scrolled = tree(W::Vertical.new(gap: Float::INFINITY, scroll_to: 0), label("a"))
+    assert_equal ["a"], lines(scrolled, 3, 1)
+  end
+
+  test "a scroll_to that is not a number counts as the start" do
+    assert_equal %w[a b c], scrolled(Float::NAN, 3, *abcde)
+  end
+
+  test "sizes of a wrong type are refused at once" do
+    %i[width height grow].each do |option|
+      ["1", true].each do |value|
+        error = assert_raise(ArgumentError) { label("x", option => value) }
+        assert_equal "invalid #{option} #{value.inspect}", error.message
+      end
+      assert_equal ["x"], lines(label("x", option => nil), 1, 1)
+    end
+    assert_equal 0, label("x", grow: false).grow
+    assert_equal 2, label("x", width: 5r / 2).width
+    assert_raise(ArgumentError) { label("x", width: Complex(1, 1)) }
+  end
+
+  test "gaps, padding and scroll_to of a wrong type are refused at once" do
+    %i[gap padding scroll_to].each do |option|
+      ["1", true].each do |value|
+        error = assert_raise(ArgumentError) { W::Vertical.new(option => value) }
+        assert_equal "invalid #{option} #{value.inspect}", error.message
+      end
+      [nil, false, 1r, 1.5].each { |value| assert_nothing_raised { W::Vertical.new(option => value) } }
+    end
+  end
 end
