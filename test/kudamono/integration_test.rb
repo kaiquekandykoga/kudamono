@@ -165,9 +165,11 @@ class IntegrationTest < Test::Unit::TestCase
 
   test "quitting the output example stops a child that outlived the command" do
     # The command exits at once; the child keeps its output open until a TERM.
+    # It ignores PIPE: dash reports its killed `sleep` to the closed output.
     command = <<~SH
       echo $$ >"$1/group"
       (
+        trap '' PIPE
         trap 'echo >"$1/stopped"; exit' TERM
         while kill -0 $$ 2>/dev/null; do sleep 0.05; done
         echo orphaned
