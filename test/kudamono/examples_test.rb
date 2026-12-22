@@ -129,6 +129,13 @@ class ExamplesTest < AppTestCase
     assert_include screen.to_s, "running · q to quit"
   end
 
+  test "output shows a coloured line as its plain text" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.post { state.lines << "\e[32mok\e[0m done" }
+    screen.deliver
+    assert_match(/│ok done +│/, screen.to_s)
+  end
+
   test "output shows the last lines that fit, also after a resize" do
     screen = start(Output, width: 30, height: 6)
     screen.app.post { state.lines.concat((1..9).map { |n| "line #{n}" }) }

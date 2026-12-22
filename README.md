@@ -128,9 +128,14 @@ a height to share, usually by giving it `grow: 1`.
 
 | Word | Meaning |
 | ---- | ------- |
-| `label value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right`; escape sequences, such as colour codes, are removed |
+| `label value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right` |
 | `input :name, placeholder: "", mask: nil { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
 | `button value, name: nil { }` | Runs the block on Enter or Space; `name:` is for `focus` and `focused?` |
+
+A `label` draws the colours in its text, so `label "\e[32mok\e[0m"` is a green "ok".
+They go on top of the label's own style, which `\e[0m` returns to, and each label
+starts afresh. Any other escape sequence is removed and never reaches the terminal.
+Most commands print colours only when asked to, for example with `--color=always`.
 
 A button without a `name:` is recognised between renders by the line its block is
 on and its position among the buttons from that line. Its label may change freely,

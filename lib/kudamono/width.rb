@@ -75,10 +75,19 @@ module Kudamono
       # b returns a plain copy, so the caller's own string is never handed back.
       return text.b.force_encoding(Encoding::UTF_8) if text.ascii_only? && !text.match?(UNSAFE_ASCII)
 
-      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
-      text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
       # Controls go last, so that nothing a removal joins together gets through.
-      text.gsub(SEQUENCE, "").tr("\t", " ").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/, "")
+      printable(decode(text).gsub(SEQUENCE, ""))
+    end
+
+    def decode(value)
+      text = value.to_s
+      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
+    end
+
+    # Decoded text without control characters.
+    def printable(text)
+      text.tr("\t", " ").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/, "")
     end
 
     def truncate(string, columns)
