@@ -14,6 +14,10 @@ module Kudamono
     ESCAPE_WAIT = 0.1
     # How long a paste may go without bytes, before its end marker counts as lost.
     PASTE_WAIT = 1
+    # During a paste, a read this short after a pause this long looks typed: pasted
+    # text comes in big pieces, or in small ones that follow each other quickly.
+    KEY_BYTES = 8
+    KEY_GAP = 0.02
     # Forgives floating point error when comparing times.
     EPSILON = 1e-9
     Schedule = Struct.new(:interval, :block, :due)
@@ -117,18 +121,30 @@ module Kudamono
     # What the parser holds unfinished is flushed at a deadline, not on an empty
     # read: a read also ends early for a timer.
     def read_keys(data, parser)
-      if data
-        keys = parser.feed(data)
+      return feed(data, parser) if data
+      return [] unless overdue?
+
+      @deadline = nil
+      parser.flush
+    end
+
+    # Typed bytes don't push a paste's deadline back, or typing would keep the
+    # keyboard locked after a lost end marker; a typed Ctrl+C ends it at once.
+    def feed(data, parser)
+      typed = parser.pasting? && typed?(data)
+      @heard = @clock.call
+      keys = typed && (data == "\x03" || overdue?) ? parser.flush : []
+      keys.concat(parser.feed(data))
+      unless typed && parser.pasting?
         patience = patience_for(parser)
         @deadline = (@clock.call + patience if patience)
-        keys
-      elsif @deadline && @clock.call >= @deadline - EPSILON
-        @deadline = nil
-        parser.flush
-      else
-        []
       end
+      keys
     end
+
+    def typed?(data) = data.bytesize <= KEY_BYTES && @clock.call - @heard >= KEY_GAP - EPSILON
+
+    def overdue? = @deadline && @clock.call >= @deadline - EPSILON
 
     # How long to wait for the rest of what the parser holds; nil if nothing.
     def patience_for(parser)

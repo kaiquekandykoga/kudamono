@@ -493,8 +493,45 @@ class RuntimeTest < AppTestCase
   end
 
   test "more bytes of a paste push its deadline back, and timers don't end it" do
-    terminal = FakeTerminal.new([0, "\e[200~a"], [0.9, "b"], [0.9, nil], [0.05, "c\e[201~"])
-    assert_equal [["abc", 1.85]], pastes_and_keys(terminal, interval: 0.3)
+    terminal = FakeTerminal.new([0, "\e[200~a"], [0.9, "bcdefghij"], [0.9, nil], [0.05, "k\e[201~"])
+    assert_equal [["abcdefghijk", 1.85]], pastes_and_keys(terminal, interval: 0.3)
+  end
+
+  test "typing after a lost paste end doesn't push its deadline back" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], *[[0.1, "x"]] * 11)
+    assert_equal [["ab#{"x" * 9}", 1.0], ["x", 1.0], ["x", 1.1]], pastes_and_keys(terminal)
+  end
+
+  test "typed ctrl+c ends an unfinished paste at once and then quits" do
+    terminal = FakeTerminal.new([0, "\e[200~ab\e[20"], [0.1, "\x03"], [0, "c"])
+    app = run_app(terminal) do
+      state got: []
+      on(:paste) { |text| state.got << [text, terminal.now.round(3)] }
+      view { label "" }
+    end
+    assert_equal [["ab", 0.1]], app.state.got
+    assert_equal 2, terminal.timeouts.size
+  end
+
+  test "ctrl+c among other pasted bytes, or right after them, stays part of the paste" do
+    terminal = FakeTerminal.new([0, "\e[200~"], [0.1, "0123\x03" "5678"], [0.01, "\x03"], [0.1, "a\x03"], [0.1, "\e[201~"])
+    assert_equal [["0123\x035678\x03a\x03", 0.31]], pastes_and_keys(terminal)
+  end
+
+  test "a paste trickling in byte by byte for more than a second stays one paste" do
+    terminal = FakeTerminal.new([0, "\e[200~"], *[[0.005, "x"]] * 300, [0.005, "\e[201~"])
+    assert_equal [["x" * 300, 1.505]], pastes_and_keys(terminal)
+  end
+
+  test "big pieces of a paste with long pauses between them stay one paste" do
+    piece = "123456789"
+    terminal = FakeTerminal.new([0, "\e[200~"], *[[0.9, piece], [0.05, nil]] * 3, [0.5, "\e[201~"])
+    assert_equal [[piece * 3, 3.35]], pastes_and_keys(terminal)
+  end
+
+  test "an end marker split into two slow reads still ends the paste" do
+    terminal = FakeTerminal.new([0, "\e[200~ab\e[2"], [0.05, "01~\e"], [0.1, nil])
+    assert_equal [["ab", 0.05], [:esc, 0.15]], pastes_and_keys(terminal)
   end
 
   test "the wait is shortened to the paste deadline" do
