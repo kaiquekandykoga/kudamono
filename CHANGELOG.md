@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.1]
+
 ### Fixed
 
 - The cursor of an `input` is at the end of its text when the input comes back into
