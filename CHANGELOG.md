@@ -9,6 +9,7 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 - A line feed is now `:enter`, so Ctrl+J can no longer be bound separately from
   Enter.
+- Drawing is several times faster, with the same output.
 
 ### Fixed
 

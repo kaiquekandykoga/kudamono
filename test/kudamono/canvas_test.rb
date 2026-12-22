@@ -103,4 +103,47 @@ class CanvasTest < Test::Unit::TestCase
     c.write(0, 0, "a")
     assert_includes c.diff(nil), "\e[0;44ma "
   end
+
+  test "ascii over either half of a wide character blanks the other" do
+    left = canvas(4, 1)
+    left.write(1, 0, "世")
+    left.write(1, 0, "a")
+    assert_equal " a", left.to_s
+    right = canvas(4, 1)
+    right.write(1, 0, "世")
+    right.write(2, 0, "a")
+    assert_equal "  a", right.to_s
+    assert_equal "\e[0m\e[2J\e[1;1H\e[0m  a \e[0m", right.diff(nil)
+  end
+
+  test "ascii keeps the painted background unless it sets one" do
+    c = canvas(3, 1)
+    c.write(0, 0, "   ", Kudamono::Style.new(bg: :blue))
+    c.write(0, 0, "a", Kudamono::Style.new(fg: :red))
+    c.write(1, 0, "b", Kudamono::Style.new(bg: :green))
+    c.write(1, 0, "c")
+    assert_equal "\e[0m\e[2J\e[1;1H\e[0;31;44ma\e[0;42mc\e[0;44m \e[0m", c.diff(nil)
+  end
+
+  test "ascii is cut at every clip edge" do
+    c = canvas(5, 3)
+    c.clip(Rect.new(1, 1, 3, 1)) { 3.times { |y| c.write(0, y, "abcde") } }
+    assert_equal "\n bcd\n", c.to_s
+  end
+
+  test "ascii starting past the right edge or wholly left of it is ignored" do
+    c = canvas(3, 1)
+    c.write(3, 0, "ab")
+    c.write(-5, 0, "ab")
+    c.clip(Rect.new(1, 0, 0, 1)) { c.write(0, 0, "abc") }
+    assert_equal "", c.to_s
+  end
+
+  test "more styles than any cache holds are all drawn right" do
+    styles = (0...600).map { |i| Kudamono::Style.new(fg: format("#%06x", i)) }
+    c = canvas(600, 1)
+    2.times { styles.each_with_index { |style, x| c.write(x, 0, "a", style) } }
+    expected = styles.map { |style| "#{style}a" }.join
+    assert_equal "\e[0m\e[2J\e[1;1H#{expected}\e[0m", c.diff(nil)
+  end
 end

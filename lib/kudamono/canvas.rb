@@ -11,6 +11,11 @@ module Kudamono
     Cell = Data.define(:char, :style)
     PLAIN = Style.new
     BLANK = Cell.new(" ", PLAIN)
+    # ASCII cells by style, then character: shared so that diff can tell by identity
+    # that most cells have not changed.
+    CELLS = {}
+    MAX_CACHED_STYLES = 256
+    private_constant :CELLS, :MAX_CACHED_STYLES
 
     attr_reader :width, :height
 
@@ -22,7 +27,10 @@ module Kudamono
     end
 
     def write(x, y, text, style = PLAIN)
-      Width.clean(text).tr("\n", " ").each_grapheme_cluster do |cluster|
+      text = Width.clean(text).tr("\n", " ")
+      return write_ascii(x, y, text, style) if text.ascii_only?
+
+      text.each_grapheme_cluster do |cluster|
         size = Width.of_cluster(cluster)
         next if size.zero?
 
@@ -49,8 +57,9 @@ module Kudamono
       out = +""
       pen = Pen.new(out)
       @rows.each_with_index do |row, y|
+        old = previous.rows[y] unless full
         row.each_with_index do |cell, x|
-          pen.draw(x, y, cell) if !cell.char.empty? && (full || cell != previous.rows[y][x])
+          pen.draw(x, y, cell) if !cell.char.empty? && (full || (!cell.equal?(old[x]) && cell != old[x]))
         end
       end
       out.prepend("\e[0m\e[2J") if full
@@ -81,6 +90,32 @@ module Kudamono
     attr_reader :rows
 
     private
+
+    # Every ASCII character is one column, so the clip is worked out only once.
+    def write_ascii(x, y, text, style)
+      return unless y >= @clip.y && y < @clip.y + @clip.height
+
+      first = [x, @clip.x].max
+      last = [x + text.size, @clip.x + @clip.width].min
+      return unless first < last
+
+      row = @rows[y]
+      cells = cached_cells(style)
+      text[first - x, last - first].each_char.with_index(first) do |char, column|
+        if row[column].equal?(BLANK) && row[column + 1]&.char != ""
+          row[column] = cells[char] ||= Cell.new(char.freeze, style)
+        else
+          put(column, y, char, style)
+        end
+      end
+    end
+
+    def cached_cells(style)
+      CELLS.fetch(style) do
+        CELLS.clear if CELLS.size >= MAX_CACHED_STYLES
+        CELLS[style] = {}
+      end
+    end
 
     def place(x, y, cluster, size, style)
       visible = (x...(x + size)).select { |column| @clip.cover?(column, y) }

@@ -13,9 +13,13 @@ module Kudamono
     ZERO = /[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF]/
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
+    UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
+
     module_function
 
     def of(string)
+      return string.size if string.ascii_only?
+
       string.each_grapheme_cluster.sum { |cluster| of_cluster(cluster) }
     end
 
@@ -39,14 +43,20 @@ module Kudamono
     # Makes any app value safe to draw: valid UTF-8 without control characters.
     def clean(value)
       text = value.to_s
+      # b returns a plain copy, so the caller's own string is never handed back.
+      return text.b.force_encoding(Encoding::UTF_8) if text.ascii_only? && !text.match?(UNSAFE_ASCII)
+
       text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
       text = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
       text.tr("\t", " ").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/, "")
     end
 
     def truncate(string, columns)
+      text = clean(string)
+      return text[0, columns.clamp(0, text.size)] if text.ascii_only?
+
       used = 0
-      clean(string).each_grapheme_cluster.take_while { |c| (used += of_cluster(c)) <= columns }.join
+      text.each_grapheme_cluster.take_while { |c| (used += of_cluster(c)) <= columns }.join
     end
 
     def wrap(string, columns)

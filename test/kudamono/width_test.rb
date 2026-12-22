@@ -69,4 +69,38 @@ class WidthTest < Test::Unit::TestCase
     assert_equal [""], W.wrap("世", 1)
     assert_equal [], W.wrap("abc", 0)
   end
+
+  test "truncate with no room gives nothing" do
+    assert_equal "", W.truncate("世界", 0)
+    assert_equal "", W.truncate("世界", -3)
+    assert_equal "", W.truncate("abc", -10)
+  end
+
+  test "clean handles control characters in ascii text" do
+    assert_equal "a b", W.clean("a\tb")
+    assert_equal "ab", W.clean("a\rb")
+    assert_equal "a[0m", W.clean("a\e[0m")
+    assert_equal "ab", W.clean("a\x7Fb")
+  end
+
+  test "clean converts other encodings to UTF-8" do
+    accented = ["é".encode(Encoding::ISO_8859_1), "é".encode(Encoding::UTF_16LE), "é".b]
+    ascii = [Encoding::ISO_8859_1, Encoding::UTF_16LE, Encoding::BINARY, Encoding::US_ASCII]
+            .map { |encoding| "abc".encode(encoding) }
+    { "é" => accented, "abc" => ascii }.each do |expected, texts|
+      texts.each do |text|
+        assert_equal expected, W.clean(text)
+        assert_equal Encoding::UTF_8, W.clean(text).encoding
+      end
+    end
+  end
+
+  test "clean leaves frozen strings untouched" do
+    plain = "plain\ntext"
+    dirty = "a\tb\e"
+    assert_equal "plain\ntext", W.clean(plain)
+    assert_not_same plain, W.clean(plain)
+    assert_equal "a b", W.clean(dirty)
+    assert_equal "a\tb\e", dirty
+  end
 end
