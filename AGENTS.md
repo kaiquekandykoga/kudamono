@@ -80,4 +80,4 @@ order: size, keys, posts, timers, paint.
 The view is rebuilt from state after every event, and when the size changes. Just
 before that, `Watcher` runs the `on(change:)` blocks of the state that changed. Widgets
 are short-lived; anything that must persist lives in `State` or in the app's
-per-widget memory.
+per-widget memory, which is dropped when the widget leaves the view.

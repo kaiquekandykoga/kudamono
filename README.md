@@ -187,6 +187,13 @@ end
 | `input :name, placeholder: "", mask: nil { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
 | `button value, name: nil { }` | Runs the block on Enter or Space; `name:` is for `focus` and `focused?` |
 
+The cursor of an `input` starts at the end of its text, also each time the input
+comes back after leaving the view. When your app changes the text, the cursor moves
+to the end of the new one. Otherwise it stays where the user left it, also while
+another widget has the focus or an `overlay` covers the input. So an `on(change:)`
+block that rewrites what is being typed, for example to upcase it, moves the cursor
+to the end; one that leaves the text equal doesn't.
+
 A `label` draws the colours in its text, so `label "\e[32mok\e[0m"` is a green "ok".
 They go on top of the label's own style, which `\e[0m` returns to, and each label
 starts afresh. Any other escape sequence is removed and never reaches the terminal.

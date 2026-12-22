@@ -182,6 +182,9 @@ module Kudamono
         @context.focus = focus
         build # so that `focused?` was right while building
       end
+      # Not sooner: an input can be missing just from the first of two builds,
+      # which ran with a focus that turned out not to be usable.
+      @context.forget_unused
       @focusables.find { |widget| widget.key == focus }&.focused = true
     end
 

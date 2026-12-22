@@ -6,7 +6,8 @@ module Kudamono
   module Widgets
     # A one line text field editing a state string.
     class Input < Focusable
-      # `memory` outlives the widget, which is rebuilt after every event.
+      # `memory` outlives the widget, which is rebuilt after every event, for as long
+      # as the input stays in the view.
       def initialize(key, state:, memory:, on_enter: nil, placeholder: "", mask: nil, **options)
         super(key.to_sym, **options)
         @state = state
@@ -16,7 +17,9 @@ module Kudamono
         @mask = mask == true ? "•" : mask && mask.to_s.each_grapheme_cluster.first
         @value = Width.clean(@state[@key])
         @chars = @value.grapheme_clusters
-        @memory[:cursor] = cursor
+        # The cursor belongs to the text it was left in: the app has changed it.
+        @memory.delete(:cursor) unless @memory[:value] == @value
+        move(cursor)
       end
 
       def handle(key)
@@ -42,6 +45,8 @@ module Kudamono
 
       def move(position)
         @memory[:cursor] = position.clamp(0, @chars.size)
+        # A copy, as the app may change the state string in place.
+        @memory[:value] = @value.dup
         true
       end
 

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "widget_helper"
+require "app_helper"
 
 class InputTest < WidgetTestCase
   def setup
@@ -109,7 +110,7 @@ class InputTest < WidgetTestCase
     assert_equal "ae\u0301x", @state.draft
   end
 
-  test "cursor starts at the end and is clamped after outside changes" do
+  test "cursor starts at the end and returns there after outside changes" do
     @state.draft = "abc"
     assert_equal "abc[ ]", shown
     @state.draft = "z"
@@ -178,5 +179,183 @@ class InputTest < WidgetTestCase
     press(paste("a\e[31mb\nc\td\u0007\n"))
     assert_equal "ab c d ", @state.draft
     assert_equal [], @sent
+  end
+end
+
+class InputCursorTest < AppTestCase
+  PANEL = Kudamono.app do
+    state typed: "", open: false
+    on(:f1) { state.open = true }
+    on(:f2) { state.open = true; state.typed = +"hello" }
+    on(:f3) { state.open = true; state.typed = "" }
+    on(:f4) { state.typed = "second" }
+    on(:f5) { state.open = false }
+    on(:f6) { state.typed << "x" }
+    on(:f7) { state.typed = state.typed.dup }
+    on(:f8) {}
+    on(:esc) { state.open = false; state.typed = "" }
+    view { input :typed if state.open }
+  end
+
+  def panel(*keys) = start(PANEL).press(*keys)
+
+  def typed(*keys) = panel(*keys).state.typed
+
+  test "an input that comes back with other text has the cursor at the end" do
+    assert_equal "helloX", typed(:f2, "X")
+    assert_equal "helloX", typed(:f3, "a", :esc, :f2, "X")
+    assert_equal "helloX", typed(:f2, :left, :left, :esc, :f2, "X")
+  end
+
+  test "an input that comes back with the same text has the cursor at the end" do
+    assert_equal "helloX", typed(:f2, :home, :f5, :f1, "X")
+  end
+
+  test "reassigning the state of a shown input moves the cursor to the end" do
+    assert_equal "secondX", typed(:f2, :home, :f4, "X")
+  end
+
+  test "changing the state in place moves the cursor to the end" do
+    assert_equal "helloxX", typed(:f2, :home, :f6, "X")
+    # Now the state string is one the widget assigned itself.
+    assert_equal "Zhellox!", typed(:f2, :home, "Z", :f6, "!")
+  end
+
+  test "reassigning an equal string leaves the cursor" do
+    assert_equal "Xhello", typed(:f2, :home, :f7, "X")
+  end
+
+  test "an on(change:) block that rewrites the text moves the cursor to the end" do
+    app = Kudamono.app do
+      state draft: "bd"
+      on(change: :draft) { |value| state.draft = value.upcase }
+      view { input :draft }
+    end
+    assert_equal "BADC", start(app).press(:home, :right, "a", "c").state.draft
+  end
+
+  test "an on(change:) block that assigns an equal text leaves the cursor" do
+    app = Kudamono.app do
+      state draft: "bd"
+      on(change: :draft) { |value| state.draft = value.dup }
+      view { input :draft }
+    end
+    assert_equal "bacd", start(app).press(:home, :right, "a", "c").state.draft
+  end
+
+  # An input with its cursor after the first of four characters, then lots going on.
+  BUSY = Kudamono.app do
+    state one: "abcd", two: "", name: "", ticks: 0, asking: false
+    on(:f1) {}
+    on(:f2) { post { state.ticks += 1 } }
+    on(:f3) { state.asking = true }
+    every(1) { state.ticks += 1 }
+    view do
+      overlay do
+        vertical do
+          label "#{state.ticks} #{screen.width}"
+          input :one
+          input :two
+        end
+        if state.asking
+          vertical do
+            input :name
+            button("ok") { state.asking = false }
+          end
+        end
+      end
+    end
+  end
+
+  def busy
+    screen = start(BUSY).press(:home, :right)
+    yield screen
+    screen.press("X").state.one
+  end
+
+  test "the cursor stays across bindings, timers, posts and resizes" do
+    assert_equal "aXbcd", busy { |screen| screen.press(:f1) }
+    assert_equal "aXbcd", busy { |screen| screen.advance(3) }
+    assert_equal "aXbcd", busy { |screen| screen.press(:f2).deliver }
+    assert_equal "aXbcd", busy { |screen| screen.app.post { state.ticks += 1 } && screen.deliver }
+    assert_equal "aXbcd", busy { |screen| screen.resize(30, 8) }
+  end
+
+  test "the cursor stays while another input has the focus" do
+    assert_equal "aXbcd", busy { |screen| screen.press(:tab, "z", :shift_tab) }
+  end
+
+  test "the cursor stays while a layer covers the input" do
+    screen = start(BUSY).press(:home, :right, :f3, "n", :tab, :enter)
+    assert_false screen.state.asking
+    assert_equal "aXbcd", screen.press("X").state.one
+  end
+
+  # With no usable focus the first build lacks `b`, which the second one has again.
+  TWICE = Kudamono.app do
+    state a: "", b: "hello", c: ""
+    on(:f1) { focus(:missing) }
+    on(:f2) { focus(:c) }
+    view do
+      input :a
+      input :b if focused?(:a) || focused?(:b)
+      input :c
+    end
+  end
+
+  test "an input missing only from the first of two builds keeps its cursor" do
+    assert_equal "Xhello", start(TWICE).press(:tab, :home, :f1, :tab, "X").state.b
+  end
+
+  test "a focus dependent input that leaves the view starts afresh" do
+    assert_equal "helloX", start(TWICE).press(:tab, :home, :f2, :shift_tab, :tab, "X").state.b
+  end
+
+  test "the user's own edits leave the cursor where the edit ends" do
+    edits = {
+      ["Z"] => "one tZ!wo",
+      [Kudamono::Keys::Paste.new("YZ")] => "one tYZ!wo",
+      [:backspace] => "one !wo",
+      [:delete] => "one t!o",
+      [:ctrl_u] => "!wo",
+      [:ctrl_w] => "one !wo"
+    }
+    app = Kudamono.app do
+      state text: "one two"
+      view { input :text }
+    end
+    edits.each do |keys, expected|
+      assert_equal expected, start(app).press(:left, :left, *keys, "!").state.text, keys.inspect
+    end
+  end
+
+  MASKED = Kudamono.app do
+    state secret: "pass", open: true
+    on(:f1) { state.open = !state.open }
+    on(:f2) { state.secret = "word" }
+    view { input :secret, mask: true if state.open }
+  end
+
+  test "a masked input has the cursor at the end when it comes back or is reassigned" do
+    assert_equal "pass!", start(MASKED).press(:home, :f1, :f1, "!").state.secret
+    assert_equal "word!", start(MASKED).press(:home, :f2, "!").state.secret
+  end
+
+  WIDE = ["世界", "a👨\u200D👩\u200D👧", "ae\u0301"].freeze
+
+  test "wide characters and long clusters keep the cursor or move it to the end" do
+    WIDE.each do |text|
+      app = Kudamono.app do
+        state draft: text, open: true
+        on(:f1) { state.open = !state.open }
+        on(:f2) { state.draft = text.reverse }
+        on(:f3) {}
+        view { input :draft if state.open }
+      end
+      first, *rest = text.grapheme_clusters
+      assert_equal "#{first}!#{rest.join}", start(app).press(:home, :right, :f3, "!").state.draft, text
+      assert_equal "#{text}!", start(app).press(:home, :f1, :f1, "!").state.draft, text
+      assert_equal "#{text.reverse}!", start(app).press(:home, :f2, "!").state.draft, text
+    end
   end
 end

@@ -5,6 +5,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The cursor of an `input` is at the end of its text when the input comes back into
+  the view, and moves there when the app changes the text. Before, it stayed at its
+  old position, so typing could insert in the middle of the new text.
+
 ## [0.3.0]
 
 ### Added

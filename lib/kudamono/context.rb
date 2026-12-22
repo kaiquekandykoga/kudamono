@@ -26,6 +26,7 @@ module Kudamono
       @posts = Queue.new
       @wake = nil
       @memory = {}
+      @used = Set.new
       @containers = []
       @occurrences = Hash.new(0)
     end
@@ -55,6 +56,7 @@ module Kudamono
     def build(root)
       @containers = [root]
       @occurrences.clear
+      @used.clear
       yield
       root
     ensure
@@ -80,7 +82,11 @@ module Kudamono
 
     def binding_for(app, key, block)
       on_enter = block && ->(*args) { app.instance_exec(*args, &block) }
+      @used << key.to_sym
       { state: state, memory: (@memory[key.to_sym] ||= {}), on_enter: on_enter }
     end
+
+    # Drops what is remembered about inputs the latest build didn't have.
+    def forget_unused = @memory.select! { |key, _| @used.include?(key) }
   end
 end
