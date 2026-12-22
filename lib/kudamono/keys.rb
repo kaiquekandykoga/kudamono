@@ -13,8 +13,14 @@ module Kudamono
       "A" => :up, "B" => :down, "C" => :right, "D" => :left, "H" => :home, "F" => :end,
       "P" => :f1, "Q" => :f2, "R" => :f3, "S" => :f4
     }.freeze
-    CSI = FINALS.merge("Z" => :shift_tab).freeze
-    SS3 = FINALS.merge("M" => :enter).freeze
+    # rxvt writes modified arrows in lower case: Shift after CSI, Ctrl after SS3.
+    RXVT_ARROWS = { "a" => :up, "b" => :down, "c" => :right, "d" => :left }.freeze
+    CSI = FINALS.merge(RXVT_ARROWS, "Z" => :shift_tab).freeze
+    SS3 = FINALS.merge(RXVT_ARROWS, "M" => :enter).freeze
+    # A numeric keypad in application mode, which only counts without modifiers.
+    KEYPAD = ("p".."y").zip("0".."9").to_h.merge(
+      "j" => "*", "k" => "+", "l" => ",", "m" => "-", "n" => ".", "o" => "/", "X" => "="
+    ).freeze
     # The Linux console sends F1 to F5 as ESC [ [ letter.
     LINUX = { "A" => :f1, "B" => :f2, "C" => :f3, "D" => :f4, "E" => :f5 }.freeze
     # ESC [ number ~
@@ -23,11 +29,28 @@ module Kudamono
       8 => :end, 11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5, 17 => :f6, 18 => :f7,
       19 => :f8, 20 => :f9, 21 => :f10, 23 => :f11, 24 => :f12
     }.freeze
+    # rxvt ends Shift+Delete and the like with "$", elsewhere a byte in the middle of a
+    # sequence, so only one plain number may come before it.
+    RXVT_SHIFTED = /\A\e\[(\d{1,2})\$/n
     # An SS3 key with modifiers, such as ESC O 2 P or ESC O 1 ; 5 A.
     MODIFIED_SS3 = /\A\eO\d{1,2}(?:;\d{1,2})?([A-Za-z])/n
     # A special key after one more ESC, which is how some terminals send Alt with it.
-    ESC_PREFIXED = /\A\e\e(?:\[([\d;]{0,30})([A-Z~])|O(?:\d{1,2}(?:;\d{1,2})?)?([A-Z]))/n
+    ESC_PREFIXED = /\A\e\e(?:\[\[([A-E])|\[([\d;]{0,30})([A-Za-d~$^@])|O(?:\d{1,2}(?:;\d{1,2})?)?([A-Za-d]))/n
+    # Character codes of the keys that modifyOtherKeys and CSI u report by number, and
+    # their names with Alt. Terminals use these to send Shift+Enter and the like.
+    CODES = { 13 => :enter, 9 => :tab, 27 => :esc, 127 => :backspace, 8 => :backspace, 32 => " " }.freeze
+    ALT_CODES = { enter: :alt_enter, tab: :alt_tab, backspace: :alt_backspace, " " => :alt_space }.freeze
+    # ESC [ 27 ; modifiers ; code ~
+    OTHER_KEY = /\A27;(\d+);(\d+)\z/
+    # ESC [ code u, or ESC [ code ; modifiers u
+    CSI_U = /\A(\d+)(?:;(\d+))?\z/
+    # The modifiers are sent as one more than this bit mask.
+    SHIFT = 1
+    ALT = 2
     LONGEST_SEQUENCE = 32
+    # An OSC, or a DCS, SOS, PM or APC string: a late reply to a question that an earlier
+    # program asked. Only a whole one, so that Alt+] and Alt+P are keys at once.
+    STRING_REPLY = /\A\e(?:\][^\x00-\x1F\x7F]*(?:\a|\e\\)|[PX^_][^\x00-\x1F\x7F]*\e\\)/n
     # What a terminal puts around pasted text once asked to.
     PASTE_START = "\e[200~"
     PASTE_END = "\e[201~"
@@ -88,7 +111,7 @@ module Kudamono
       when 0x1B then prefixed || [1, :esc]
       when "[".ord then csi
       when "O".ord then ss3
-      else alt
+      else string_reply || alt
       end
     end
 
@@ -96,22 +119,24 @@ module Kudamono
     # looked up without `csi_key`, which would start a paste.
     def prefixed
       found = ESC_PREFIXED.match(@buffer) or return
-      params, final, ss3_final = found.captures
-      key = ss3_final ? SS3[ss3_final] : special(params, final)
+      linux_final, params, final, ss3_final = found.captures
+      key = LINUX[linux_final] || (ss3_final ? SS3[ss3_final] : special(params, final))
       [found[0].bytesize, key] if key
     end
 
     def csi
       return linux if @buffer.getbyte(2) == "[".ord
 
+      shifted = rxvt_shifted and return shifted
+
       params = @buffer.byteslice(2..)[/\A[\x20-\x3F]*/n]
       size = params.bytesize + 2
-      return [size, nil] if size > LONGEST_SEQUENCE
+      final = @buffer.getbyte(size)
+      overlong = size > LONGEST_SEQUENCE
+      return unless final || overlong
+      return [size, nil] unless final&.between?(0x40, 0x7E)
 
-      final = @buffer.getbyte(size) or return
-      return [size, nil] unless final.between?(0x40, 0x7E)
-
-      [size + 1, csi_key(params, final.chr)]
+      [size + 1, (csi_key(params, final.chr) unless overlong)]
     end
 
     def csi_key(params, final)
@@ -121,7 +146,38 @@ module Kudamono
       special(params, final)
     end
 
-    def special(params, final) = final == "~" ? TILDE[params.to_i] : CSI[final]
+    def special(params, final)
+      case final
+      when "~" then tilde(params)
+      when "u" then csi_u(params)
+      when "$", "^", "@" then TILDE[params.to_i] if params.match?(/\A\d+\z/)
+      else CSI[final]
+      end
+    end
+
+    def tilde(params)
+      found = OTHER_KEY.match(params) or return TILDE[params.to_i]
+      numbered(found[2].to_i, found[1].to_i)
+    end
+
+    def csi_u(params)
+      found = CSI_U.match(params) or return
+      numbered(found[1].to_i, found[2].to_i)
+    end
+
+    def numbered(code, modifiers)
+      key = CODES[code] or return
+      held = [modifiers - 1, 0].max
+      return :shift_tab if key == :tab && held.anybits?(SHIFT)
+
+      held.anybits?(ALT) ? ALT_CODES.fetch(key, key) : key
+    end
+
+    def rxvt_shifted
+      found = RXVT_SHIFTED.match(@buffer) or return
+      key = TILDE[found[1].to_i]
+      [found[0].bytesize, key] if key
+    end
 
     def start_paste
       @searched = 0
@@ -173,7 +229,12 @@ module Kudamono
       return [modified[0].bytesize, SS3[modified[1]]] if modified && SS3.key?(modified[1])
       return [2, :alt_O] unless final.between?(0x40, 0x7E)
 
-      [3, SS3[final.chr]]
+      [3, SS3[final.chr] || KEYPAD[final.chr]]
+    end
+
+    def string_reply
+      found = STRING_REPLY.match(@buffer) or return
+      [found[0].bytesize, nil]
     end
 
     def alt

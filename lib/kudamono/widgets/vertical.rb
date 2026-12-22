@@ -21,12 +21,19 @@ module Kudamono
       end
 
       def draw_children(canvas, rect)
-        heights = share(rect.height, :height) { |child| child.natural_height(within(child.width, rect.width)) }
+        heights = heights_within(rect)
         top = rect.y - scroll(heights, rect.height)
         children.zip(heights) do |child, height|
           child.render(canvas, Rect.new(rect.x, top, within(child.width, rect.width), height))
           top += height + @gap
         end
+      end
+
+      # Scrolling needs the real heights; otherwise a child gets only the room left,
+      # so that it can scroll or close its border itself.
+      def heights_within(rect)
+        heights = share(rect.height, :height) { |child| child.natural_height(within(child.width, rect.width)) }
+        @scroll_to ? heights : limit(heights, rect.height, @gap)
       end
 
       # How far to move the children up to show the one asked for, from its start

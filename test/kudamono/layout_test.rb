@@ -207,4 +207,50 @@ class LayoutTest < WidgetTestCase
       assert_equal 3, box.natural_width(20), title.dump
     end
   end
+
+  test "a horizontal is naturally wide enough for what its growing children share" do
+    dialog = lambda do |*weights, **options|
+      children = weights.zip(%w[abcdef x]).map { |weight, text| label(text, grow: weight) }
+      tree(W::Horizontal.new(**options), *children, label("No"))
+    end
+    assert_equal 14, dialog.call(1, 1).natural_width(30)
+    assert_equal 16, dialog.call(1, 1, gap: 1).natural_width(30)
+    assert_equal 10, dialog.call(3, 1).natural_width(30)
+    assert_equal 10, dialog.call(0.3, 0.1).natural_width(30)
+    assert_equal 12, dialog.call(1, 1).natural_width(12)
+    assert_equal 8, dialog.call(1, 1).natural_width(5)
+  end
+
+  test "a growing child with its own width shares nothing" do
+    horizontal = tree(W::Horizontal.new, label("abcdef", grow: 1), label("x", grow: 1, width: 3))
+    assert_equal 9, horizontal.natural_width(30)
+  end
+
+  test "a vertical limits its children to the room left, so a nested one scrolls" do
+    inner = tree(W::Vertical.new(scroll_to: 9), *(0..9).map { |i| label("i#{i}") })
+    outer = tree(W::Vertical.new, label("top"), inner)
+    assert_equal %w[top i8 i9], lines(outer, 3, 3)
+  end
+
+  test "a box taller than the room left keeps its bottom border" do
+    box = tree(W::Vertical.new(border: :single, scroll_to: 9), *(0..9).map { |i| label("i#{i}") })
+    assert_equal ["┌──┐", "│i8│", "│i9│", "└──┘"], lines(tree(W::Vertical.new, box), 4, 4)
+  end
+
+  test "grow: nil means no growing" do
+    assert_equal 0, label("a", grow: nil).grow
+    assert_equal ["ab"], lines(tree(W::Horizontal.new, label("a", grow: nil), label("b")), 2, 1)
+  end
+
+  test "fractional sizes are rounded down to whole cells" do
+    node = label("x", width: 3.7, height: 2.5)
+    assert_equal [3, 2], [node.width, node.height]
+    assert_equal [0, 0], [label("x", width: -0.5).width, label("x", height: 0.9).height]
+    box = tree(W::Vertical.new(width: 4.8, height: 3.5, border: :single), label("x"))
+    assert_equal ["┌──┐", "│x │", "└──┘", ""], lines(tree(W::Vertical.new, box), 6, 4).map(&:rstrip)
+  end
+
+  test "an endless size still means all of the cell" do
+    assert_equal ["ab"], lines(tree(W::Vertical.new, label("ab", width: Float::INFINITY)), 2, 1)
+  end
 end

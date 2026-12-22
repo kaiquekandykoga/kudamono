@@ -29,6 +29,41 @@ and the project uses [Semantic Versioning](https://semver.org/).
   terminals that send an extra `ESC`, such as iTerm2.
 - Keys with modifiers sent as `ESC O 2 P`, such as Shift+F1 in Konsole, no longer type
   text.
+- Shift, Ctrl and Alt with arrows and editing keys in rxvt, and Alt+F1 to Alt+F5 on the
+  Linux console. Before, some did nothing, and Shift+Delete also lost the next key.
+- Shift+Enter and other modified Enter, Tab, Escape, Backspace and Space keys in terminals
+  that send them as `ESC [ 27 ; 2 ; 13 ~` or `ESC [ 13 ; 2 u`, such as Ghostty and kitty.
+- The numeric keypad in application mode.
+- A terminal's late reply to another program, and the end of a very long sequence, are no
+  longer typed into the app.
+- The 8-bit forms of escape sequences are removed from text whole.
+- The Unicode line and paragraph separators start a new line. Before, they were deleted,
+  which joined the lines.
+- Hexagrams, trigrams, Tai Xuan Jing symbols, counting rods and the newer Tangut
+  characters take two columns, and Arabic, Syriac and Kaithi number signs take one.
+- After an app has ended, programs that read from the same terminal no longer fail with
+  "Resource temporarily unavailable".
+- An app whose terminal has gone ends quietly also when it was about to draw.
+- A `horizontal` with growing children asks for enough width to show them whole, for
+  example in a dialog.
+- The children of a `vertical` and the rows of a `grid` are limited to the space that is
+  left, so a nested `scroll_to:` works without `grow:`, and boxes keep their bottom border.
+- `grow: nil` means 0, sizes that aren't whole are rounded down, and `fg: false` and
+  `bg: false` mean no colour. Before, they raised errors or drew a broken box.
+- A key that changes nothing in an `input` leaves the state alone. Before, Delete could turn
+  `nil` into `""` and run `on(change:)`.
+- The view no longer runs again after an `on(change:)` block has quit.
+- An app can be run again after it has quit. Before, `run` returned at once.
+- `every` without a block raises an error at once, not when the timer fires.
+- `focused?(nil)` says whether nothing has the focus, instead of raising an error.
+- Blocks may be given as symbols, such as `post(&:quit)` or `button("Quit", &:quit)`, which
+  call that method of the app. Before, they raised an error.
+- `on` takes arrays of keys. Before, their blocks never ran.
+- `focus` with a name that isn't in the view leaves the focus where it is. Before, it moved
+  to the first widget.
+- A `Struct` as the default of a state is copied for each app instance, and `on(change:)`
+  notices when it is changed in place.
+- State may contain itself, such as a tree whose nodes link to their parents.
 
 ## [0.3.1]
 

@@ -75,7 +75,7 @@ and they may call widget words, which makes them components.
 | `on(change: :name) { \|value, before\| }` | Runs when `state.name` has changed; see Changes to the state |
 | `every(seconds) { }`       | Timer                                                         |
 | `view { }`                 | Describes the screen from the state                           |
-| `run`                      | Takes over the terminal until `quit`; returns the app         |
+| `run`                      | Takes over the terminal until `quit`; returns the app, whose own `run` starts it again with its state |
 
 Subclasses inherit all of these.
 
@@ -86,8 +86,8 @@ Subclasses inherit all of these.
 | `quit`          | Leave the app                                                   |
 | `redraw`        | Paint every cell next time, not only the ones that changed      |
 | `post { }`      | Run the block on the app's thread, then draw; see Background work |
-| `focus(:name)`  | Focus the input or button called `name`; `focus(nil)` blurs     |
-| `focused?(:name)` | Whether it has focus                                          |
+| `focus(:name)`  | Focus the input or button called `name`, if the view has it; `focus(nil)` blurs |
+| `focused?(:name)` | Whether it has focus; `focused?(nil)` is whether nothing has  |
 
 If another program has written over the screen, `redraw` repairs it, for
 example from a key:
@@ -112,7 +112,7 @@ state too, so this is also how to follow what is typed in one.
 
 - Values are compared, so `state.items << item` is a change, and assigning an
   equal value is not. A change inside an object that is not a string, array,
-  hash or set goes unnoticed.
+  hash, set or struct goes unnoticed.
 - Several changes to a state before the block runs count as one.
 - With an array of names, the block runs once for each that changed.
 - A block may change the state, which runs the blocks for what it changed. If
@@ -210,7 +210,7 @@ A button fills the width it is given; put it in a `horizontal` to keep it compac
 
 Every layout and widget takes:
 
-- `width:`, `height:`: a fixed size.
+- `width:`, `height:`: a fixed size in cells, rounded down.
 - `grow:`: a weight for sharing the leftover space of a `vertical` or
   `horizontal`. A growing widget starts from zero size; a fixed size wins over
   `grow`. Cells of a grid ignore it, and in an `overlay` it means to fill it.
@@ -298,7 +298,7 @@ and you need no locks.
 returns.
 
 Posts made before `run` run once it starts. Posts made after `quit` are
-dropped.
+dropped, until the app is run again.
 
 To quit cleanly on `TERM`, you need the instance:
 

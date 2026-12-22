@@ -17,7 +17,7 @@ module Kudamono
     # where its block is written and how many came from there before it.
     def button(label, name: nil, **options, &block)
       key = name ? name.to_sym : kudamono.anonymous_key(block&.source_location)
-      on_press = block && -> { instance_exec(&block) }
+      on_press = block && -> { kudamono.run_block(self, block) }
       kudamono.add(Widgets::Button.new(label, key: key, on_press: on_press, **options))
     end
 

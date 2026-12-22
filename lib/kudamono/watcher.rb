@@ -38,7 +38,7 @@ module Kudamono
 
         before = @seen[name]
         @seen[name] = copy_of(name)
-        @app.instance_exec(@context.state[name], before, &block)
+        @context.run_block(@app, block, @context.state[name], before)
       end
     end
 

@@ -239,4 +239,65 @@ class WatcherTest < AppTestCase
     screen.press("a")
     assert_equal [[Set[], Set[1]]], screen.state.seen
   end
+
+  test "the view does not run again once a callback has quit" do
+    builds = 0
+    screen = start do
+      state a: 0
+      on("a") { state.a = 1 }
+      on(change: :a) { quit }
+      view { label builds += 1 }
+    end
+    screen.press("a")
+    assert_equal 1, builds
+  end
+
+  test "an app that quit before the first build still builds once" do
+    app = Kudamono.app do
+      def initialize
+        super
+        quit
+      end
+      view { label "x" }
+    end
+    assert_equal "x", start(app).to_s.strip
+  end
+
+  test "in place changes to a struct count" do
+    point = Struct.new(:tags)
+    screen = start do
+      state box: point.new([]), seen: []
+      on(change: :box) { |value, before| state.seen << [before.tags.dup, value.tags.dup] }
+      on("a") { state.box.tags << 1 }
+      view { label "" }
+    end
+    screen.press("a")
+    assert_equal [[[], [1]]], screen.state.seen
+  end
+
+  test "state that contains itself can be watched" do
+    screen = start do
+      tree = { kids: [] }
+      tree[:kids] << { parent: tree }
+      state tree: tree, calls: 0
+      on(change: :tree) { state.calls += 1 }
+      on("a") { state.tree[:kids] << { parent: state.tree } }
+      view { label "" }
+    end
+    screen.press("x")
+    assert_equal 0, screen.state.calls
+    screen.press("a")
+    assert_equal 1, screen.state.calls
+  end
+
+  test "a symbol block given to on(change:) calls that method of the app" do
+    screen = start do
+      state a: 0, n: 0
+      def bump = state.n += 1
+      on(change: :a, &:bump)
+      on("a") { state.a += 1 }
+      view { label "" }
+    end
+    assert_equal 1, screen.press("a").state.n
+  end
 end

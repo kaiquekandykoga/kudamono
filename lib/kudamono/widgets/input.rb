@@ -24,8 +24,8 @@ module Kudamono
 
       def handle(key)
         case key
-        when String then insert(key)
-        when Keys::Paste then insert(Width.clean(key.text).tr("\n", " "))
+        when String then insert_cleaned(key)
+        when Keys::Paste then insert_cleaned(key.text)
         when :backspace then cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join)
         when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join)
         when :ctrl_u then edit("", @chars.drop(cursor).join)
@@ -52,6 +52,8 @@ module Kudamono
 
       def insert(text) = edit(@chars[0...cursor].join + text, @chars.drop(cursor).join)
 
+      def insert_cleaned(text) = insert(Width.clean(text).tr("\n", " "))
+
       def previous_word_start
         position = cursor
         position -= 1 while position.positive? && space?(@chars[position - 1])
@@ -63,10 +65,15 @@ module Kudamono
 
       # Replaces the value, leaving the cursor between the two halves.
       def edit(before, after)
-        @value = before + after
-        @state[@key] = @value
-        @chars = @value.grapheme_clusters
+        text = before + after
+        replace(text) unless text == @value
         move(before.grapheme_clusters.size)
+      end
+
+      def replace(text)
+        @value = text
+        @state[@key] = text
+        @chars = text.grapheme_clusters
       end
 
       def submit

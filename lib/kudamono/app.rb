@@ -33,11 +33,12 @@ module Kudamono
         Array(change).each { |name| own_watchers[name.to_sym] = block }
         return @catch_all = block if keys.empty? && !change
 
-        keys.each { |key| own_bindings[key] = block }
+        keys.flatten.each { |key| own_bindings[key] = block }
       end
 
       def every(seconds, &block)
         raise ArgumentError, "every needs a positive interval" unless seconds.positive?
+        raise ArgumentError, "every needs a block" unless block
 
         own_timers << Timer.new(seconds, block)
       end
@@ -91,7 +92,7 @@ module Kudamono
     # Focuses the input or button called `name`; nil removes focus.
     def focus(name) = kudamono.focus_on(name&.to_sym)
 
-    def focused?(name) = kudamono.focus == name.to_sym
+    def focused?(name) = kudamono.focus == name&.to_sym
 
     # Takes over the terminal until the app quits, then returns the app.
     def run(terminal: Terminal.new, clock: Runtime::MONOTONIC)

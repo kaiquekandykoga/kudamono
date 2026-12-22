@@ -8,7 +8,19 @@ module Kudamono
     class Horizontal < Layout
       private
 
-      def inner_width(max) = children.sum { |child| child.natural_width(max) } + gaps
+      def inner_width(max)
+        naturals = children.map { |child| child.natural_width(max) }
+        plain = naturals.sum + gaps
+        [[shared_width(naturals) + gaps, max].min, plain].max
+      end
+
+      # The width at which each growing child's share holds all of its content.
+      def shared_width(naturals)
+        weights = children.map { |child| child.width || !child.grow.positive? ? 0 : child.grow.rationalize }
+        sum = weights.sum
+        needed = naturals.zip(weights).filter_map { |natural, w| (natural * sum / w).ceil if w.positive? }
+        naturals.zip(weights).sum { |natural, w| w.positive? ? 0 : natural } + (needed.max || 0)
+      end
 
       def inner_height(width)
         children.zip(widths(width)).map { |child, w| child.natural_height(w) }.max || 0

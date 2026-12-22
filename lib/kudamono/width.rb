@@ -5,20 +5,31 @@ module Kudamono
   module Width
     # East Asian Wide and Fullwidth blocks; emoji come from the Unicode property.
     WIDE = [
-      0x1100..0x115F, 0x2329..0x232A, 0x2E80..0x303E, 0x3041..0x33FF, 0x3400..0x4DBF,
-      0x4E00..0x9FFF, 0xA000..0xA4CF, 0xA960..0xA97F, 0xAC00..0xD7A3, 0xF900..0xFAFF,
-      0xFE10..0xFE19, 0xFE30..0xFE6F, 0xFF00..0xFF60, 0xFFE0..0xFFE6, 0x16FE0..0x18CFF,
-      0x1AFF0..0x1B2FF, 0x1F200..0x1F2FF, 0x20000..0x2FFFD, 0x30000..0x3FFFD
+      0x1100..0x115F, 0x2329..0x232A, 0x2630..0x2637, 0x268A..0x268F, 0x2E80..0x303E,
+      0x3041..0x33FF, 0x3400..0x9FFF, 0xA000..0xA4CF, 0xA960..0xA97F, 0xAC00..0xD7A3, 0xF900..0xFAFF, 0xFE10..0xFE19,
+      0xFE30..0xFE6F, 0xFF00..0xFF60, 0xFFE0..0xFFE6, 0x16FE0..0x18D1E, 0x18D80..0x18DF2,
+      0x1AFF0..0x1B2FF, 0x1D300..0x1D356, 0x1D360..0x1D376, 0x1F200..0x1F2FF, 0x20000..0x2FFFD, 0x30000..0x3FFFD
     ].freeze
-    ZERO = /[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF]/
+    # Not the format characters that are drawn, such as the Arabic number sign.
+    ZERO = /[[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF]&&[^\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]]/
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
     UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
+    # What an OSC and the other strings may hold. No ESC and none of the 8-bit characters
+    # that start a string or end one, so that each search stops where the next could begin,
+    # which keeps matching linear on hostile text.
+    BODY = "\\e\\n\\u0090\\u0098\\u009C-\\u009F"
+    private_constant :BODY
     # A whole escape sequence: CSI; OSC; a DCS, SOS, PM or APC string ended by ST; one
     # with intermediate bytes such as "\e(B"; or two bytes such as "\e7", whose second
-    # is not one of the introducers. A body stops at any ESC, which keeps matching
-    # linear on hostile text.
-    SEQUENCE = /\e(?:\[[0-?]*[ -\/]*[@-~]|\][^\a\e\n]*(?:\a|\e\\)|[PX^_][^\e\n]*\e\\|[ -\/]+[0-~]|[0-OQ-WYZ\\`-~])/
+    # is not one of the introducers. The first three also come as one 8-bit character in
+    # place of ESC and a byte, and so does ST.
+    SEQUENCE = Regexp.new([
+      "(?:\\e\\[|\\u009B)[0-?]*[ -/]*[@-~]",
+      "(?:\\e\\]|\\u009D)[^\\a#{BODY}]*(?:\\a|\\e\\\\|\\u009C)",
+      "(?:\\e[PX^_]|[\\u0090\\u0098\\u009E\\u009F])[^#{BODY}]*(?:\\e\\\\|\\u009C)",
+      "\\e(?:[ -/]+[0-~]|[0-OQ-WYZ\\\\`-~])"
+    ].join("|"))
     # Characters that are each their own cluster and one column wide: Latin, Greek,
     # Cyrillic, punctuation, arrows, maths, box drawing and blocks.
     NARROW = /\A[\n\x20-\x7E\u00A0-\u00AC\u00AE-\u02FF\u0370-\u0482\u048A-\u052F\u1E00-\u1FFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2190-\u22FF\u2500-\u25FC]*\z/
@@ -89,7 +100,7 @@ module Kudamono
 
     # Decoded text without control characters.
     def printable(text)
-      text.tr("\t", " ").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u2028\u2029]/, "")
+      text.tr("\t\u2028\u2029", " \n\n").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/, "")
     end
 
     def truncate(string, columns)

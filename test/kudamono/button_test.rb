@@ -167,4 +167,18 @@ class ButtonAppTest < AppTestCase
     screen.press(:enter, :tab, "2", :tab, "3")
     assert_equal ["13", "2", 1], [screen.state.a, screen.state.b, screen.state.pressed]
   end
+
+  test "symbol blocks call methods of the app, and such buttons stay distinct" do
+    screen = start do
+      state got: []
+      def one = state.got << 1
+      def two = state.got << 2
+      view do
+        button("one", &:one)
+        button("two", &:two)
+      end
+    end
+    screen.press(:enter, :tab, :enter, :tab, " ")
+    assert_equal [1, 2, 1], screen.state.got
+  end
 end

@@ -513,4 +513,109 @@ class AppTest < AppTestCase
     screen.press(:f1)
     assert_match(/\Aon b/, screen.to_s)
   end
+
+  test "every needs a block" do
+    assert_raise_message("every needs a block") { Kudamono.app { every(1) } }
+  end
+
+  test "focused?(nil) answers whether nothing has focus" do
+    screen = start do
+      state a: ""
+      view { input :a }
+    end
+    assert_false screen.app.focused?(nil)
+    screen.app.focus(nil)
+    assert_true screen.app.focused?(nil)
+  end
+
+  test "bindings take an array of keys, and an empty one binds nothing" do
+    screen = start do
+      state got: []
+      on(%w[a b]) { |key| state.got << key }
+      on([]) { state.got << :never }
+      view { label "" }
+    end
+    screen.press("a", "b", "c")
+    assert_equal %w[a b], screen.state.got
+  end
+
+  # Three inputs, the last of which F2 removes.
+  def three_inputs
+    start do
+      state a: "", b: "", c: "", open: true
+      on(:f1) { focus :nope }
+      on(:f2) { state.open = false }
+      on(:f3) do
+        focus :nope
+        focus :gone
+      end
+      view do
+        input :a
+        input :b
+        input :c if state.open
+      end
+    end
+  end
+
+  test "a focus on a name that isn't in the view leaves the focus where it was" do
+    screen = three_inputs.press(:tab, :f1, "x", :f3, "y")
+    assert_equal ["", "xy", ""], [screen.state.a, screen.state.b, screen.state.c]
+  end
+
+  test "the focus before an old request is forgotten" do
+    screen = three_inputs.press(:tab, :f1, :tab, :f2, "x")
+    assert_equal "x", screen.state.a
+  end
+
+  test "a symbol block given to post calls that method of the app" do
+    screen = start { view { label "" } }
+    screen.app.post(&:quit)
+    assert_false screen.deliver.running?
+  end
+
+  test "a symbol block given to on calls that method of the app" do
+    screen = start do
+      state n: 0
+      def bump = state.n += 1
+      on("a", :paste, &:bump)
+      on(&:bump)
+      view { label state.n }
+    end
+    screen.press("a")
+    screen.paste("x")
+    screen.press("z")
+    assert_equal 3, screen.state.n
+  end
+
+  test "a method block still gets the key, with no change" do
+    screen = start do
+      state got: []
+      def initialize
+        super
+        @sink = []
+      end
+      def note(key) = state.got << key
+      on("a") { |key| [key].each(&method(:note)) }
+      view { label "" }
+    end
+    assert_equal ["a"], screen.press("a").state.got
+  end
+
+  test "a symbol block given to every calls that method of the app" do
+    screen = start do
+      state n: 0
+      def tick = state.n += 1
+      every(1, &:tick)
+      view { label state.n }
+    end
+    assert_equal 2, screen.advance(2).state.n
+  end
+
+  test "a symbol block given to view calls that method of the app" do
+    screen = start do
+      def draw = label("drawn")
+      view(&:draw)
+    end
+    assert_equal "drawn", screen.to_s.strip
+  end
 end

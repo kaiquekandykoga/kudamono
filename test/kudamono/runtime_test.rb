@@ -639,4 +639,61 @@ class RuntimeTest < AppTestCase
     assert_false screen.running?
     assert_equal before, runs
   end
+
+  test "an app that quit can be run again, keeping its state" do
+    app = Kudamono.app do
+      state seen: ""
+      on("q") { quit }
+      on { |key| state.seen += key }
+      view { label state.seen }
+    end.new
+    run_instance(app, FakeTerminal.new([0, "aq"]))
+    app.post { state.seen += "dropped" }
+    terminal = FakeTerminal.new([0, "bq"])
+    run_instance(app, terminal)
+    assert_equal "ab", app.state.seen
+    assert_equal 1, terminal.timeouts.size
+  end
+
+  test "posts queued before a quit are dropped by the next run, and later ones run" do
+    app = Kudamono.app do
+      state seen: []
+      view { label "x" }
+    end.new
+    app.post { quit }
+    app.post { state.seen << "stale" }
+    run_instance(app, FakeTerminal.new([0, nil]))
+    terminal = FakeTerminal.new([0, posting(app) { state.seen << "fresh" }])
+    run_instance(app, terminal)
+    assert_equal ["fresh"], app.state.seen
+  end
+
+  test "a quit before the first run ends that run, and only that one" do
+    app = Kudamono.app do
+      state seen: ""
+      on { |key| state.seen += key }
+      view { label state.seen }
+    end.new
+    app.quit
+    first = FakeTerminal.new([0, "a"])
+    run_instance(app, first)
+    assert_empty first.timeouts
+    run_instance(app, FakeTerminal.new([0, "b"]))
+    assert_equal "b", app.state.seen
+  end
+
+  test "a run that ended with an error after quit still counts as a run" do
+    app = Kudamono.app do
+      state seen: ""
+      on("x") do
+        quit
+        raise "boom"
+      end
+      on { |key| state.seen += key }
+      view { label state.seen }
+    end.new
+    assert_raise_message("boom") { run_instance(app, FakeTerminal.new([0, "x"])) }
+    run_instance(app, FakeTerminal.new([0, "a"]))
+    assert_equal "a", app.state.seen
+  end
 end

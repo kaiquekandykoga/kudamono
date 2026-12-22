@@ -39,6 +39,7 @@ module Kudamono
 
     def run(terminal)
       parser = Keys.new
+      @context.restart
       terminal.open do
         @context.wake = terminal.method(:wake)
         terminal.title = app.class.title if app.class.title
@@ -48,6 +49,7 @@ module Kudamono
         nil while running? && step(terminal, parser)
       ensure
         @context.wake = nil
+        @context.finish_run
       end
     end
 
@@ -62,7 +64,7 @@ module Kudamono
 
         timer.due += timer.interval
         timer.due = now + timer.interval if timer.due <= now + EPSILON
-        app.instance_exec(&timer.block)
+        @context.run_block(app, timer.block)
       end
       refresh if !due.empty? && running?
       !due.empty?
@@ -74,7 +76,7 @@ module Kudamono
       waiting.times do
         break unless running?
 
-        app.instance_exec(&@context.posts.pop)
+        @context.run_block(app, @context.posts.pop)
       end
       refresh if waiting.positive? && running?
       waiting.positive?
@@ -176,8 +178,12 @@ module Kudamono
     # Rebuilds the widget tree from state, then settles which widget has focus.
     def refresh
       @watcher.run
+      # The first build always happens, as painting needs a tree.
+      return unless running? || !@root
+
       build
       focus = resolve_focus
+      @context.settle_focus
       if focus != @context.focus
         @context.focus = focus
         build # so that `focused?` was right while building
@@ -189,12 +195,13 @@ module Kudamono
     end
 
     def build
-      @root = @context.build(Widgets::Vertical.new) { app.instance_exec(&@view) }
+      @root = @context.build(Widgets::Vertical.new) { @context.run_block(app, @view) }
       @focusables = @root.focusables
     end
 
     # Keeps the focus if it can be used. If not, goes back to the widget most
-    # recently covered that is uncovered again, or else to the first one.
+    # recently covered that is uncovered again, then to where it was before a
+    # request that can't be met, or else to the first one.
     def resolve_focus
       return if @context.blurred
 
@@ -218,7 +225,11 @@ module Kudamono
     end
 
     def recall(reachable)
-      @context.covered.reverse_each.find { |key| reachable.include?(key) } || reachable.first
+      covered = @context.covered.reverse_each.find { |key| reachable.include?(key) }
+      return covered if covered
+
+      previous = @context.previous_focus
+      reachable.include?(previous) ? previous : reachable.first
     end
 
     def dispatch(key)
@@ -226,20 +237,20 @@ module Kudamono
       return dispatch_paste(key.text) if key.is_a?(Keys::Paste)
 
       if (binding = @bindings[key])
-        app.instance_exec(key, &binding)
+        @context.run_block(app, binding, key)
       elsif %i[tab shift_tab].include?(key) && !@focusables.empty?
         cycle_focus(key == :tab ? 1 : -1)
       elsif key == :ctrl_c
         app.quit
       elsif @catch_all
-        app.instance_exec(key, &@catch_all)
+        @context.run_block(app, @catch_all, key)
       end
     end
 
     # A paste is not a key, so it has no defaults and no catch-all.
     def dispatch_paste(text)
       binding = @bindings[:paste]
-      app.instance_exec(text, &binding) if binding
+      @context.run_block(app, binding, text) if binding
     end
 
     def cycle_focus(step)

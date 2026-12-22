@@ -32,4 +32,10 @@ class StyleTest < Test::Unit::TestCase
     assert_equal S.new(fg: :red, bg: :blue, bold: true), merged
     assert_equal S.new(dim: true), S.new.merge(dim: true)
   end
+
+  test "false means no colour, like nil" do
+    assert_equal Kudamono::Style.new, Kudamono::Style.new(fg: false, bg: false)
+    assert_nil Kudamono::Style.new(fg: false).fg
+    assert_nil Kudamono::Style.new(bg: false).bg
+  end
 end

@@ -212,4 +212,53 @@ class WidthTest < Test::Unit::TestCase
     assert_equal "abcdef", W.clean("\e7a\e8b\e=c\e>d\eMe\ecf")
     assert_equal "ab", W.clean("a\e0\eO\eQ\eW\eY\eZ\e\\\e`\e~b")
   end
+
+  test "clean removes whole sequences in their 8-bit form" do
+    assert_equal "red.x", W.clean("\u009B31mred\u009Dtitle\u009C.\u0090q\u009Cx")
+    assert_equal "abcde", W.clean("a\u009D0;t\ab\u009D0;t\e\\c\u0098s\u009Cd\u009Ep\u009C\u009Fa\e\\e")
+    assert_equal "ab", W.clean("a\e]0;t\u009C\ePq\u009Cb")
+  end
+
+  test "clean drops only the control character of an unfinished 8-bit sequence" do
+    assert_equal "1\nm", W.clean("\u009B1\nm")
+    assert_equal "a\nb", W.clean("\u009Da\nb\u009C")
+    assert_equal "ab", W.clean("\u0090a\u009D\u009Cb")
+    assert_equal "qx", W.clean("\u0090q\ax")
+  end
+
+  test "clean stays quick on unfinished 8-bit sequences" do
+    ["\u009B", "\u009D", "\u0090", "\u0098", "\u009E", "\u009F", "\u009D\u0090", "\u009B1;"].each do |start|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      W.clean(start * 50_000)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2, start.dump
+    end
+  end
+
+  test "line and paragraph separators break lines" do
+    assert_equal "one\ntwo\nthree", W.clean("one\u2028two\u2029three")
+    assert_equal ["one", "two"], W.wrap("one\u2028two", 9)
+  end
+
+  test "trigrams, hexagrams and counting rods are wide" do
+    [0x2630..0x2637, 0x268A..0x268F, 0x4DC0..0x4DFF, 0x1D300..0x1D356, 0x1D360..0x1D376].each do |range|
+      range.each { |code| assert_equal 2, W.of(code.chr(Encoding::UTF_8)), code.to_s(16) }
+    end
+    ["\u262F", "\u2638", "\u2689", "\u2690", "\u{1D357}", "\u{1D377}"].each { |char| assert_equal 1, W.of(char) }
+  end
+
+  test "the later Tangut blocks are wide" do
+    [0x18D00..0x18D1E, 0x18D80..0x18DF2].each do |range|
+      range.each { |code| assert_equal 2, W.of(code.chr(Encoding::UTF_8)), code.to_s(16) }
+    end
+    ["\u{18D1F}", "\u{18D7F}", "\u{18DF3}"].each { |char| assert_equal 1, W.of(char) }
+  end
+
+  test "format characters that are drawn take a column, and the other ones none" do
+    visible = [*0x0600..0x0605, 0x06DD, 0x070F, 0x0890, 0x0891, 0x08E2, 0x110BD, 0x110CD]
+    visible.each { |code| assert_equal 1, W.of(code.chr(Encoding::UTF_8)), code.to_s(16) }
+    ["\u061C", "\u00AD", "\u200B", "\u{110C2}"].each { |char| assert_equal 0, W.of(char), char.dump }
+    canvas = Kudamono::Canvas.new(3, 1)
+    canvas.write(0, 0, "a\u06DDb")
+    assert_include canvas.to_s, "a\u06DDb"
+  end
 end

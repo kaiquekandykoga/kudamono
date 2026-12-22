@@ -217,4 +217,68 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [:esc, :alt_a], feed("\e\ea")
     assert_equal [:esc], feed("\e\e[99~")
   end
+
+  test "the final byte of an overlong sequence goes with it" do
+    assert_equal ["z"], feed("\e[#{"1;" * 20}mz")
+    assert_equal ["z"], feed("\e[#{"1;" * 20}\rz").last(1)
+  end
+
+  test "an escape before a Linux console function key is ignored" do
+    assert_equal %i[f1 f5], feed("\e\e[[A\e\e[[E")
+  end
+
+  test "rxvt shifted arrows are arrows" do
+    assert_equal %i[up down right left up left], feed("\e[a\e[b\e[c\e[d\e\e[a\e\e[d")
+  end
+
+  test "rxvt control arrows are arrows" do
+    assert_equal %i[up down right left up left], feed("\eOa\eOb\eOc\eOd\e\eOa\e\eOd")
+  end
+
+  test "rxvt modified editing keys end in a dollar, caret or at sign" do
+    assert_equal [:delete, "a", "b"], feed("\e[3$ab")
+    assert_equal %i[delete home insert delete], feed("\e[3^\e[7@\e[2$\e\e[3$")
+  end
+
+  test "a dollar after anything but one known number is part of a longer sequence" do
+    assert_equal ["a"], feed("\e[?2026;2$y\e[4;2$y\e[99$y\e[3;5^\e[99@a")
+  end
+
+  test "xterm modifyOtherKeys sequences are the keys they stand for" do
+    assert_equal [:enter, :tab, :esc, :backspace, :backspace, " "],
+                 feed([13, 9, 27, 127, 8, 32].map { |code| "\e[27;5;#{code}~" }.join)
+    assert_equal %i[alt_enter shift_tab], feed("\e[27;2;13~\e[27;3;13~\e[27;2;9~").last(2)
+    assert_equal %i[alt_tab esc alt_space alt_backspace], feed("\e[27;3;9~\e[27;3;27~\e[27;3;32~\e[27;3;127~")
+    assert_equal ["a"], feed("\e[27;5;99~\e[27;5~\e[27~a")
+  end
+
+  test "CSI u sequences are the keys they stand for" do
+    assert_equal [:enter, :tab, :backspace, " ", :shift_tab], feed("\e[13;2u\e[9;5u\e[127;5u\e[32;2u\e[9;2u")
+    assert_equal %i[enter esc alt_enter], feed("\e[13u\e[27u\e[13;3u")
+    assert_equal ["a"], feed("\e[99;5u\e[u\e[?1u\e[13;2:3u\e[13;2;1ua")
+  end
+
+  test "a whole OSC, DCS, SOS, PM or APC string from the terminal is dropped" do
+    ["\e]11;rgb:1e1e/1e1e/1e1e\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eXa\e\\", "\e^a\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
+      assert_equal ["a"], feed("#{reply}a"), reply.inspect
+    end
+  end
+
+  test "an unfinished or broken string is keys at once" do
+    assert_equal [:"alt_]"], feed("\e]")
+    assert_equal %i[alt_P], feed("\eP")
+    assert_equal [:"alt_]", "1", "1"], feed("\e]11")
+    assert_equal [:alt_P, "a", :enter, :"alt_\\"], feed("\ePa\r\e\\")
+    assert_equal [:alt_P, "a", :ctrl_g], feed("\ePa\a")
+    assert_equal [:alt__, :up, :"alt_\\"], feed("\e_\e[A\e\\")
+  end
+
+  test "the numeric keypad in application mode types its characters" do
+    assert_equal %w[0 1 2 3 4 5 6 7 8 9], feed(("p".."y").map { |final| "\eO#{final}" }.join)
+    assert_equal ["*", "+", ",", "-", ".", "/", "="], feed("\eOj\eOk\eOl\eOm\eOn\eOo\eOX")
+  end
+
+  test "modifiers before a keypad final give no character" do
+    assert_equal [:alt_O, "2", "p"], feed("\eO2p")
+  end
 end

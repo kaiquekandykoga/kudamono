@@ -22,7 +22,7 @@ module Kudamono
         raise Error, "Kudamono needs an interactive terminal; stdin and stdout must be a TTY"
       end
 
-      @input.raw do
+      in_raw_mode do
         @wakes, @waker = IO.pipe
         write(ENTER)
         yield
@@ -35,6 +35,8 @@ module Kudamono
     def size
       rows, columns = @output.winsize
       columns.positive? && rows.positive? ? [columns, rows] : FALLBACK_SIZE
+    rescue Errno::EIO
+      FALLBACK_SIZE # The terminal is gone, which the next `read` reports.
     end
 
     # Bytes that arrived, :wake if only `wake` was called, nil after `timeout`
@@ -57,9 +59,12 @@ module Kudamono
       # Closed since it was read, so there is no wait left to end.
     end
 
+    # A terminal that is gone is not an error here: the next `read` reports the end.
     def write(data)
       @output.write(data)
       @output.flush
+    rescue Errno::EIO
+      nil
     end
 
     def title=(title)
@@ -67,6 +72,22 @@ module Kudamono
     end
 
     private
+
+    # Linux cannot leave raw mode on a terminal that is gone. Only that failure is
+    # ignored: errors of the block, and from entering raw mode, still raise.
+    def in_raw_mode
+      finished = false
+      result = nil
+      @input.raw do
+        result = yield
+        finished = true
+      end
+      result
+    rescue Errno::EIO
+      raise unless finished
+
+      result
+    end
 
     def close_pipe
       [@waker, @wakes].each { |io| io&.close }
@@ -79,12 +100,9 @@ module Kudamono
       true
     end
 
-    def read_input
-      bytes = @input.read_nonblock(4096, exception: false)
-      return :eof if bytes.nil?
-
-      bytes unless bytes == :wait_readable
-    end
+    # Only called when there is input, so it does not wait. read_nonblock would leave
+    # O_NONBLOCK set on the open file that the shell and later programs go on to read.
+    def read_input = @input.readpartial(4096)
 
     def restore
       write(LEAVE)

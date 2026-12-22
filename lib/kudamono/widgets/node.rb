@@ -13,9 +13,9 @@ module Kudamono
         raise ArgumentError, "unknown option #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
 
         # A computed size can come out negative, which would pull siblings backwards.
-        @width = width && [width, 0].max
-        @height = height && [height, 0].max
-        @grow = grow
+        @width = width && cells(width)
+        @height = height && cells(height)
+        @grow = grow || 0
         @style = Style.new(**style)
       end
 
@@ -36,6 +36,11 @@ module Kudamono
       def focusables = []
 
       private
+
+      def cells(size)
+        size = [size, 0].max
+        size.finite? ? size.floor : size
+      end
 
       def content_width(_max) = 0
       def content_height(_width) = 0

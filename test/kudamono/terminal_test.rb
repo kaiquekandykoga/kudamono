@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "fcntl"
 require "io/console"
 require "io/wait"
 require "pty"
@@ -155,5 +156,55 @@ class TerminalTest < Test::Unit::TestCase
   test "bracketed paste is turned off after an exception" do
     assert_raise(RuntimeError) { @terminal.open { raise "boom" } }
     assert_include received, "\e[?2004l"
+  end
+
+  # The flag belongs to the open file, which the shell and later programs share.
+  test "reading does not leave the input non-blocking" do
+    @terminal.open do
+      @master << "a"
+      assert_equal "a", @terminal.read(5)
+      assert_equal 0, @slave.fcntl(Fcntl::F_GETFL) & File::NONBLOCK
+    end
+  end
+
+  test "writing to a terminal that is gone does nothing" do
+    @master.close
+    assert_nothing_raised { @terminal.write("x") }
+    assert_nothing_raised { @terminal.title = "x" }
+  end
+
+  test "writing reports any other error" do
+    output = Object.new
+    output.define_singleton_method(:write) { |_| raise Errno::EPIPE }
+    terminal = Kudamono::Terminal.new(input: StringIO.new, output: output)
+    assert_raise(Errno::EPIPE) { terminal.write("x") }
+  end
+
+  # Linux refuses every ioctl on a hung-up terminal, which macOS does not, so it is faked.
+  def hung_up(raw: ->(block) { block.call })
+    io = Object.new
+    io.define_singleton_method(:tty?) { true }
+    io.define_singleton_method(:winsize) { raise Errno::EIO }
+    io.define_singleton_method(:raw) { |&block| raw.call(block) }
+    io.define_singleton_method(:write) { |_| raise Errno::EIO }
+    io.define_singleton_method(:flush) { nil }
+    Kudamono::Terminal.new(input: io, output: io)
+  end
+
+  test "a terminal that is gone has the fallback size" do
+    assert_equal [80, 24], hung_up.size
+  end
+
+  test "open ends quietly when raw mode cannot be left on a terminal that is gone" do
+    raw = lambda do |block|
+      block.call
+      raise Errno::EIO
+    end
+    assert_equal :done, hung_up(raw: raw).open { :done }
+  end
+
+  test "open still reports an error of its block, and one from entering raw mode" do
+    assert_raise(Errno::EIO) { hung_up.open { raise Errno::EIO } }
+    assert_raise(Errno::EIO) { hung_up(raw: ->(_) { raise Errno::EIO }).open { flunk } }
   end
 end

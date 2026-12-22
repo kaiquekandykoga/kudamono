@@ -107,4 +107,9 @@ class GridTest < WidgetTestCase
     assert_equal ["key one two", "    three", "    four"], lines(node, 12, 3)
     assert_equal 3, node.natural_height(12)
   end
+
+  test "rows are limited to the room left, so a vertical inside scrolls" do
+    inner = tree(W::Vertical.new(scroll_to: 9), *(0..9).map { |i| label("i#{i}") })
+    assert_equal %w[i8 i9], lines(tree(W::Grid.new(columns: 1), inner), 2, 2)
+  end
 end

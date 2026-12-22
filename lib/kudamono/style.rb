@@ -4,6 +4,8 @@ module Kudamono
   # Immutable text appearance. `to_s` is the escape sequence that selects it.
   Style = Data.define(:fg, :bg, :bold, :dim, :italic, :underline, :reverse) do
     def initialize(fg: nil, bg: nil, bold: false, dim: false, italic: false, underline: false, reverse: false)
+      fg ||= nil
+      bg ||= nil
       [fg, bg].each { |colour| Style.check!(colour) }
       super
     end

@@ -57,6 +57,10 @@ module Kudamono
         limit(sizes(@columns, column_naturals(total), total, @column_gap), total, @column_gap)
       end
 
+      def row_heights(widths, total)
+        limit(sizes(row_kinds, row_naturals(widths), total, @row_gap), total, @row_gap)
+      end
+
       def row_naturals(widths)
         Array.new(row_kinds.size) do |row|
           cells = children[row * widths.size, widths.size] || []
@@ -83,7 +87,7 @@ module Kudamono
 
       def draw_children(canvas, rect)
         widths = column_widths(rect.width)
-        heights = sizes(row_kinds, row_naturals(widths), rect.height, @row_gap)
+        heights = row_heights(widths, rect.height)
         tops = offsets(rect.y, heights, @row_gap)
         lefts = offsets(rect.x, widths, @column_gap)
         children.each_with_index do |child, index|

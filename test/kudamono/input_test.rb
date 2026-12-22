@@ -215,6 +215,30 @@ class InputTest < WidgetTestCase
     assert_equal "**[ ]", shown(mask: "\u200B*")
     assert_equal "ab[ ]", shown(mask: false)
   end
+
+  test "a key that changes nothing leaves the state alone, but is consumed" do
+    [nil, 42].each do |value|
+      @state.draft = value
+      @memory.clear
+      [:delete, :end, paste(""), :home, :backspace, :ctrl_u, :ctrl_w].each do |key|
+        assert_true press(key), key.inspect
+        assert_same value, @state.draft, key.inspect
+      end
+    end
+  end
+
+  test "the cursor still moves when an edit changes nothing" do
+    @state.draft = "ab"
+    press(:home, paste(""), "x")
+    assert_equal "xab", @state.draft
+  end
+
+  test "typed text is cleaned like pasted text" do
+    press("a", "\u2028", "b")
+    assert_not_include @state.draft, "\u2028"
+    press("\n")
+    assert_not_include @state.draft, "\n"
+  end
 end
 
 class InputCursorTest < AppTestCase
@@ -392,5 +416,15 @@ class InputCursorTest < AppTestCase
       assert_equal "#{text}!", start(app).press(:home, :f1, :f1, "!").state.draft, text
       assert_equal "#{text.reverse}!", start(app).press(:home, :f2, "!").state.draft, text
     end
+  end
+
+  test "a symbol block given to input calls that method of the app on enter" do
+    screen = start do
+      state typed: "", sent: nil
+      def send_it = state.sent = state.typed
+      view { input :typed, &:send_it }
+    end
+    screen.type("hi")
+    assert_equal "hi", screen.press(:enter).state.sent
   end
 end

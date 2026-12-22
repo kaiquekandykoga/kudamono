@@ -67,4 +67,12 @@ class AnsiTest < Test::Unit::TestCase
       assert_equal Kudamono::Width.clean(text), parse(text).map(&:first).join
     end
   end
+
+  test "text is what clean gives with 8-bit sequences too" do
+    ["\u009B31mred\u009B0m.", "a\u009D0;t\u009Cb", "\u0090q\u009Cx", "\u009B1", "\u009Da\nb", "\u009C",
+     "\e[31ma\u009B32mb"].each do |value|
+      assert_equal Kudamono::Width.clean(value), parse(value).map(&:first).join, value.inspect
+    end
+    assert_equal "red.", parse("\u009B31mred\u009B0m.").map(&:first).join
+  end
 end
