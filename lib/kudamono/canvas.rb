@@ -62,6 +62,17 @@ module Kudamono
       write_clusters(x, y, text, style)
     end
 
+    # Blanks what is inside `rect` and the clip, backgrounds included.
+    def clear(rect)
+      area = @clip.intersect(rect)
+      return if area.width.zero? || area.height.zero?
+
+      @rows[area.y, area.height].each do |row|
+        blank_cut_edges(row, area.x, area.x + area.width)
+        row.fill(BLANK, area.x, area.width)
+      end
+    end
+
     def clip(rect)
       previous = @clip
       @clip = previous.intersect(rect)
@@ -175,6 +186,12 @@ module Kudamono
       # Text without a background of its own keeps the one already painted.
       style = style.with(bg: row[x].style.bg) if style.bg.nil? && row[x].style.bg
       row[x] = Cell.new(char, style)
+    end
+
+    # The half left outside of a wide character cut at either edge becomes a space.
+    def blank_cut_edges(row, left, right)
+      row[left - 1] = row[left - 1].with(char: " ") if row[left].char.empty?
+      row[right] = row[right].with(char: " ") if right < width && row[right].char.empty?
     end
 
     def blank_partner(row, x, continuation:)

@@ -240,5 +240,38 @@ class CanvasTest < Test::Unit::TestCase
       assert_equal narrow.join, c.to_s
     end
   end
-end
 
+  test "clear blanks the rect, backgrounds included" do
+    c = canvas(4, 2)
+    2.times { |y| c.write(0, y, "abcd", Kudamono::Style.new(bg: :red)) }
+    c.clear(Rect.new(1, 0, 2, 1))
+    assert_equal "a  d\nabcd", c.to_s
+    assert_include c.diff(nil), "a\e[0m  \e[0;41md"
+  end
+
+  test "clear turns the outer half of a cut wide character into a space of the same style" do
+    c = canvas(6, 1)
+    red = Kudamono::Style.new(bg: :red)
+    c.write(0, 0, "日本語", red)
+    c.clear(Rect.new(1, 0, 4, 1))
+    assert_equal "", c.to_s
+    assert_include c.diff(nil), "\e[0;41m \e[0m    \e[0;41m "
+  end
+
+  test "clear stays inside the clip, and repairs what the clip cuts" do
+    c = canvas(6, 2)
+    c.write(0, 0, "日本語")
+    c.write(0, 1, "abcdef")
+    c.clip(Rect.new(3, 0, 2, 1)) { c.clear(Rect.new(0, 0, 9, 9)) }
+    assert_equal "日\nabcdef", c.to_s
+  end
+
+  test "clearing an empty or fully clipped rect does nothing" do
+    c = canvas(4, 1)
+    c.write(0, 0, "日本")
+    [Rect.new(1, 0, 0, 1), Rect.new(1, 0, 1, 0), Rect.new(9, 9, 2, 2), Rect.new(-5, 0, 2, 1)].each { |r| c.clear(r) }
+    c.clip(Rect.new(0, 0, 0, 0)) { c.clear(Rect.new(0, 0, 4, 1)) }
+    assert_equal "日本", c.to_s
+    assert_nothing_raised { Kudamono::Canvas.new(0, 0).clear(Rect.new(0, 0, 3, 3)) }
+  end
+end

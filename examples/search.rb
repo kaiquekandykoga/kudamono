@@ -1,0 +1,43 @@
+# frozen_string_literal: true
+
+require_relative "../lib/kudamono"
+
+Search = Kudamono.app do
+  title "Search"
+  fruits = %w[Apple Apricot Banana Blueberry Cherry Grape Lemon Mango Orange Peach Pear Plum].freeze
+  state query: "", found: fruits, selected: 0, picked: nil
+
+  on(change: :query) do |query|
+    state.found = fruits.grep(/#{Regexp.escape(query)}/i)
+    state.selected = 0
+  end
+  on(:up) { choose state.selected - 1 }
+  on(:down) { choose state.selected + 1 }
+  on(:esc) { state.picked ? state.picked = nil : quit }
+
+  def choose(index)
+    state.selected = index.clamp(0, [state.found.size - 1, 0].max) unless state.picked
+  end
+
+  view do
+    overlay grow: 1 do
+      vertical title: "Search", border: :round, fg: :cyan, grow: 1 do
+        input(:query, placeholder: "Type a fruit") { state.picked = state.found[state.selected] }
+        vertical grow: 1, scroll_to: state.selected do
+          state.found.each_with_index do |fruit, index|
+            label fruit, wrap: false, reverse: index == state.selected
+          end
+        end
+      end
+      if state.picked
+        vertical title: "Picked", padding: 1, gap: 1 do
+          label "You picked #{state.picked}."
+          button("OK") { state.picked = nil }
+        end
+      end
+    end
+    label "up/down: select  enter: pick  esc: close or quit", dim: true
+  end
+end
+
+Search.run if $PROGRAM_NAME == __FILE__

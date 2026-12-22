@@ -570,4 +570,58 @@ class RuntimeTest < AppTestCase
     run_app(terminal) { view { label "" } }
     assert_equal [Kudamono::Runtime::IDLE] * 4, terminal.timeouts
   end
+
+  test "callbacks run after the keys, the posts and the timers, before the view is built" do
+    app = Kudamono.app do
+      state n: 0, log: []
+      every(1) { state.n += 1 }
+      on("k") { state.n += 1 }
+      on(change: :n) { |n| state.log << n }
+      view do
+        state.log << :view
+        label state.log.grep(Integer).join
+      end
+    end.new
+    app.post { state.n += 1 }
+    terminal = FakeTerminal.new([1, "k"])
+    run_instance(app, terminal)
+    assert_equal [:view, 1, :view, 2, :view, 3, :view], app.state.log
+    assert_include terminal.output.last, "3"
+  end
+
+  test "posts made before run trigger callbacks, state set before it does not" do
+    app = Kudamono.app do
+      state n: 0, log: []
+      on(change: :n) { |n, before| state.log << [before, n] }
+      view { label "" }
+    end.new
+    app.state.n = 1
+    app.post { state.n = 2 }
+    run_instance(app, FakeTerminal.new([0, nil]))
+    assert_equal [[1, 2]], app.state.log
+  end
+
+  test "an undeclared name in on(change:) raises before the terminal is touched" do
+    terminal = FakeTerminal.new
+    assert_raise(NoMethodError) do
+      run_app(terminal) do
+        on(change: :nope) { nil }
+        view { label "" }
+      end
+    end
+    assert_nil terminal.state
+  end
+
+  test "an error in a callback leaves the terminal restored" do
+    terminal = FakeTerminal.new([0, "a"])
+    assert_raise_message("boom") do
+      run_app(terminal) do
+        state a: 0
+        on(change: :a) { raise "boom" }
+        on("a") { state.a = 1 }
+        view { label "" }
+      end
+    end
+    assert_equal :restored, terminal.state
+  end
 end

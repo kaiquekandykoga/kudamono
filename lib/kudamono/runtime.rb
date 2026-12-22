@@ -3,6 +3,7 @@
 require_relative "canvas"
 require_relative "error"
 require_relative "keys"
+require_relative "watcher"
 
 module Kudamono
   # Drives one app: builds the view, dispatches keys and renders.
@@ -28,6 +29,7 @@ module Kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
       @bindings = app.class.bindings
       @catch_all = app.class.catch_all
+      @watcher = Watcher.new(app, app.class.watchers)
       @screen = nil
       @clock = clock
       @timers = app.class.timers.map { |t| Schedule.new(t.interval, t.block, clock.call + t.interval) }
@@ -173,6 +175,7 @@ module Kudamono
 
     # Rebuilds the widget tree from state, then settles which widget has focus.
     def refresh
+      @watcher.run
       build
       focus = resolve_focus
       if focus != @context.focus
@@ -184,15 +187,35 @@ module Kudamono
 
     def build
       @root = @context.build(Widgets::Vertical.new) { app.instance_exec(&@view) }
-      @focusables = []
-      @root.each { |widget| @focusables << widget if widget.is_a?(Widgets::Focusable) }
+      @focusables = @root.focusables
     end
 
+    # Keeps the focus if it can be used. If not, goes back to the widget most
+    # recently covered that is uncovered again, or else to the first one.
     def resolve_focus
       return if @context.blurred
 
-      keys = @focusables.map(&:key)
-      keys.include?(@context.focus) ? @context.focus : keys.first
+      reachable = @focusables.map(&:key)
+      remember_covered(reachable)
+      current = @context.focus
+      focus = reachable.include?(current) ? current : recall(reachable)
+      @context.covered.reject! { |key| reachable.include?(key) }
+      focus
+    end
+
+    def remember_covered(reachable)
+      present = @root.enum_for(:each).grep(Widgets::Focusable).map(&:key)
+      covered = @context.covered
+      covered.select! { |key| present.include?(key) }
+      current = @context.focus
+      return unless present.include?(current) && !reachable.include?(current)
+
+      covered.delete(current)
+      covered << current
+    end
+
+    def recall(reachable)
+      @context.covered.reverse_each.find { |key| reachable.include?(key) } || reachable.first
     end
 
     def dispatch(key)

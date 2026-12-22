@@ -33,6 +33,8 @@ module Kudamono
         children.each { |child| child.each(&block) }
       end
 
+      def focusables = children.flat_map(&:focusables)
+
       private
 
       def frame = @inset * 2

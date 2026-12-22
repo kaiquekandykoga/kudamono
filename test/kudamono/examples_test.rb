@@ -6,6 +6,7 @@ require_relative "../../examples/todo"
 require_relative "../../examples/dashboard"
 require_relative "../../examples/signup"
 require_relative "../../examples/output"
+require_relative "../../examples/search"
 
 class ExamplesTest < AppTestCase
   test "counter counts up and down and quits" do
@@ -181,5 +182,46 @@ class ExamplesTest < AppTestCase
     screen.app.post { state.lines << "a" << "b" << "c" }
     screen.deliver
     assert_match(/│a +│\n│b +│\n│c +│/, screen.to_s)
+  end
+
+  test "search filters the fruit as you type and selects with up and down" do
+    screen = start(Search, width: 60, height: 20)
+    assert_include screen.to_s, "Banana"
+    screen.press(:down, :down)
+    assert_equal 2, screen.state.selected
+    screen.type("ap")
+    assert_equal ["Apple", "Apricot", "Grape"], screen.state.found
+    assert_equal 0, screen.state.selected
+    assert_not_include screen.to_s, "Banana"
+    screen.press(*[:down] * 9)
+    assert_equal 2, screen.state.selected
+    screen.press(:up, :up, :up)
+    assert_equal 0, screen.state.selected
+  end
+
+  test "search says which fruit was picked, and typing goes back to the query after" do
+    screen = start(Search, width: 60, height: 20)
+    screen.press(:down, :enter)
+    assert_include screen.to_s, "You picked Apricot."
+    assert_false screen.app.focused?(:query)
+    screen.press(:down, :up, :up)
+    assert_equal 1, screen.state.selected
+    screen.press(:enter)
+    assert_not_include screen.to_s, "You picked"
+    screen.type("kiwi")
+    assert_equal "kiwi", screen.state.query
+    screen.press(:enter)
+    assert_nil screen.state.picked
+  end
+
+  test "search closes the dialog with esc, and quits with a second one" do
+    screen = start(Search, width: 60, height: 20)
+    screen.press(:enter, :esc)
+    assert_nil screen.state.picked
+    assert_true screen.running?
+    screen.type("pl")
+    assert_equal "pl", screen.state.query
+    screen.press(:esc)
+    assert_false screen.running?
   end
 end

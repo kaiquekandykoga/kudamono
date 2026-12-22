@@ -3,8 +3,18 @@
 module Kudamono
   # App data with one accessor per declared name, so typos raise.
   class State
+    # A copy that changing the value in place leaves alone.
+    def self.copy(value)
+      case value
+      when Array then value.map { |item| copy(item) }
+      when Hash then value.dup.transform_values! { |item| copy(item) }
+      when String then value.dup
+      else value
+      end
+    end
+
     def initialize(defaults)
-      @values = defaults.to_h { |name, value| [name.to_sym, copy(value)] }
+      @values = defaults.to_h { |name, value| [name.to_sym, State.copy(value)] }
       @values.each_key do |name|
         define_singleton_method(name) { @values[name] }
         define_singleton_method(:"#{name}=") { |value| @values[name] = value }
@@ -27,15 +37,6 @@ module Kudamono
       return if @values.key?(name.to_sym)
 
       raise NoMethodError.new("undeclared state #{name.inspect}", name.to_sym)
-    end
-
-    def copy(value)
-      case value
-      when Array then value.map { |item| copy(item) }
-      when Hash then value.dup.transform_values! { |item| copy(item) }
-      when String then value.dup
-      else value
-      end
     end
   end
 end
