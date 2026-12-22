@@ -169,8 +169,8 @@ Printable keys are strings (`"a"`, `"+"`, `" "`). The others are symbols:
 - `:enter`, `:tab`, `:shift_tab`, `:esc`, `:backspace`, `:delete`, `:insert`
 - `:up`, `:down`, `:left`, `:right`, `:home`, `:end`, `:page_up`, `:page_down`
 - `:f1` to `:f12`
-- `:ctrl_a` to `:ctrl_z` (Ctrl+I is `:tab`, Ctrl+M is `:enter`, Ctrl+H is
-  `:backspace`), `:ctrl_space`
+- `:ctrl_a` to `:ctrl_z` (Ctrl+I is `:tab`, Ctrl+J is `:enter`, Ctrl+M is
+  `:enter`, Ctrl+H is `:backspace`), `:ctrl_space`
 - `:alt_x` and so on, including `:alt_enter`, `:alt_space`, `:alt_backspace`
 
 Modifiers on arrows and other special keys are ignored.

@@ -41,6 +41,6 @@ class TestingTest < AppTestCase
       view { label "" }
     end
     screen.type("é \n\t")
-    assert_equal ["é", " ", :ctrl_j, :tab], screen.state.keys
+    assert_equal ["é", " ", :enter, :tab], screen.state.keys
   end
 end

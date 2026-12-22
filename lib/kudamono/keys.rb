@@ -5,7 +5,7 @@ module Kudamono
   # characters and a Symbol for everything else.
   class Keys
     CONTROL = {
-      0x00 => :ctrl_space, 0x08 => :backspace, 0x09 => :tab, 0x0D => :enter, 0x7F => :backspace,
+      0x00 => :ctrl_space, 0x08 => :backspace, 0x09 => :tab, 0x0A => :enter, 0x0D => :enter, 0x7F => :backspace,
       0x1C => :ctrl_backslash, 0x1D => :ctrl_right_bracket, 0x1E => :ctrl_caret, 0x1F => :ctrl_underscore
     }.freeze
     # Final bytes shared by CSI (ESC [) and SS3 (ESC O) sequences.
@@ -15,6 +15,8 @@ module Kudamono
     }.freeze
     CSI = FINALS.merge("Z" => :shift_tab).freeze
     SS3 = FINALS.merge("M" => :enter).freeze
+    # The Linux console sends F1 to F5 as ESC [ [ letter.
+    LINUX = { "A" => :f1, "B" => :f2, "C" => :f3, "D" => :f4, "E" => :f5 }.freeze
     # ESC [ number ~
     TILDE = {
       1 => :home, 2 => :insert, 3 => :delete, 4 => :end, 5 => :page_up, 6 => :page_down, 7 => :home,
@@ -70,6 +72,8 @@ module Kudamono
     end
 
     def csi
+      return linux if @buffer.getbyte(2) == "[".ord
+
       params = @buffer.byteslice(2..)[/\A[\x20-\x3F]*/n]
       size = params.bytesize + 2
       return [size, nil] if size > LONGEST_SEQUENCE
@@ -84,6 +88,14 @@ module Kudamono
       return unless params.match?(/\A[\d;]*\z/)
 
       final == "~" ? TILDE[params.to_i] : CSI[final]
+    end
+
+    def linux
+      final = @buffer.byteslice(3, 1)
+      return if final.empty?
+
+      key = LINUX[final]
+      [key ? 4 : 3, key]
     end
 
     def ss3

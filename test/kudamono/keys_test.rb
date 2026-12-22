@@ -12,7 +12,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "control bytes are symbols" do
-    assert_equal %i[enter ctrl_j tab backspace backspace ctrl_a ctrl_d ctrl_z ctrl_space ctrl_backslash],
+    assert_equal %i[enter enter tab backspace backspace ctrl_a ctrl_d ctrl_z ctrl_space ctrl_backslash],
                  feed("\r\n\t\x7F\b\x01\x04\x1A\x00\x1C")
   end
 
@@ -43,6 +43,23 @@ class KeysTest < Test::Unit::TestCase
     assert_equal %i[f1], feed("\e[1;2P")
   end
 
+  test "Linux console function keys" do
+    assert_equal %i[f1 f2 f3 f4 f5], feed("\e[[A\e[[B\e[[C\e[[D\e[[E")
+  end
+
+  test "Linux console function keys split at any byte" do
+    bytes = "\e[[A"
+    (1...bytes.bytesize).each do |at|
+      assert_equal [], feed(bytes.byteslice(0, at))
+      assert_equal [:f1], feed(bytes.byteslice(at..))
+    end
+  end
+
+  test "other bytes after the Linux console prefix are kept" do
+    assert_equal ["z"], feed("\e[[z")
+    assert_equal [:up], feed("\e[[\e[A")
+  end
+
   test "modifiers on special keys are ignored" do
     assert_equal %i[up delete], feed("\e[1;5A\e[3;2~")
   end
@@ -61,6 +78,10 @@ class KeysTest < Test::Unit::TestCase
   test "a broken sequence does not swallow what follows" do
     assert_equal [:enter, :up], feed("\e[1\r\e[A")
     assert_equal ["a"], feed("\e[#{"1" * 100}~a").last(1)
+  end
+
+  test "alt line feed is alt enter" do
+    assert_equal %i[alt_enter], feed("\e\n")
   end
 
   test "alt combinations" do
@@ -85,6 +106,8 @@ class KeysTest < Test::Unit::TestCase
     feed("\eO")
     assert_equal [:alt_O], keys.flush
     feed("\e[1;")
+    assert_equal [], keys.flush
+    feed("\e[[")
     assert_equal [], keys.flush
     assert_equal ["a"], feed("a")
   end

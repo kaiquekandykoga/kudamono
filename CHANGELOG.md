@@ -5,6 +5,15 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- A line feed is now `:enter`, so Ctrl+J can no longer be bound separately from
+  Enter.
+
+### Fixed
+
+- F1 to F5 on the Linux console.
+
 ## [0.1.0]
 
 ### Added
