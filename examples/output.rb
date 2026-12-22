@@ -22,7 +22,7 @@ Output = Kudamono.app do
   def follow(*command)
     input, output, @process = Open3.popen2e(*command, pgroup: true)
     input.close
-    Thread.new do
+    @reader = Thread.new do
       output.each_line(chomp: true) { |line| post { state.lines << line } }
       status = @process.value
       post { state.note = status.exited? ? "exited with #{status.exitstatus}" : "killed by signal #{status.termsig}" }
@@ -31,10 +31,12 @@ Output = Kudamono.app do
     state.note = error.message
   end
 
+  # The reader lives while the command runs or anything holds its output open,
+  # which covers children that outlive the command.
   def stop
-    Process.kill(:TERM, -@process.pid) if @process&.alive?
-  rescue Errno::ESRCH
-    # It ended in the meantime.
+    Process.kill(:TERM, -@process.pid) if @reader&.alive?
+  rescue Errno::ESRCH, Errno::EPERM
+    # The group ended in the meantime; macOS says EPERM if it has only just ended.
   end
 end
 

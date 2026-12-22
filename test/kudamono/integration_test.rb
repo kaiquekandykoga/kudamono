@@ -6,6 +6,7 @@ require "io/wait"
 require "pty"
 require "rbconfig"
 require "shellwords"
+require "tmpdir"
 
 # Runs real apps on a real pseudo terminal.
 class IntegrationTest < Test::Unit::TestCase
@@ -56,6 +57,21 @@ class IntegrationTest < Test::Unit::TestCase
     nil while receive(1)
     assert_match(/(?<![-\w])icanon\b/, @seen)
     assert_match(/(?<![-\w])echo\b/, @seen)
+  end
+
+  def wait_until(seconds = 5)
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
+    until yield
+      flunk "gave up after #{seconds} seconds" if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      sleep 0.02
+    end
+  end
+
+  # `group` is a file holding the id of a process group the test may leave behind.
+  def kill_group(group)
+    Process.kill(:KILL, -Integer(File.read(group))) if File.exist?(group)
+  rescue Errno::ESRCH, Errno::EPERM
+    # Already gone.
   end
 
   test "the counter draws, reacts to keys, quits and restores the terminal" do
@@ -144,6 +160,30 @@ class IntegrationTest < Test::Unit::TestCase
       expect(/\e\[2J.*hello/m)
       writer.write("q")
       assert_restored(status: 0)
+    end
+  end
+
+  test "quitting the output example stops a child that outlived the command" do
+    # The command exits at once; the child keeps its output open until a TERM.
+    command = <<~SH
+      echo $$ >"$1/group"
+      (
+        trap 'echo >"$1/stopped"; exit' TERM
+        while kill -0 $$ 2>/dev/null; do sleep 0.05; done
+        echo orphaned
+        while :; do sleep 0.05; done
+      ) &
+    SH
+    Dir.mktmpdir do |dir|
+      stopped = File.join(dir, "stopped")
+      session(RbConfig.ruby, "-w", "examples/output.rb", "sh", "-c", command, "sh", dir) do |writer|
+        expect(/orphaned/)
+        writer.write("q")
+        assert_restored(status: 0)
+        wait_until { File.exist?(stopped) }
+      end
+    ensure
+      kill_group(File.join(dir, "group")) unless File.exist?(File.join(dir, "stopped"))
     end
   end
 end
