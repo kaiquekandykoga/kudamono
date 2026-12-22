@@ -5,8 +5,16 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.1.0]
+
 ### Added
 
+- App DSL: `title`, `state`, `on`, `every` and `view`.
+- Layouts: `vertical`, `horizontal` and `grid`, with gaps, borders, titles and
+  padding; `vertical` can scroll to a child.
+- Widgets: `label`, `input` and `button`.
+- Focus handling, key parsing, Unicode column widths and differential rendering.
+- `Kudamono::Testing`, a headless driver for app tests.
 - `screen`, with the `width` and `height` of the terminal in cells.
 - `redraw`, to paint every cell again when something else wrote over the screen.
 - `post { }`, to run a block on the app's thread from another thread or a signal
@@ -35,14 +43,3 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - F1 to F5 on the Linux console.
 - An arrow key whose bytes arrive in pieces is no longer read as Escape when a
   timer fires in between.
-
-## [0.1.0]
-
-### Added
-
-- App DSL: `title`, `state`, `on`, `every` and `view`.
-- Layouts: `vertical`, `horizontal` and `grid`, with gaps, borders, titles and
-  padding; `vertical` can scroll to a child.
-- Widgets: `label`, `input` and `button`.
-- Focus handling, key parsing, Unicode column widths and differential rendering.
-- `Kudamono::Testing`, a headless driver for app tests.
