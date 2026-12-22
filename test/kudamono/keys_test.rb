@@ -519,4 +519,128 @@ class KeysTest < Test::Unit::TestCase
       assert_equal [:enter], feed("#{introducer.b}\r".b)
     end
   end
+
+
+  test "a long text event of the kitty protocol is its text" do
+    assert_equal ["こんにちは世界"], feed("\e[0;;12371:12435:12395:12385:12399:19990:30028u")
+    assert_equal [], feed("\e[0;;#{(["97"] * 2000).join(":")}u")
+    assert_equal [], feed("\e[0;;#{(["97"] * 2000).join(":")}")
+    assert_equal ["z"], feed(":97uz")
+  end
+
+  test "a paste between 8-bit markers ends" do
+    ["\x9B".b, "\xC2\x9B".b].each do |introducer|
+      bytes = "#{introducer}200~hi#{introducer}201~a".b
+      assert_equal [paste("hi"), "a"], feed(bytes), introducer.inspect
+      assert_equal [paste("x"), "a"], feed("#{introducer}200~x\e[201~a".b)
+      (1...bytes.bytesize).each do |at|
+        assert_equal [paste("hi"), "a"], feed(bytes.byteslice(0, at)) + feed(bytes.byteslice(at..)), "cut at #{at}"
+      end
+    end
+    assert_equal [paste("ě201~")], feed("\e[200~ě201~\e[201~")
+  end
+
+  test "flush and continues_paste_end? know the 8-bit end marker" do
+    ["\x9B".b, "\xC2\x9B".b].each do |introducer|
+      feed("#{introducer}200~ab#{introducer}20".b)
+      assert_true keys.continues_paste_end?("1~")
+      assert_false keys.continues_paste_end?("x")
+      assert_equal [paste("ab")], keys.flush, introducer.inspect
+    end
+    feed("\x9B200~ab".b)
+    assert_true keys.continues_paste_end?("\x9B201~".b)
+    assert_true keys.continues_paste_end?("\e[201~")
+    keys.flush
+    feed("\e[200~ab")
+    assert_false keys.continues_paste_end?("\x9B".b)
+  end
+
+  def eight_bit_replies
+    [["\x9D", "11;rgb:00/00/00"], ["\x9D", "0;title"], ["\x90", "1+r544e"], ["\x98", "a"], ["\x9E", "a"],
+     ["\x9F", "Gi=1;OK"]].flat_map do |byte, body|
+      [byte.b, "\xC2".b + byte.b].product(["\x9C".b, "\xC2\x9C".b, "\e\\".b]).map do |introducer, terminator|
+        [introducer, body, terminator]
+      end
+    end
+  end
+
+  test "a late reply with 8-bit controls is dropped" do
+    eight_bit_replies.each do |introducer, body, terminator|
+      assert_equal ["a"], feed("#{introducer}#{body}#{terminator}a".b), [introducer, body, terminator].inspect
+    end
+    assert_equal ["a"], feed("\x9D11;x\aa".b)
+  end
+
+  test "a late 8-bit reply split over two reads is dropped whole, and flush drops an unfinished one" do
+    ["\x9D11;rgb:00\x9C", "\xC2\x9D11;rgb:00\xC2\x9C", "\x901+r54\e\\", "\x9FGi=1;OK\x9C"].each do |reply|
+      bytes = reply.b
+      from = bytes.index(/[;+G]/n) + 1
+      (from...bytes.bytesize).each do |at|
+        assert_equal [], feed(bytes.byteslice(0, at)), "#{reply.inspect} cut at #{at}"
+        assert_true keys.pending_escape?
+        assert_equal ["a"], feed(bytes.byteslice(at..) + "a"), "#{reply.inspect} cut at #{at}"
+      end
+      feed(bytes.byteslice(0, from))
+      assert_equal [], keys.flush, reply.inspect
+      assert_equal ["a"], feed("a")
+    end
+  end
+
+  test "a stray 8-bit byte with no reply after it is dropped at once" do
+    ["\x9D", "\x90", "\xC2\x9D", "\x9F"].each do |byte|
+      assert_equal ["a"], feed("#{byte.b}a".b)
+      assert_equal [], feed(byte.b)
+      assert_false keys.pending_escape?
+    end
+    assert_equal ["x"], feed("\x9D11;#{"x" * 4100}".b).last(1)
+  end
+
+  test "an escape before the keypad's enter in application mode is alt enter" do
+    assert_equal %i[alt_enter tab], feed("\e\eOM\e\eOI")
+  end
+
+  test "an SS3 enter with the alt modifier is alt enter" do
+    assert_equal %i[alt_enter alt_enter enter enter], feed("\eO3M\eO1;3M\eO2M\eO5M")
+  end
+
+  test "st's shift home is home" do
+    assert_equal [:home], feed("\e[2J")
+    assert_equal ["a"], feed("\e[3J\e[?2Ja")
+  end
+
+  test "st's control and shift end are end" do
+    assert_equal %i[end end], feed("\e[J\e[K")
+    assert_equal ["a"], feed("\e[1K\e[2La")
+  end
+
+  test "st's shift and control insert are insert" do
+    assert_equal %i[insert insert], feed("\e[4l\e[L")
+    assert_equal ["a"], feed("\e[2l\e[la")
+  end
+
+  test "st's shift and control delete are delete" do
+    assert_equal [:delete], feed("\e[2K")
+    assert_equal [], feed("\e[M")
+    assert_true keys.pending_escape?
+    assert_equal [:delete], keys.flush
+    assert_equal [], feed("\e[M ")
+    assert_equal [], keys.flush
+  end
+
+  test "a character of several code points in one read is one key" do
+    ["👍🏽", "🇧🇷", "❤️", "👨‍👩‍👧"].each { |char| assert_equal [char], feed(char), char }
+    assert_equal ["🇧🇷", "🇧🇷"], feed("🇧🇷🇧🇷")
+    assert_equal ["👍", "🏽"], feed("👍") + feed("🏽")
+  end
+
+  test "a letter and its combining accent in one read are the composed letter" do
+    assert_equal ["é", "a"], feed("e\u0301a")
+    assert_equal ["\uF900"], feed("\uF900")
+  end
+
+  test "long runs of 8-bit introducers or combining marks take little time" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["\x9D".b, "\xC2\x90".b, "\u0301".b].each { |unit| Kudamono::Keys.new.feed(unit * 8000) }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.5
+  end
 end

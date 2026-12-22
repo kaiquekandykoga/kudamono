@@ -568,4 +568,44 @@ class LayoutTest < WidgetTestCase
     column = tree(W::Vertical.new, label("ok"), label("a hidden detail", height: 0))
     assert_equal 2, column.natural_width(40)
   end
+
+  test "a vertical gives a child hidden with width 0 no height" do
+    [label("x", width: 0), W::Vertical.new(border: :single, width: 0)].each do |hidden|
+      vertical = tree(W::Vertical.new, hidden, label("y"))
+      assert_equal ["y", ""], lines(vertical, 3, 2)
+      assert_equal 1, vertical.natural_height(3)
+    end
+  end
+
+  test "a child with width 0 and a height of its own stays a spacer" do
+    vertical = tree(W::Vertical.new, label("x", width: 0, height: 1), label("y"))
+    assert_equal ["", "y"], lines(vertical, 3, 2)
+    assert_equal 2, vertical.natural_height(3)
+  end
+
+  test "a horizontal gives a child hidden with height 0 no width" do
+    horizontal = tree(W::Horizontal.new, label("hidden", height: 0), label("y"))
+    assert_equal ["y"], lines(horizontal, 8, 1)
+    assert_equal 1, horizontal.natural_width(20)
+  end
+
+  test "a child with height 0 and a width of its own stays a spacer" do
+    horizontal = tree(W::Horizontal.new, label("x", height: 0, width: 2), label("y"))
+    assert_equal ["  y"], lines(horizontal, 4, 1)
+    assert_equal 3, horizontal.natural_width(20)
+  end
+
+  test "a hidden child takes no share of the leftover space" do
+    vertical = tree(W::Vertical.new, label("x", width: 0, grow: 1), label("a", grow: 1), label("b"))
+    assert_equal ["a", "", "", "b"], lines(vertical, 1, 4)
+    horizontal = tree(W::Horizontal.new, label("x", height: 0, grow: 1), label("a", grow: 1), label("b"))
+    assert_equal ["a  b"], lines(horizontal, 4, 1)
+  end
+
+  test "a hidden growing child does not inflate the natural size" do
+    vertical = tree(W::Vertical.new, label("x", width: 0, grow: 3), label("a", grow: 1))
+    assert_equal 1, vertical.natural_height(3)
+    horizontal = tree(W::Horizontal.new, label("x", height: 0, grow: 3), label("a", grow: 1))
+    assert_equal 1, horizontal.natural_width(20)
+  end
 end

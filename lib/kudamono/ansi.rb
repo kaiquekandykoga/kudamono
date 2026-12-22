@@ -17,18 +17,33 @@ module Kudamono
              49 => %i[bg] }.freeze
     # 58 is the underline colour, which Style has no member for.
     EXTENDED = { 38 => :fg, 48 => :bg, 58 => nil }.freeze
-    private_constant :SPLIT, :SGR, :NAMED, :SET, :DROP, :EXTENDED
+    # The sequences that save and restore the cursor, and with it the colours.
+    SAVE = /\A(?:\e7|(?:\e\[|\u009B)s)\z/
+    RESTORE = /\A(?:\e8|(?:\e\[|\u009B)u)\z/
+    # The full and the soft reset.
+    RESET = /\A(?:\ec|(?:\e\[|\u009B)!p)\z/
+    private_constant :SPLIT, :SGR, :NAMED, :SET, :DROP, :EXTENDED, :SAVE, :RESTORE, :RESET
 
     module_function
 
     # Runs of `[text, overrides]`, whose texts join to `Width.clean(value)`.
     def parse(value)
-      overrides = {}.freeze
+      overrides = saved = {}.freeze
       Width.decode(value).split(SPLIT, -1).each_slice(2).filter_map do |text, sequence|
         text = Width.printable(text)
         run = [text, overrides] unless text.empty?
-        overrides = apply(overrides, sequence) if sequence
+        overrides, saved = follow(sequence, overrides, saved) if sequence
         run
+      end
+    end
+
+    # The colours in use and the saved ones, after a sequence.
+    def follow(sequence, overrides, saved)
+      case sequence
+      when SAVE then [overrides, overrides]
+      when RESTORE then [saved, saved]
+      when RESET then [{}.freeze, {}.freeze]
+      else [apply(overrides, sequence), saved]
       end
     end
 

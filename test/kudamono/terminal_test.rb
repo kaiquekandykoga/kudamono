@@ -237,4 +237,62 @@ class TerminalTest < Test::Unit::TestCase
       reader.close
     end
   end
+
+  GONE = [Errno::EIO, Errno::ENOTTY, Errno::ENXIO, Errno::EBADF].freeze
+
+  # A raw mode that runs the block and then fails with `error` on the way out.
+  def failing_to_leave(error)
+    lambda do |block|
+      block.call
+    ensure
+      raise error
+    end
+  end
+
+  test "a terminal that was revoked has the fallback size" do
+    GONE.each do |error|
+      io = Object.new
+      io.define_singleton_method(:winsize) { raise error }
+      assert_equal [80, 24], Kudamono::Terminal.new(input: io, output: io).size, error.name
+    end
+  end
+
+  test "open ends quietly whichever way leaving raw mode fails on a gone terminal" do
+    GONE.each do |error|
+      assert_equal :done, hung_up(raw: failing_to_leave(error)).open { :done }, error.name
+    end
+  end
+
+  test "the block's own error comes out when leaving raw mode fails too" do
+    GONE.each do |error|
+      raised = assert_raise(SignalException, error.name) do
+        hung_up(raw: failing_to_leave(error)).open { raise SignalException, "HUP" }
+      end
+      assert_equal "SIGHUP", raised.message
+    end
+  end
+
+  test "reclaim puts the terminal back into raw mode" do
+    @terminal.open do
+      @slave.cooked!
+      assert_true @slave.echo?
+      @terminal.reclaim
+      assert_false @slave.echo?
+    end
+    assert_true @slave.echo?
+  end
+
+  test "reclaim does nothing when the terminal is gone" do
+    GONE.each do |error|
+      io = Object.new
+      io.define_singleton_method(:raw!) { raise error }
+      assert_nothing_raised { Kudamono::Terminal.new(input: io, output: io).reclaim }
+    end
+  end
+
+  test "leaving clears the bottom row first, for terminals without an alternate screen" do
+    @terminal.open { nil }
+    assert_include received, "\e[999;1H\e[K\e[?1049l"
+  end
+
 end

@@ -8,9 +8,12 @@ module Kudamono
     class Node
       attr_reader :width, :height, :grow, :style
 
+      def self.refuse(options)
+        raise ArgumentError, "unknown option #{options.map(&:inspect).join(", ")}" unless options.empty?
+      end
+
       def initialize(width: nil, height: nil, grow: 0, **style)
-        unknown = style.keys - Style.members
-        raise ArgumentError, "unknown option #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+        Node.refuse(style.keys - Style.members)
 
         # A computed size can come out negative, which would pull siblings backwards.
         @width = width && cells(:width, width)
@@ -18,6 +21,9 @@ module Kudamono
         @grow = grow ? number(:grow, grow) : 0
         @style = Style.new(**style)
       end
+
+      # A size of 0 of its own: it is not drawn, and out of reach.
+      def hidden? = width == 0 || height == 0
 
       def natural_width(max) = width || content_width(max)
 
@@ -56,8 +62,9 @@ module Kudamono
 
       def draw(canvas, rect) = fill(canvas, rect)
 
-      # The style the whole area is painted with, if it has to be.
-      def backdrop = (style if style.bg || style.reverse)
+      # The style the whole area is painted with, if it has to be. An underline is
+      # for the text, not for the space around it.
+      def backdrop = (style.with(underline: false) if style.bg || style.reverse)
 
       def fill(canvas, rect)
         look = backdrop or return

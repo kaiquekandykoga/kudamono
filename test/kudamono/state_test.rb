@@ -166,4 +166,14 @@ class StateTest < Test::Unit::TestCase
     assert_equal ["Ada", [1]], [defaults[:student].name, defaults[:student].class]
     assert_equal ["Ada!", [1, 2], 2], [state.student.name, state.student.class, state.student.instance_variables]
   end
+
+
+  test "a name that can be no symbol is an unknown one" do
+    state = Kudamono::State.new(count: 1)
+    [nil, 1].each do |name|
+      assert_raise_message("undeclared state #{name.inspect}") { state[name] }
+      assert_raise_message("undeclared state #{name.inspect}") { state[name] = 2 }
+      assert_raise(NoMethodError) { state[name] }
+    end
+  end
 end

@@ -34,9 +34,11 @@ module Kudamono
         children.each { |child| child.each(&block) }
       end
 
-      def focusables = children.flat_map(&:focusables)
+      def focusables = hidden? ? [] : shown_focusables
 
       private
+
+      def shown_focusables = children.flat_map(&:focusables)
 
       # Cells of gap or padding; none given is none.
       def spacing(name, size) = size ? cells(name, size) : 0
@@ -45,6 +47,12 @@ module Kudamono
 
       # What a child adds to the natural width: none if it is hidden with a height of 0.
       def shown_width(child, max) = child.height == 0 ? 0 : child.natural_width(max)
+
+      # And to the natural height: none if it is hidden with a width of 0.
+      def shown_height(child, width) = child.width == 0 ? 0 : child.natural_height(width)
+
+      # A child that grows, unless it is hidden or has its own size (`own`).
+      def weight(child, own) = child.public_send(own) || child.hidden? ? 0 : child.grow
 
       # A child's own size limits it, but never takes it out of its cell.
       def within(own, cell) = own ? [own, cell].min : cell
@@ -102,7 +110,7 @@ module Kudamono
       # Sizes along the main axis: fixed or natural first, then the leftover
       # goes to the growing children in proportion to their weights.
       def share(total, fixed)
-        growing = children.map { |child| child.public_send(fixed) ? 0 : child.grow }
+        growing = children.map { |child| weight(child, fixed) }
         sizes = children.zip(growing).map do |child, weight|
           child.public_send(fixed) || (weight.positive? ? 0 : yield(child))
         end
@@ -124,10 +132,9 @@ module Kudamono
       end
 
       # The size at which each growing child's share holds all of its content, or
-      # what the children take side by side if that is more. A child with its own
-      # size (`own`) does not grow.
+      # what the children take side by side if that is more.
       def shared_size(naturals, own)
-        weights = exact(children.map { |child| child.public_send(own) ? 0 : child.grow })
+        weights = exact(children.map { |child| weight(child, own) })
         sum = weights.sum
         growing, rigid = naturals.zip(weights).partition { |_, weight| weight.positive? }
         needed = growing.map { |natural, weight| natural.finite? ? (natural * sum / weight).ceil : natural }

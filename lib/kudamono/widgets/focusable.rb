@@ -16,7 +16,7 @@ module Kudamono
         @focused = false
       end
 
-      def focusables = [self]
+      def focusables = hidden? ? [] : [self]
     end
   end
 end

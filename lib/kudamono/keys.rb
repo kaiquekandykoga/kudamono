@@ -29,11 +29,13 @@ module Kudamono
       8 => :end, 11 => :f1, 12 => :f2, 13 => :f3, 14 => :f4, 15 => :f5, 17 => :f6, 18 => :f7,
       19 => :f8, 20 => :f9, 21 => :f10, 23 => :f11, 24 => :f12
     }.freeze
+    # st's modified editing keys, as parameters and final byte.
+    ST = { "2J" => :home, "J" => :end, "K" => :end, "4l" => :insert, "L" => :insert, "2K" => :delete }.freeze
     # rxvt ends Shift+Delete and the like with "$", elsewhere a byte in the middle of a
     # sequence, so only one plain number may come before it.
     RXVT_SHIFTED = /\A\e\[(\d{1,2})\$/n
     # An SS3 key with modifiers, such as ESC O 2 P or ESC O 1 ; 5 A.
-    MODIFIED_SS3 = /\A\eO\d{1,2}(?:;\d{1,2})?([A-Za-z])/n
+    MODIFIED_SS3 = /\A\eO(?:\d{1,2};)?(\d{1,2})([A-Za-z])/n
     # A special key after one more ESC, which is how some terminals send Alt with it.
     ESC_PREFIXED = /\A\e\e(?:\[\[([A-E])|\[([\d;]{0,30})([A-Za-dh~$^@])|O(?:\d{1,2}(?:;\d{1,2})?)?([A-Za-d]))/n
     # A keypad key after one more ESC, which is Alt with it.
@@ -79,8 +81,16 @@ module Kudamono
     # DCS up to the byte that says what it answers, or a kitty graphics APC. It may
     # end in the ESC of the terminator.
     UNFINISHED_REPLY = /\A\e(?:\]\d+;|P[\d;]*[+$>!|]|_G)[^\x00-\x1F\x7F]*\e?\z/n
+    # The same two with the 8-bit form of the introducer, as a byte or in UTF-8, which
+    # may also end in the 8-bit string terminator. The text stops at another such
+    # introducer, so that a run of them is not searched to its end from each one.
+    C1_REPLY = /\A(\xC2?\x9D)(?:(?!\1)[^\x00-\x1F\x7F])*?(?:\a|\e\\|\xC2?\x9C)|
+                \A(\xC2?[\x90\x98\x9E\x9F])(?:(?!\2)[^\x00-\x1F\x7F])*?(?:\e\\|\xC2?\x9C)/xn
+    UNFINISHED_C1 = /\A(\xC2?(?:\x9D(?=\d+;)|\x90(?=[\d;]*[+$>!|])|\x9F(?=G)))(?:(?!\1)[^\x00-\x1F\x7F])*\e?\z/n
     # So that a reply or a sequence that never ends is not held for ever.
     LONGEST_REPLY = 4096
+    # In bytes, far more than any emoji takes; endless accents are not joined for ever.
+    LONGEST_CLUSTER = 128
     # What a terminal puts around pasted text once asked to.
     PASTE_START = "\e[200~"
     PASTE_END = "\e[201~"
@@ -88,10 +98,28 @@ module Kudamono
     # Text pasted into the terminal.
     Paste = Data.define(:text)
 
+    CONTROL_NAMES = ("a".."z").map { |letter| :"ctrl_#{letter}" } | CONTROL.values.grep(/\Actrl_/)
+    # The symbols for keys without Alt, and those that Alt goes with besides characters.
+    PLAIN_NAMES = (CSI.values | TILDE.values | CONTROL_NAMES | %i[enter tab backspace esc]).freeze
+    ALT_NAMES = (CONTROL_NAMES | %i[enter tab backspace space]).freeze
+    private_constant :CONTROL_NAMES, :PLAIN_NAMES, :ALT_NAMES
+
+    # Whether the parser can give this symbol.
+    def self.name?(key)
+      base = key.name.delete_prefix("alt_")
+      return PLAIN_NAMES.include?(key) if base == key.name
+
+      base.length == 1 || ALT_NAMES.include?(base.to_sym)
+    end
+
     def initialize
       @buffer = +"".b
       # While pasting, where the end marker could start; nil otherwise.
       @searched = nil
+      # The 8-bit introducer of the sequence being parsed, which is rewritten.
+      @introducer = nil
+      # The markers that can end the paste.
+      @paste_ends = [PASTE_END.b]
     end
 
     def feed(bytes)
@@ -99,18 +127,24 @@ module Kudamono
       keys = []
       while (size, key = pasting? ? paste : parse)
         @buffer = @buffer.byteslice(size..)
-        keys << key if key
+        @introducer = nil
+        add(keys, key) if key
       end
       keys
     end
 
     # Also true of an 8-bit introducer, which waits like the ESC of its 7-bit form.
-    def pending_escape? = !pasting? && (@buffer.start_with?("\e") || INTRODUCER.match?(@buffer))
+    def pending_escape?
+      !pasting? && (@buffer.start_with?("\e") || INTRODUCER.match?(@buffer) || UNFINISHED_C1.match?(@buffer))
+    end
 
     def pasting? = !@searched.nil?
 
     # Whether `bytes`, read next, could be more of the marker that ends a paste.
-    def continues_paste_end?(bytes) = PASTE_END.b.start_with?(partial_end + bytes.b)
+    def continues_paste_end?(bytes)
+      started = partial_end + bytes.b
+      @paste_ends.any? { |marker| marker.start_with?(started) }
+    end
 
     # Called when input pauses: a waiting ESC was a key press, not a prefix, and
     # an unfinished paste has lost its end marker.
@@ -121,9 +155,11 @@ module Kudamono
       pending = @buffer
       @buffer = +"".b
       case pending
-      when INTRODUCER then []
+      when INTRODUCER, UNFINISHED_C1 then []
       when "\e[" then [:"alt_["]
       when "\eO" then [:alt_O]
+      # The start of an X10 mouse report, or else st's Delete.
+      when "\e[M" then [:delete]
       when /\A\e[\[O]/n, UNFINISHED_REPLY then []
       else [:esc, *feed(pending.byteslice(1..))]
       end
@@ -131,12 +167,29 @@ module Kudamono
 
     private
 
+    # A character of several code points, such as a flag or a letter with its accent,
+    # comes in one read and is one key.
+    def add(keys, key)
+      joined = join(keys.last, key)
+      joined ? keys[-1] = joined : keys << key
+    end
+
+    def join(previous, key)
+      return unless previous.is_a?(String) && key.is_a?(String) && !key.ascii_only?
+      return if previous.bytesize >= LONGEST_CLUSTER
+
+      text = previous + key
+      text.unicode_normalize(:nfc) if text.grapheme_clusters.size == 1
+    end
+
     # Returns [bytes used, key or nil], or nil when more bytes are needed.
     def parse
       byte = @buffer.getbyte(0) or return
       found = INTRODUCER.match(@buffer) and return introduced(found)
 
-      byte == 0x1B ? escape : control(byte) || character
+      return escape if byte == 0x1B
+
+      string_reply(C1_REPLY) || control(byte) || (character unless unfinished_reply?(UNFINISHED_C1))
     end
 
     # Rewrites an 8-bit introducer to its 7-bit form and goes on, or else drops it. A
@@ -146,6 +199,7 @@ module Kudamono
       byte = @buffer.getbyte(size) or return
       return [size, nil] unless byte.between?(0x30, 0x7E) && !RXVT_ARROWS.key?(byte.chr)
 
+      @introducer = found[0]
       @buffer = SEVEN_BIT[found[1]].b + @buffer.byteslice(size..)
       parse
     end
@@ -156,7 +210,7 @@ module Kudamono
       when 0x1B then prefixed || [1, :esc]
       when "[".ord then csi
       when "O".ord then ss3
-      else string_reply || (alt unless unfinished_reply?)
+      else string_reply(STRING_REPLY) || (alt unless unfinished_reply?(UNFINISHED_REPLY))
       end
     end
 
@@ -167,7 +221,7 @@ module Kudamono
 
       found = ESC_PREFIXED.match(@buffer) or return
       linux_final, params, final, ss3_final = found.captures
-      key = LINUX[linux_final] || (ss3_final ? SS3[ss3_final] : special(params, final))
+      key = LINUX[linux_final] || (ss3_final ? ss3_key(ss3_final, ALT) : special(params, final))
       [found[0].bytesize, key] if key
     end
 
@@ -185,13 +239,15 @@ module Kudamono
       # Without parameters nothing of a sequence has come: it was Alt+[.
       return params.empty? ? [2, :"alt_["] : [size, nil] unless final.between?(0x40, 0x7E)
 
-      [size + 1, (csi_key(params, final.chr) unless size > LONGEST_SEQUENCE)]
+      # The text of a kitty event can be long.
+      limit = final.chr == "u" ? LONGEST_REPLY : LONGEST_SEQUENCE
+      [size + 1, (csi_key(params, final.chr) unless size > limit)]
     end
 
-    # Keeps of an endless sequence only enough to still be overlong, so that its final
-    # byte goes with it and it is not scanned from its start again and again.
+    # Puts in place of an endless sequence a short one that is still overlong and no
+    # key, so that its final byte goes with it and it is not scanned again and again.
     def shorten(size)
-      @buffer = @buffer.byteslice(0, LONGEST_SEQUENCE + 1) if size > LONGEST_REPLY
+      @buffer = "\e[#{"?" * LONGEST_SEQUENCE}".b if size > LONGEST_REPLY
       nil
     end
 
@@ -217,7 +273,7 @@ module Kudamono
       when "h" then :insert if params == "4" # st again
       # Two numbers that do not start with 1 report where the cursor is.
       when "R" then CSI[final] unless params.match?(/\A(?!1;)\d+;\d+\z/)
-      else CSI[final]
+      else CSI[final] || ST["#{params}#{final}"]
       end
     end
 
@@ -318,7 +374,11 @@ module Kudamono
       [found[0].bytesize, key] if key
     end
 
+    # A paste may also end in the 8-bit form that it began with. A 7-bit one may not,
+    # as 0x9B is part of many UTF-8 characters.
     def start_paste
+      @paste_ends = [PASTE_END.b]
+      @paste_ends << "#{@introducer}201~".b if @introducer
       @searched = 0
       nil
     end
@@ -326,14 +386,23 @@ module Kudamono
     # Like `parse`, for the text up to the end of a paste. Each byte is searched
     # about once, however many pieces the paste arrives in.
     def paste
-      at = @buffer.index(PASTE_END, @searched)
+      at, size = paste_end
       unless at
-        @searched = [@buffer.bytesize - PASTE_END.bytesize + 1, 0].max
+        @searched = [@buffer.bytesize - @paste_ends.map(&:bytesize).max + 1, 0].max
         return
       end
 
       @searched = nil
-      [at + PASTE_END.bytesize, as_paste(@buffer.byteslice(0, at))]
+      [at + size, as_paste(@buffer.byteslice(0, at))]
+    end
+
+    # Where the first end marker is, and its size.
+    def paste_end
+      found = @paste_ends.filter_map do |marker|
+        at = @buffer.index(marker, @searched)
+        [at, marker.bytesize] if at
+      end
+      found.min
     end
 
     # Ends a paste without its end marker, of which a part may have arrived.
@@ -344,10 +413,10 @@ module Kudamono
       as_paste(text)
     end
 
-    # As much of the end marker as the buffer ends with, maybe nothing.
+    # As much of an end marker as the buffer ends with, maybe nothing.
     def partial_end
-      size = (PASTE_END.bytesize - 1).downto(1).find { |n| @buffer.end_with?(PASTE_END.byteslice(0, n)) }
-      PASTE_END.byteslice(0, size.to_i).b
+      starts = @paste_ends.flat_map { |marker| (1...marker.bytesize).map { |n| marker.byteslice(0, n) } }
+      starts.select { |start| @buffer.end_with?(start) }.max_by(&:bytesize) || "".b
     end
 
     def as_paste(bytes)
@@ -370,19 +439,27 @@ module Kudamono
     def ss3
       final = @buffer.getbyte(2) or return
       modified = MODIFIED_SS3.match(@buffer)
-      return [modified[0].bytesize, SS3[modified[1]]] if modified && SS3.key?(modified[1])
+      return modified_ss3(modified) if modified && SS3.key?(modified[2])
       return [2, :alt_O] unless final.between?(0x40, 0x7E)
 
       [3, SS3[final.chr] || KEYPAD[final.chr]]
     end
 
-    def string_reply
-      found = STRING_REPLY.match(@buffer) or return
+    def modified_ss3(found) = [found[0].bytesize, ss3_key(found[2], held_keys(found[1].to_i))]
+
+    # Of the SS3 keys, only Enter has another name with Alt.
+    def ss3_key(final, held)
+      key = SS3[final]
+      key == :enter ? named(key, held) : key
+    end
+
+    def string_reply(pattern)
+      found = pattern.match(@buffer) or return
       [found[0].bytesize, nil]
     end
 
-    def unfinished_reply?
-      @buffer.bytesize <= LONGEST_REPLY && UNFINISHED_REPLY.match?(@buffer)
+    def unfinished_reply?(pattern)
+      @buffer.bytesize <= LONGEST_REPLY && pattern.match?(@buffer)
     end
 
     def alt

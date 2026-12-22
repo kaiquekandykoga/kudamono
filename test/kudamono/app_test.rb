@@ -1145,4 +1145,45 @@ class AppTest < AppTestCase
     assert_focus :y, screen
     assert_focus :a, screen.press(:f2)
   end
+
+
+  test "a range of numbered names counts by number" do
+    keys = (1..12).map { |n| :"f#{n}" }
+    assert_equal keys, reaching(:f1..:f12, *keys)
+    assert_equal keys.last(4), reaching("f9".."f12", *keys)
+    assert_equal %i[f9 f10 f11], reaching(:f9...:f12, *keys)
+    assert_equal 0, bound_app(:f1..:f12).press(:f, :g1).state.hits
+  end
+
+  test "a control key may be written with a capital letter" do
+    [:ctrl_A, "ctrl_A"].each { |name| assert_equal [:ctrl_a], reaching(name, :ctrl_a) }
+    assert_equal [:alt_ctrl_a], reaching(:alt_ctrl_A, :alt_ctrl_a)
+    assert_equal [:tab], reaching(:ctrl_I, :tab)
+    assert_equal [:alt_X], reaching(:alt_X, :alt_X, :alt_x)
+    screen = bound_app(:ctrl_A..:ctrl_Z)
+    assert_equal 0, screen.press(:tab, :enter, :backspace).state.hits
+    assert_equal 1, screen.press(:ctrl_a).state.hits
+  end
+
+  test "a character of several code points is a key of its own name" do
+    ["👍🏽", "❤️"].each do |char|
+      screen = bound_app(char)
+      screen.type(char)
+      assert_equal 1, screen.state.hits, char
+    end
+  end
+
+  test "on without keys or block drops the inherited catch-all" do
+    parent = Kudamono.app do
+      state got: []
+      on { state.got << :parent }
+      view { label "" }
+    end
+    child = Class.new(parent) { on }
+    assert_nil child.catch_all
+    assert_equal [], start(child).press("a").state.got
+    assert_equal [:parent], start(parent).press("a").state.got
+    grandchild = Class.new(child) { on { state.got << :grandchild } }
+    assert_equal [:grandchild], start(grandchild).press("a").state.got
+  end
 end

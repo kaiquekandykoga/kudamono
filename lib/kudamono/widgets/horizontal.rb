@@ -10,12 +10,15 @@ module Kudamono
 
       def inner_width(max)
         naturals = children.map do |child|
-          width = child.natural_width(max)
+          width = width_of(child, max)
           width.finite? ? width : max
         end
         # Sharing never asks for more than there is, unlike the children themselves.
         [[shared_size(naturals, :width) + gaps, max].min, naturals.sum + gaps].max
       end
+
+      # Its own width, which a hidden child keeps as a spacer.
+      def width_of(child, max) = child.width || shown_width(child, max)
 
       def inner_height(width)
         # A child with no width is not drawn, so its border takes no rows either.
@@ -23,7 +26,7 @@ module Kudamono
       end
 
       def widths(total)
-        sizes = share(total, :width) { |child| child.natural_width(total) }
+        sizes = share(total, :width) { |child| width_of(child, total) }
         limit(sizes, total, @gap, children.map(&:width))
       end
 

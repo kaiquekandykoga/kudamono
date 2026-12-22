@@ -5,7 +5,7 @@ require "app_helper"
 class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
-    attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes
+    attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes, :reclaims
 
     def initialize(*steps)
       @steps = steps
@@ -13,6 +13,7 @@ class RuntimeTest < AppTestCase
       @titles = []
       @timeouts = []
       @wakes = 0
+      @reclaims = 0
       @size = [10, 2]
       @now = 0.0
     end
@@ -26,6 +27,9 @@ class RuntimeTest < AppTestCase
 
     def write(data) = @output << data
     def resume = @output << :resume
+    def reclaim
+      @reclaims += 1
+    end
     def wake
       @wakes += 1
     end
@@ -811,4 +815,77 @@ class RuntimeTest < AppTestCase
     run_instance(app, FakeTerminal.new([0, posting(app) { state.seen << "during" }]))
     assert_equal %w[before during], app.state.seen
   end
+
+  test "a redraw reclaims the terminal's raw mode" do
+    terminal = FakeTerminal.new([0, "\f"], [0, "a"])
+    run_app(terminal) do
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end
+    assert_equal 1, terminal.reclaims
+  end
+
+  test "neither the first paint nor a new size reclaims the terminal" do
+    terminal = FakeTerminal.new([0, nil, [8, 3]])
+    app = Kudamono.app { view { label "x" } }.new
+    app.redraw
+    run_instance(app, terminal)
+    assert_equal 0, terminal.reclaims
+  end
+
+  test "a redraw sets the title again, and the first paint sets it once" do
+    terminal = FakeTerminal.new([0, "\f"])
+    app = Kudamono.app do
+      title "Demo"
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end.new
+    app.redraw
+    run_instance(app, terminal)
+    assert_equal %w[Demo Demo], terminal.titles
+  end
+
+  test "a redraw of an app without a title sets none" do
+    terminal = FakeTerminal.new([0, "\f"])
+    run_app(terminal) do
+      on(:ctrl_l) { redraw }
+      view { label "x" }
+    end
+    assert_equal [], terminal.titles
+  end
+
+  # ESC TAB is Shift+Tab on the Linux console.
+  def focus_after(*keys, &extra)
+    terminal = FakeTerminal.new(*keys.map { |bytes| [0, bytes] })
+    app = run_app(terminal) do
+      state pressed: [], caught: []
+      class_exec(&extra) if extra
+      view do
+        button("a") { state.pressed << :a }
+        button("b") { state.pressed << :b }
+        button("c") { state.pressed << :c }
+      end
+    end
+    app.state
+  end
+
+  test "alt+tab moves the focus back like shift+tab" do
+    assert_equal [:c], focus_after("\e\t", "\r").pressed
+  end
+
+  test "a binding for alt+tab wins over moving the focus" do
+    after = focus_after("\e\t", "\r") { on(:alt_tab) { |key| state.caught << key } }
+    assert_equal [%i[alt_tab], %i[a]], [after.caught, after.pressed]
+  end
+
+  test "alt+tab with nothing to focus reaches the catch-all" do
+    terminal = FakeTerminal.new([0, "\e\t"])
+    app = run_app(terminal) do
+      state caught: []
+      on { |key| state.caught << key }
+      view { label "x" }
+    end
+    assert_equal [:alt_tab], app.state.caught
+  end
+
 end

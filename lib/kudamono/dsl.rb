@@ -17,6 +17,7 @@ module Kudamono
     # where its block is written, the line that calls `button` (symbol blocks are
     # written nowhere) and how many came from there before it.
     def button(label, name: nil, **options, &block)
+      Widgets::Node.refuse(options.keys & %i[key on_press])
       from = caller_locations(1, 1).first
       site = [block&.source_location, from.path, from.lineno]
       key = name ? kudamono.key_for(name) : kudamono.anonymous_key(site)
@@ -26,6 +27,7 @@ module Kudamono
 
     # The block runs on Enter with the value.
     def input(key, **options, &block)
+      Widgets::Node.refuse(options.keys & %i[state memory on_enter])
       kudamono.add(Widgets::Input.new(key, **kudamono.binding_for(self, key, block), **options))
     end
   end

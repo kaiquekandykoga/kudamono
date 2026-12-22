@@ -17,17 +17,17 @@ module Kudamono
         @valign = VERTICAL.fetch(valign) { raise ArgumentError, "unknown valign #{valign.inspect}" }
       end
 
+      private
+
       # Only the topmost layer with something to focus: the others are covered.
-      def focusables
+      def shown_focusables
         children.reverse_each.lazy.map(&:focusables).find { |found| !found.empty? } || []
       end
-
-      private
 
       def inner_width(max) = children.map { |child| shown_width(child, max) }.max || 0
 
       def inner_height(width)
-        children.each_with_index.map { |child, index| child.natural_height(layer_width(child, index, width)) }.max || 0
+        children.each_with_index.map { |child, index| shown_height(child, layer_width(child, index, width)) }.max || 0
       end
 
       def draw_children(canvas, rect)

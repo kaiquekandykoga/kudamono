@@ -33,9 +33,9 @@ Todo = Kudamono.app do
       end
     end
     horizontal gap: 2 do
-      label "#{state.items.size} item#{"s" unless state.items.size == 1}", bold: true
+      label "#{state.items.size} item#{"s" unless state.items.size == 1}", wrap: false, bold: true
       label "", grow: 1
-      label "up/down: select  ^d: delete  esc: quit", dim: true
+      label "up/down: select  ^d: delete  esc: quit", wrap: false, dim: true
     end
   end
 end

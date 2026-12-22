@@ -16,7 +16,7 @@ Dashboard = Kudamono.app do
     vertical title: name do
       horizontal gap: 1 do
         bar value, value > 0.8 ? :red : :green
-        label "#{(value * 100).round}%", width: 4, align: :right
+        label "#{(value * 100).round}%", width: 4, align: :right, wrap: false
       end
     end
   end

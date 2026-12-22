@@ -78,8 +78,11 @@ module Kudamono
     private_class_method :copy_items, :copy_pairs, :copy_members, :copy_elements, :copy_data, :copy_variables
 
     def self.undeclared(name)
-      raise NoMethodError.new("undeclared state #{name.inspect}", name.to_sym)
+      raise NoMethodError.new("undeclared state #{name.inspect}", symbol(name))
     end
+
+    # What can be no symbol is left as it is, and so is no state.
+    def self.symbol(name) = name.respond_to?(:to_sym) ? name.to_sym : name
 
     # A state may take any name, even that of a method, so nothing here sends
     # self one once the accessors are in.
@@ -93,11 +96,12 @@ module Kudamono
       end)
     end
 
-    def [](name) = @values.fetch(name.to_sym) { State.undeclared(name) }
+    def [](name) = @values.fetch(State.symbol(name)) { State.undeclared(name) }
 
     def []=(name, value)
-      State.undeclared(name) unless @values.key?(name.to_sym)
-      @values[name.to_sym] = value
+      key = State.symbol(name)
+      State.undeclared(name) unless @values.key?(key)
+      @values[key] = value
     end
   end
 end

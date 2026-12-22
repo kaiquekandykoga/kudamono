@@ -50,12 +50,59 @@ module Kudamono
     def self.binding_key(name)
       return name unless name.is_a?(String) || name.is_a?(Symbol) || name.is_a?(Numeric)
 
-      text = composed(name.to_s)
+      text = lower_control(composed(name.to_s))
+      return text if cluster?(text)
       return NAMES.fetch(text.to_sym, text.to_sym) if text.length > 1
       return text unless text.match?(/\A[\x00-\x1F\x7F]\z/)
 
       parser = Keys.new
       (parser.feed(text) + parser.flush).first
+    end
+
+    # Control takes no notice of the case of a letter.
+    def self.lower_control(name) = name.sub(/\A((?:alt_)?ctrl_)([A-Z])\z/) { "#{$1}#{$2.downcase}" }
+
+    # A character of several code points, which the parser gives as one key.
+    def self.cluster?(text) = !text.ascii_only? && text.grapheme_clusters.size == 1
+
+    # Yields what `keys` stands for: arrays, ranges and other enumerables stand for
+    # what is in them, however deep. `word` is the one that was given them.
+    def self.each_of(keys, word, &block)
+      case keys
+      when Hash, Struct then yield keys
+      when Range then each_in_range(keys, word, &block)
+      when Enumerable
+        refuse_endless(keys, word) if keys.respond_to?(:size) && keys.size == Float::INFINITY
+        keys.each { |key| each_of(key, word, &block) }
+      else yield keys
+      end
+    end
+
+    # A range of control keys is not meant to take over Tab, Enter and Backspace.
+    def self.each_in_range(range, word, &block)
+      refuse_endless(range, word) if range.end.nil? || range.end == Float::INFINITY
+
+      (numbered(range) || range).each do |key|
+        each_of(key, word, &block) unless SAME_BYTE.key?(lower_control(key.to_s).to_sym)
+      end
+    end
+
+    # Ruby counts from "f1" to "f12" as strings, which gives no f10 to f12 and much
+    # else, so names that differ in their number are counted by it.
+    def self.numbered(range)
+      from, to = [range.begin, range.end].map { |name| numbered_name(name) }
+      return unless from && to && from[1] == to[1]
+
+      numbers = Range.new(from[2].to_i, to[2].to_i, range.exclude_end?)
+      numbers.lazy.map { |number| "#{from[1]}#{number.to_s.rjust(from[2].size, "0")}" }
+    end
+
+    def self.numbered_name(name)
+      /\A(.*\D)(\d+)\z/m.match(name.to_s) if name.is_a?(String) || name.is_a?(Symbol)
+    end
+
+    def self.refuse_endless(keys, word)
+      raise ArgumentError, "#{word} can't take the endless #{keys.inspect}"
     end
 
     # As the parser has typed text: UTF-8, with accents composed.
@@ -69,7 +116,8 @@ module Kudamono
              end
       utf8.scrub.unicode_normalize(:nfc)
     end
-    private_class_method :composed
+    private_class_method :composed, :lower_control, :cluster?, :each_in_range, :numbered, :numbered_name,
+                         :refuse_endless
 
     # Stands in `covered` for a layer that covered `keys` while nothing had focus.
     Blur = Data.define(:keys)

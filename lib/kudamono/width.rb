@@ -20,8 +20,9 @@ module Kudamono
                 "\\u{1611E}-\\u{16129}\\u{1612D}-\\u{1612F}\\u{1E5EE}-\\u{1E5EF}\\u{1E6E3}\\u{1E6E6}\\u{1E6EE}-\\u{1E6EF}" \
                 "\\u{1E6F5}"
     private_constant :NEW_MARKS
-    # Not the format characters that are drawn, such as the Arabic number sign.
-    ZERO = /[[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF\uD7B0-\uD7FB]&&[^\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}]]|[#{NEW_MARKS}]/
+    # Not the format characters that are drawn, such as the Arabic number sign, nor U+1171E,
+    # a spacing mark that older Unicode tables class as non-spacing.
+    ZERO = /[[\p{Mn}\p{Me}\p{Cf}\u1160-\u11FF\uD7B0-\uD7FB]&&[^\u0600-\u0605\u06DD\u070F\u0890\u0891\u08E2\u{110BD}\u{110CD}\u{1171E}]]|[#{NEW_MARKS}]/
     EMOJI_SEQUENCE = /\p{Emoji}\uFE0F|\p{Extended_Pictographic}.*\u200D|\A\p{Regional_Indicator}{2}/m
 
     UNSAFE_ASCII = /[\x00-\x09\x0B-\x1F\x7F]/
@@ -30,14 +31,14 @@ module Kudamono
     # which keeps matching linear on hostile text.
     BODY = "\\e\\n\\u0090\\u0098\\u009C-\\u009F"
     private_constant :BODY
-    # A whole escape sequence: CSI; OSC; a DCS, SOS, PM or APC string ended by ST; one
-    # with intermediate bytes such as "\e(B"; or two bytes such as "\e7", whose second
-    # is not one of the introducers. The first three also come as one 8-bit character in
-    # place of ESC and a byte, and so does ST.
+    # A whole escape sequence: CSI; OSC; a DCS, SOS, PM or APC string ended by ST, as is
+    # the window title of tmux and screen; one with intermediate bytes such as "\e(B"; or
+    # two bytes such as "\e7", whose second is not one of the introducers. The first three
+    # also come as one 8-bit character in place of ESC and a byte, and so does ST.
     SEQUENCE = Regexp.new([
       "(?:\\e\\[|\\u009B)[0-?]*[ -/]*[@-~]",
       "(?:\\e\\]|\\u009D)[^\\a#{BODY}]*(?:\\a|\\e\\\\|\\u009C)",
-      "(?:\\e[PX^_]|[\\u0090\\u0098\\u009E\\u009F])[^#{BODY}]*(?:\\e\\\\|\\u009C)",
+      "(?:\\e[PX^_k]|[\\u0090\\u0098\\u009E\\u009F])[^#{BODY}]*(?:\\e\\\\|\\u009C)",
       "\\e(?:[ -/]+[0-~]|[0-OQ-WYZ\\\\`-~])"
     ].join("|"))
     CONTROLS = "\\u0000-\\u001F\\u007F-\\u009F"
@@ -64,7 +65,10 @@ module Kudamono
     # left as it is, so the other ones come after something seen.
     RUN = "(?:#{SEQUENCE.source}|[#{UNSEEN}])"
     UNSEEN_RUN = Regexp.new("(?<kept>(?:[#{BREAKS}]|\\A#{RUN})#{RUN}*+)|#{RUN}++(?<seen>(?=#{SEEN}))?")
-    private_constant :CONTROLS, :MARKS, :PRINTED, :VISIBLE, :OVERSTRUCK, :UNSEEN, :BREAKS, :SEEN, :RUN, :UNSEEN_RUN
+    # What a line is cleared with, between two carriage returns.
+    CLEARING = /(?<=\r) ++(?=\r)/
+    private_constant :CONTROLS, :MARKS, :PRINTED, :VISIBLE, :OVERSTRUCK, :UNSEEN, :BREAKS, :SEEN, :RUN, :UNSEEN_RUN,
+                     :CLEARING
     # Characters that are each their own cluster and one column wide: Latin, Greek,
     # Cyrillic, punctuation, arrows, maths, box drawing and blocks.
     NARROW = /\A[\n\x20-\x7E\u00A0-\u00AC\u00AE-\u02FF\u0370-\u0482\u048A-\u052F\u1E00-\u1FFF\u2010-\u2027\u2030-\u205E\u20A0-\u20BF\u2190-\u22FF\u2500-\u25FC]*\z/
@@ -99,8 +103,7 @@ module Kudamono
     end
 
     def joined?(cluster)
-      # Two characters cannot add up to more than two columns unless both are wide.
-      cluster.length > 2 && !cluster.match?(UNSPLIT) && cluster.each_char.sum { |char| of_char(char) } > 2
+      cluster.length > 1 && !cluster.match?(UNSPLIT) && cluster.each_char.sum { |char| of_char(char) } > 2
     end
 
     # Cut before each character that takes a column of its own.
@@ -197,7 +200,7 @@ module Kudamono
     def return_lines(text)
       return text unless text.include?("\r")
 
-      text.gsub(UNSEEN_RUN) { new_line?($~) ? "#{$&}\n" : $& }
+      text.gsub(CLEARING, "").gsub(UNSEEN_RUN) { new_line?($~) ? "#{$&}\n" : $& }
     end
 
     def new_line?(match) = match[:seen] && match[0].gsub(SEQUENCE, "").include?("\r")

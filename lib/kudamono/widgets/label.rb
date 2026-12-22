@@ -24,9 +24,6 @@ module Kudamono
 
       private
 
-      # An underline is for the text, not for the space around it.
-      def backdrop = super&.with(underline: false)
-
       def content_width(max)
         @longest ||= lines.map { |line| Width.of(line) }.max || 0
         [@longest, max].min

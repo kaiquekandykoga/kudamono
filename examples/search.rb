@@ -38,7 +38,7 @@ Search = Kudamono.app do
         end
       end
     end
-    label "up/down: select  enter: pick  esc: close or quit", dim: true
+    label "up/down: select  enter: pick  esc: close or quit", wrap: false, dim: true
   end
 end
 

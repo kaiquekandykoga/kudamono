@@ -304,6 +304,15 @@ class InputTest < WidgetTestCase
     node.handle(:enter)
     assert_equal ["sent"], @sent
   end
+
+  test "underlines its text but not the space after it, with a background too" do
+    @state[:draft] = "ab"
+    node = input(focused: false, underline: true, bg: :red)
+    painted = paint(node, 6, 1).diff(nil)
+    assert_include painted, "\e[0;4;41mab"
+    assert_include painted, "\e[0;41m    "
+  end
+
 end
 
 class InputCursorTest < AppTestCase
@@ -492,4 +501,30 @@ class InputCursorTest < AppTestCase
     screen.type("hi")
     assert_equal "hi", screen.press(:enter).state.sent
   end
+
+  test "an input hidden with width 0 does not take the focus, and gets it back when shown" do
+    screen = start do
+      state a: "", b: "", hidden: true
+      on(:f1) { state.hidden = !state.hidden }
+      view do
+        input :a, width: (0 if state.hidden)
+        input :b unless state.a == "x"
+      end
+    end
+    screen.type("z")
+    assert_equal ["", "z"], [screen.state.a, screen.state.b]
+  end
+
+  test "options that would replace the framework's own are unknown" do
+    %i[state memory on_enter].each do |name|
+      error = assert_raise(ArgumentError) do
+        start do
+          state a: ""
+          view { input :a, name => 1 }
+        end
+      end
+      assert_equal "unknown option :#{name}", error.message
+    end
+  end
+
 end

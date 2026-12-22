@@ -57,7 +57,6 @@ module Kudamono
       return unless running?
 
       @terminal.resume
-      set_title(@terminal)
       @context.redraw = true
     end
 
@@ -203,6 +202,7 @@ module Kudamono
     def paint(terminal)
       return unless running?
 
+      take_back(terminal) if @context.redraw && @painted
       current = canvas
       previous = @painted unless @context.redraw
       output = current.diff(previous)
@@ -212,6 +212,12 @@ module Kudamono
       terminal.write(output) unless output.empty?
       @painted = current
       @context.redraw = false
+    end
+
+    # What a program run by the app may have changed, besides what the paint redoes.
+    def take_back(terminal)
+      terminal.reclaim
+      set_title(terminal)
     end
 
     # Rebuilds the widget tree from state, then settles which widget has focus.
@@ -333,7 +339,8 @@ module Kudamono
 
       if (binding = @bindings[key])
         @context.run_block(app, binding, key)
-      elsif %i[tab shift_tab].include?(key) && !@focusables.empty?
+      # Shift+Tab is ESC TAB on the Linux console, which reads as Alt+Tab.
+      elsif %i[tab shift_tab alt_tab].include?(key) && !@focusables.empty?
         cycle_focus(key == :tab ? 1 : -1)
       elsif key == :ctrl_c
         app.quit

@@ -22,9 +22,12 @@ module Kudamono
       def inner_width(max) = children.map { |child| shown_width(child, max) }.max || 0
 
       def inner_height(width)
-        naturals = children.map { |child| child.natural_height(within(child.width, width)) }
+        naturals = children.map { |child| height_of(child, width) }
         shared_size(naturals, :height) + gaps
       end
+
+      # Its own height, which a hidden child keeps as a spacer.
+      def height_of(child, width) = child.height || shown_height(child, within(child.width, width))
 
       def draw_children(canvas, rect)
         heights = heights_within(rect)
@@ -41,7 +44,7 @@ module Kudamono
       # Scrolling needs the real heights; otherwise a child gets only the room left,
       # so that it can scroll or close its border itself.
       def heights_within(rect)
-        heights = share(rect.height, :height) { |child| child.natural_height(within(child.width, rect.width)) }
+        heights = share(rect.height, :height) { |child| height_of(child, rect.width) }
         return limit(heights, rect.height, @gap, children.map(&:height)) unless @scroll_to
 
         # An endless height, the child's own or from inside it, means the visible area.

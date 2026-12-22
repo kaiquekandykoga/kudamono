@@ -93,4 +93,29 @@ class AnsiTest < Test::Unit::TestCase
     end
     assert_equal [["a", {}], ["\nb", { fg: :red }]], parse("a\r\e[31mb")
   end
+
+  def assert_runs(expected, text)
+    assert_equal expected, parse(text), text.dump
+    assert_equal Kudamono::Width.clean(text), expected.map(&:first).join, text.dump
+  end
+
+  test "a full reset resets the colours" do
+    assert_runs [["red", { fg: :red }], ["x", {}]], "\e[31mred\ecx"
+  end
+
+  test "a soft reset resets the colours" do
+    assert_runs [["red", { fg: :red }], ["x", {}]], "\e[31mred\e[!px"
+    assert_runs [["red", { fg: :red }], ["x", {}]], "\e[31mred\u009B!px"
+  end
+
+  test "colours are saved with the cursor and restored with it" do
+    assert_runs [["red", { fg: :red }], ["x", {}]], "\e7\e[31mred\e8x"
+    assert_runs [["a", { bold: true }], ["b", { bold: true, fg: :red }], ["c", { bold: true }]],
+                "\e[1ma\e7\e[31mb\e8c"
+    assert_runs [["red", { fg: :red }], ["x", {}]], "\e[31mred\e8x"
+    assert_runs [["red", { fg: :red }], ["\nx", {}]], "\e[s\e[31mred\e[ux"
+    assert_runs [["a", {}], ["|", {}], ["\n/", {}]], "a\e[s|\e[u/"
+    assert_runs [["a", { fg: :red }], ["b", { fg: :red }]], "\e[31ma\e[?ub"
+    assert_runs [["x", {}]], "\e[31m\e7\ec\e8x"
+  end
 end

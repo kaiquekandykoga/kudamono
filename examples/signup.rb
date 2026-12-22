@@ -33,7 +33,7 @@ Signup = Kudamono.app do
       end
       label state.message
     end
-    label "tab: next  enter: press  esc: quit", dim: true
+    label "tab: next  enter: press  esc: quit", wrap: false, dim: true
   end
 end
 

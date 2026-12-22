@@ -31,10 +31,11 @@ module Kudamono
       # `change:`, the block runs when that state changes.
       def on(*keys, change: nil, &block)
         change ||= nil # false means none too
-        each_of(change) { |name| kudamono_words.watchers[state_name(name)] = block } unless change.nil?
-        return kudamono_words.catch_all = block if keys.empty? && !change
+        Context.each_of(change, "on") { |name| kudamono_words.watchers[state_name(name)] = block } unless change.nil?
+        # false, unlike nil, drops the inherited one.
+        return kudamono_words.catch_all = block || false if keys.empty? && !change
 
-        each_of(keys) { |key| kudamono_words.bindings[Context.binding_key(key)] = block }
+        Context.each_of(keys, "on") { |key| kudamono_words.bindings[Context.binding_key(key)] = block }
       end
 
       def every(seconds, &block)
@@ -57,7 +58,10 @@ module Kudamono
       def bindings = (inherited_value(:bindings) || {}).merge(kudamono_words.bindings)
       def watchers = (inherited_value(:watchers) || {}).merge(kudamono_words.watchers)
       def timers = (inherited_value(:timers) || []) + kudamono_words.timers
-      def catch_all = kudamono_words.catch_all || inherited_value(:catch_all)
+      def catch_all
+        own = kudamono_words.catch_all
+        own.nil? ? inherited_value(:catch_all) : own || nil
+      end
 
       def run(**options) = new.run(**options)
 
@@ -65,29 +69,6 @@ module Kudamono
       def kudamono(name) = App.singleton_class.instance_method(name).bind_call(self)
 
       private
-
-      # Arrays, ranges and other enumerables stand for what is in them, however deep.
-      def each_of(keys, &block)
-        case keys
-        when Hash, Struct then yield keys
-        when Range then each_in_range(keys, &block)
-        when Enumerable
-          refuse_endless(keys) if keys.respond_to?(:size) && keys.size == Float::INFINITY
-          keys.each { |key| each_of(key, &block) }
-        else yield keys
-        end
-      end
-
-      # A range of control keys is not meant to take over Tab, Enter and Backspace.
-      def each_in_range(range, &block)
-        refuse_endless(range) if range.end.nil? || range.end == Float::INFINITY
-
-        range.each { |key| each_of(key, &block) unless Context::SAME_BYTE.key?(key.to_s.to_sym) }
-      end
-
-      def refuse_endless(keys)
-        raise ArgumentError, "on can't take the endless #{keys.inspect}"
-      end
 
       def state_name(name)
         return name.to_sym if name.respond_to?(:to_sym)

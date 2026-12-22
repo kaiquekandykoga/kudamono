@@ -435,4 +435,18 @@ class WidthTest < Test::Unit::TestCase
     assert_include previous, "x"
     assert_equal "x", canvas.send(:rows)[0][4].char
   end
+
+  test "a skin tone after what is no emoji is drawn on its own" do
+    assert_equal 8, W.of("🏻 🏼 🏽")
+    assert_equal 3, W.of("a🏽")
+    assert_equal 3, W.of("\u0600漢")
+    assert_equal ["a", "🏽"], W.clusters("a🏽").to_a
+    assert_equal ["☝🏽", "👍🏽", "🇧🇷"].map { 2 }, ["☝🏽", "👍🏽", "🇧🇷"].map { |text| W.of(text) }
+    assert_equal ["a 🏽"], W.wrap("a 🏽", 4)
+    assert_equal "a", W.truncate("a🏽", 2)
+  end
+
+  test "the Ahom medial ra, a spacing mark, takes a column on any Ruby" do
+    assert_equal 1, W.of("\u{1171E}")
+  end
 end

@@ -51,6 +51,14 @@ class ButtonTest < WidgetTestCase
     node.focused = true
     assert_include paint(node, 8, 1).diff(nil), "\e[0m[ Save ]"
   end
+
+  test "underlines its first row only, not the space painted below" do
+    node = button(underline: true, bg: :red, height: 2)
+    painted = paint(node, 8, 2).diff(nil)
+    assert_include painted, "\e[0;4;41m[ Save ]"
+    assert_include painted, "\e[0;41m        "
+  end
+
 end
 
 class ButtonAppTest < AppTestCase
@@ -212,4 +220,53 @@ class ButtonAppTest < AppTestCase
     assert_include screen.to_s, "false true"
     assert_true screen.app.focused?("2")
   end
+
+  test "a button hidden with a size of 0 does not take the focus" do
+    [{ width: 0 }, { height: 0 }].each do |hidden|
+      screen = start do
+        state pressed: []
+        view do
+          button("a", **hidden) { state.pressed << :a }
+          button("b") { state.pressed << :b }
+          button("c") { state.pressed << :c }
+        end
+      end
+      screen.press(:enter, :tab, :tab, :enter)
+      assert_equal %i[b b], screen.state.pressed, hidden.inspect
+    end
+  end
+
+  test "nothing inside a hidden layout takes the focus" do
+    screen = start do
+      state pressed: []
+      view do
+        horizontal(height: 0) { button("a") { state.pressed << :a } }
+        overlay(width: 0) { button("b") { state.pressed << :b } }
+        grid(columns: 1, height: 0) { button("c") { state.pressed << :c } }
+        button("d") { state.pressed << :d }
+      end
+    end
+    screen.press(:enter, :tab, :enter)
+    assert_equal %i[d d], screen.state.pressed
+  end
+
+  test "the focus comes back to a button that is shown again" do
+    screen = start do
+      state hidden: false, pressed: 0
+      on(:f1) { state.hidden = !state.hidden }
+      view { button("a", height: (0 if state.hidden)) { state.pressed += 1 } }
+    end
+    screen.press(:f1, :enter)
+    assert_equal 0, screen.state.pressed
+    assert_equal 1, screen.press(:f1, :enter).state.pressed
+  end
+
+
+  test "options that would replace the framework's own are unknown" do
+    %i[key on_press].each do |name|
+      error = assert_raise(ArgumentError) { start { view { button("x", name => 1) {} } } }
+      assert_equal "unknown option :#{name}", error.message
+    end
+  end
+
 end

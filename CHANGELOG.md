@@ -248,6 +248,63 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The signup example greets without the spaces around the name.
 - The README says which defaults of the state are copied for each app, and which are shared.
 - The README lists `:alt_tab` and `:alt_ctrl_x`.
+- `on(:f1..:f12)` binds F10 to F12 too, and ranges such as `:f9..:f12` work. Before, they bound
+  nothing or only up to F9.
+- `on(:ctrl_A)` is `on(:ctrl_a)`. Before, its block never ran.
+- `on` takes emoji made of several code points, such as `on("👍🏽")`. Before, their blocks
+  never ran, and such an emoji was typed as several keys.
+- A letter typed with a separate combining accent is one key, as in `on("é")`.
+- Typing a flag or a joined emoji just before another emoji in an `input` no longer garbles
+  both.
+- `on` without keys and without a block in a subclass drops the inherited catch-all.
+- Long text from an input method, in the keyboard protocol of kitty, is no longer lost.
+- A paste ends in terminals that send 8-bit control characters. Before, it went on for ever.
+- Late replies from such terminals are no longer typed.
+- Alt+Enter on a keypad in application mode is `:alt_enter`, also when sent as `ESC O 3 M`.
+- Shift+Home, Shift+End and Ctrl+End in the st terminal.
+- Shift and Ctrl with Insert and Delete there. Ctrl+Delete also lost the next keys.
+- Shift+Tab moves the focus back on the Linux console, which sends it as Alt+Tab.
+- `state[nil]` raises the error about an undeclared state.
+- `Kudamono::Testing` presses keys by their names as strings, such as `press("enter")`.
+- It also presses arrays, ranges and sets of keys, and letters with a separate accent.
+- A child of a `vertical` hidden with `width: 0` adds no height, and neither does one of an
+  `overlay`.
+- A child of a `horizontal` hidden with `height: 0` adds no width.
+- Growing children hidden in these ways take no share of the space.
+- Inputs and buttons hidden with `width: 0` or `height: 0`, or inside of what is, don't take the
+  focus.
+- Neither does a hidden layer of an `overlay` keep it from the ones below.
+- An underlined `input` or `button` with a background no longer underlines the empty space.
+- `button` refuses `key:` and `on_press:`, and `input` refuses `state:`, `memory:` and
+  `on_enter:`, as any unknown option. Before, they broke the widget.
+- An app whose terminal window was closed ends quietly on macOS, too, both while it reads the
+  size and when it leaves raw mode.
+- An error in an app whose terminal has gone is no longer hidden by one from leaving raw mode.
+- `redraw` works after a program that has left the terminal in line mode, such as `stty sane`.
+- `redraw` sets the terminal title again.
+- On terminals without an alternate screen, such as the Linux console, the shell's prompt comes
+  back at the bottom, not in the middle of what the app drew.
+- Text erased with a backspace and `ESC [ K`, as shells do, is gone. So `ls -x` becomes `ls -l`.
+- So is text erased with `ESC [ J` or `ESC [ X`.
+- So is text of three characters or more that is erased by printing spaces over it.
+- Coloured text prints over what is before its backspaces, as coloured percentages and spinners
+  do.
+- A line cleared with spaces between two carriage returns leaves no empty line.
+- Text after `ESC [ 60 G` or `ESC [ 60 C` stays on its line after a carriage return, as in the
+  `[ OK ]` of boot messages.
+- Moving back past the start of the line, as with `ESC [ 1000 D`, starts a new line. Before,
+  the texts were joined.
+- So does moving back to the start of a coloured text.
+- So do moving up with `ESC [ A` and `ESC [ F`, and down with `ESC [ e` and U+0084.
+- Moving along the line with `ESC [ a`, ``ESC [ ` `` and `ESC [ I` leaves spaces.
+- The window titles that prompts set in tmux and screen are removed.
+- Lines drawn with the control characters SO and SI, as most programs do, are lines.
+- `ESC c` and `ESC [ ! p` reset the colours of a `label`, and `ESC 8` and `ESC [ u` restore
+  the saved ones.
+- A skin tone after something that is no emoji takes its own two columns.
+- U+1171E, a sign of the Ahom script, takes a column on older Rubies, too.
+- The help lines of the search, todo and signup examples keep to one row on narrow terminals.
+- So do the percentages of the dashboard example.
 
 ## [0.3.1]
 

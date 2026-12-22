@@ -307,4 +307,29 @@ class ExamplesTest < AppTestCase
     screen.press(:enter)
     assert_equal "Welcome, Ada!", screen.state.message
   end
+
+  def rows(screen) = screen.to_s.split("\n", -1)
+
+  test "search keeps its box in sight on a narrow terminal" do
+    screen = start(Search, width: 10, height: 5)
+    assert_include screen.to_s, "Type a"
+    assert_match(/\Aup/, rows(screen).last)
+  end
+
+  test "todo keeps its bottom line to one row on a narrow terminal" do
+    screen = start(Todo, width: 20, height: 8)
+    assert_match(/\A╰/, rows(screen)[-2])
+    assert_match(/\A1 item +up/, rows(screen).last)
+  end
+
+  test "signup keeps its help to one row on a narrow terminal" do
+    screen = start(Signup, width: 20, height: 12)
+    assert_match(/\Atab: next/, rows(screen)[-2])
+    assert_equal "", rows(screen).last
+  end
+
+  test "dashboard keeps a percentage on one row in a narrow gauge" do
+    screen = start(Dashboard, width: 10, height: 5)
+    assert_match(/\A└/, rows(screen)[2])
+  end
 end

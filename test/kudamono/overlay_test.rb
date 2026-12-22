@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "app_helper"
 require "widget_helper"
 
 class OverlayTest < WidgetTestCase
@@ -127,5 +128,28 @@ class OverlayTest < WidgetTestCase
     assert_equal 2, hidden.natural_width(40)
     dialog = tree(W::Vertical.new(border: :single), label("ok"), label("a hidden detail", height: 0))
     assert_equal ["", "  ┌──┐", "  │ok│", "  └──┘", ""], lines(overlay(label(""), dialog), 8, 5)
+  end
+
+  test "a layer hidden with width 0 adds no height" do
+    hidden = tree(W::Vertical.new(border: :single, width: 0), label("a\nb"))
+    node = tree(W::Overlay.new, label(""), label("ok"), hidden)
+    assert_equal 1, node.natural_height(8)
+  end
+end
+
+class OverlayFocusTest < AppTestCase
+  test "a hidden layer does not keep the focus from the layers below" do
+    [{ width: 0 }, { height: 0 }].each do |hidden|
+      screen = start do
+        state pressed: []
+        view do
+          overlay do
+            button("under") { state.pressed << :under }
+            vertical(**hidden) { button("over") { state.pressed << :over } }
+          end
+        end
+      end
+      assert_equal [:under], screen.press(:enter).state.pressed, hidden.inspect
+    end
   end
 end

@@ -77,7 +77,8 @@ and they may call widget words, which makes them components.
 | `view { }`                 | Describes the screen from the state                           |
 | `run`                      | Takes over the terminal until `quit`; returns the app, whose own `run` starts it again with its state |
 
-Subclasses inherit all of these.
+Subclasses inherit all of these. There, `on("q")` without a block drops an inherited binding,
+and `on` alone drops the inherited catch-all.
 
 A block may also be a symbol that names a method of the app, private ones included:
 `on("s", &:save)` or `vertical(&:sidebar)`. The method gets the arguments it requires.
@@ -93,7 +94,8 @@ A block may also be a symbol that names a method of the app, private ones includ
 | `focused?(:name)` | Whether it has focus; `focused?(nil)` is whether nothing has  |
 
 If another program has written over the screen, `redraw` repairs it, for
-example from a key, or after an editor:
+example from a key, or after an editor. It also puts the terminal back into the mode
+that the app needs, and sets its title again:
 
 ```ruby
 on(:ctrl_l) { redraw }
@@ -235,7 +237,8 @@ Every layout and widget takes:
 
 - `width:`, `height:`: a fixed size in cells, rounded down. When space is short, a
   fixed size is kept and the other widgets get what is left, as long as all the fixed
-  ones fit. The same goes for the fixed columns and rows of a grid.
+  ones fit. The same goes for the fixed columns and rows of a grid. A size of 0 hides the
+  widget: it takes no space, and nothing in it can have the focus.
 - `grow:`: a weight for sharing the leftover space of a `vertical` or
   `horizontal`. A growing widget starts from zero size; a fixed size wins over
   `grow`. Cells of a grid ignore it, and in an `overlay` it means to fill it.
@@ -278,11 +281,12 @@ Printable keys are strings (`"a"`, `"+"`, `" "`). The others are symbols:
 - `:alt_x` and so on, including `:alt_enter`, `:alt_tab`, `:alt_space`, `:alt_backspace`
   and, with Ctrl too, `:alt_ctrl_x`
 
-Modifiers on arrows and other special keys are ignored.
+Modifiers on arrows and other special keys are ignored. An emoji made of several code points,
+such as `"👍🏽"`, is one key.
 
-`on` also takes a printable key as a symbol or a number, such as `on(:q)` or
-`on(1..9)`, the space as `:space`, and the others as strings, such as `on("enter")` or
-`on("\n")`. `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs above, but a range
+`on` also takes ranges, such as `on(:f1..:f12)`, a printable key as a symbol or a number,
+such as `on(:q)` or `on(1..9)`, the space as `:space`, and the others as strings, such as
+`on("enter")` or `on("\n")`. `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs above, but a range
 such as `on(:ctrl_a..:ctrl_z)` leaves those out. The block always gets the key as listed
 here.
 
@@ -301,7 +305,8 @@ on(:paste) { |text| state.lines += text.lines(chomp: true) }
 ```
 
 A key goes to the focused widget first, then to your bindings, then to the
-defaults (Tab and Shift+Tab move focus, Ctrl+C quits), then to `on { |key| }`.
+defaults (Tab and Shift+Tab move focus, and so does `:alt_tab`, which is Shift+Tab on
+the Linux console; Ctrl+C quits), then to `on { |key| }`.
 A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
@@ -362,7 +367,8 @@ end
 ```
 
 The screen also has `type("text")`, `paste("text")`, `advance(seconds)` for
-timers, `resize(width, height)` and `running?`.
+timers, `resize(width, height)` and `running?`. `press` takes keys in every form that
+`on` does, such as `press("enter")` or `press("a".."c")`.
 
 `app` returns the app, and `deliver` runs the posts that are waiting, then
 draws. Posts only run in `deliver`, so tests need no threads:

@@ -17,7 +17,9 @@ module Kudamono
 
       # Takes keys as `on` does.
       def press(*keys)
-        send_keys(keys.map { |key| meant(key) })
+        pressed = []
+        Context.each_of(keys, "press") { |key| pressed << meant(key) }
+        send_keys(pressed)
       end
 
       # Sends text the way a terminal would, one key per character.
@@ -66,9 +68,13 @@ module Kudamono
 
       private
 
-      # A string of several characters names no key, so it stays as it is.
+      # A string of several characters that names no key stays as it is.
       def meant(key)
-        key.is_a?(String) && key.length > 1 ? key : Context.binding_key(key)
+        name = Context.binding_key(key)
+        return name unless key.is_a?(String) && key.length > 1
+        return name if name.is_a?(String) || Keys.name?(name)
+
+        key
       end
 
       def send_keys(keys)

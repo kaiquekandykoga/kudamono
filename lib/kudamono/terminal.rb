@@ -11,8 +11,12 @@ module Kudamono
     MODE = "\e[?1049h\e[?25l\e[?2004h"
     # Save the title and enter the mode; and the reverse.
     ENTER = "\e[22;0t#{MODE}".freeze
-    LEAVE = "\e[0m\e[?2004l\e[?25h\e[?1049l\e[23;0t"
+    # Without an alternate screen, such as on the Linux console, the shell goes on
+    # from the cursor, so it is left on a clear bottom row.
+    LEAVE = "\e[0m\e[?2004l\e[?25h\e[999;1H\e[K\e[?1049l\e[23;0t"
     FALLBACK_SIZE = [80, 24].freeze
+    # What a terminal that is gone raises: EIO on Linux, and macOS the others too.
+    GONE = [Errno::EIO, Errno::ENOTTY, Errno::ENXIO, Errno::EBADF].freeze
 
     def initialize(input: $stdin, output: $stdout)
       @input = input
@@ -37,10 +41,17 @@ module Kudamono
     # Back to the mode `open` set, after another run has left it.
     def resume = write(MODE)
 
+    # Raw mode again, which a program run by the app may have left.
+    def reclaim
+      @input.raw!
+    rescue *GONE
+      nil
+    end
+
     def size
       rows, columns = @output.winsize
       [columns, rows].zip(FALLBACK_SIZE).map { |length, fallback| length.positive? ? length : fallback }
-    rescue Errno::EIO
+    rescue *GONE
       FALLBACK_SIZE # The terminal is gone, which the next `read` reports.
     end
 
@@ -88,17 +99,22 @@ module Kudamono
       IO.new(@output.fileno, "wb", autoclose: false)
     end
 
-    # Linux cannot leave raw mode on a terminal that is gone. Only that failure is
+    # Raw mode cannot be left on a terminal that is gone. Only that failure is
     # ignored: errors of the block, and from entering raw mode, still raise.
     def in_raw_mode
       finished = false
-      result = nil
+      failure = result = nil
       @input.raw do
         result = yield
         finished = true
+      rescue Exception => e # even a signal: it is only kept, to be raised again
+        failure = e
+        raise
       end
       result
-    rescue Errno::EIO
+    rescue *GONE
+      # The block's error, such as a SIGHUP, matters more than the one from leaving.
+      raise failure, cause: failure.cause if failure
       raise unless finished
 
       result

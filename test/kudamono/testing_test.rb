@@ -235,4 +235,47 @@ class TestingTest < AppTestCase
     end
     assert_equal "2024abc", ui.type(2024).paste(:abc).state.text
   end
+
+
+  # The keys an app sees when these are pressed.
+  def pressed(*keys)
+    ui = start do
+      state seen: []
+      on { |key| state.seen << key }
+      view { label "" }
+    end
+    ui.press(*keys).state.seen
+  end
+
+  test "typing a joined emoji before another one keeps both whole" do
+    ["👨‍👩‍👧", "🇧🇷"].each do |emoji|
+      ui = start do
+        state a: ""
+        view { input :a }
+      end
+      ui.type(emoji).press(:left).type(emoji)
+      assert_equal emoji * 2, ui.state.a
+    end
+  end
+
+  test "press takes the name of a key as a string" do
+    names = %w[enter esc f1 f12 ctrl_x ctrl_A alt_x alt_é alt_enter alt_ctrl_a ctrl_space page_up shift_tab]
+    assert_equal %i[enter esc f1 f12 ctrl_x ctrl_a alt_x alt_é alt_enter alt_ctrl_a ctrl_space page_up shift_tab],
+                 pressed(*names)
+    assert_equal [" ", :tab], pressed("space", "ctrl_i")
+    assert_equal ["paste", "alt_up", "ctrl_1", "nope"], pressed("paste", "alt_up", "ctrl_1", "nope")
+  end
+
+  test "press takes ranges, arrays and sets of keys" do
+    assert_equal %w[a b c], pressed("a".."c")
+    assert_equal %w[a b], pressed(%w[a b])
+    assert_equal ["d", :enter], pressed(Set["d", "enter"])
+    assert_equal %i[f9 f10 f11 f12], pressed(:f9..:f12)
+    assert_equal %i[ctrl_g ctrl_k], pressed(:ctrl_g..:ctrl_k)
+    assert_raise_message(/endless/) { pressed("a"..) }
+  end
+
+  test "press composes a decomposed character" do
+    assert_equal ["é"], pressed("e\u0301")
+  end
 end
