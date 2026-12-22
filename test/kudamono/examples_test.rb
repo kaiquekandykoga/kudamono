@@ -4,6 +4,7 @@ require "app_helper"
 require_relative "../../examples/counter"
 require_relative "../../examples/todo"
 require_relative "../../examples/dashboard"
+require_relative "../../examples/signup"
 
 class ExamplesTest < AppTestCase
   test "counter counts up and down and quits" do
@@ -16,6 +17,54 @@ class ExamplesTest < AppTestCase
     assert_false screen.running?
   end
 
+  test "counter works through its buttons" do
+    screen = start(Counter, width: 30, height: 6)
+    assert_include screen.to_s, "[ - ] [ + ] q to quit"
+    screen.press(:tab, :enter, " ")
+    assert_equal 2, screen.state.count
+    screen.press(:shift_tab, :enter)
+    assert_equal 1, screen.state.count
+  end
+
+  test "signup asks for both fields" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.type("Ada")
+    screen.press(:tab, :enter)
+    assert_include screen.to_s, "Name and password are required"
+    screen.type("  ")
+    screen.press(:tab, :enter)
+    assert_equal "Name and password are required", screen.state.message
+  end
+
+  test "signup welcomes and clears" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.type("Ada")
+    screen.press(:tab)
+    screen.type("secret")
+    assert_include screen.to_s, "••••••"
+    assert_not_include screen.to_s, "secret"
+    screen.press(:enter)
+    assert_include screen.to_s, "Welcome, Ada!"
+    screen.press(:tab, :tab, :enter)
+    assert_equal ["", "", ""], [screen.state.name, screen.state.password, screen.state.message]
+    screen.type("Bo")
+    assert_equal "Bo", screen.state.name
+    screen.press(:tab, :tab, :enter)
+    assert_equal "Name and password are required", screen.state.message
+  end
+
+  test "signup submits with its button and quits with esc" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.type("Ada")
+    screen.press(:tab)
+    screen.type("pw")
+    screen.press(:tab, " ")
+    assert_include screen.to_s, "Welcome, Ada!"
+    assert_include screen.to_s, "tab: next  enter: press  esc: quit"
+    screen.press(:esc)
+    assert_false screen.running?
+  end
+
   test "todo adds, selects and deletes items, and quits with esc" do
     screen = start(Todo, width: 40, height: 10)
     screen.type("Milk")
@@ -23,12 +72,41 @@ class ExamplesTest < AppTestCase
     assert_equal ["Buy fruit", "Milk"], screen.state.items
     assert_equal "", screen.state.draft
     assert_include screen.to_s, "2 items"
-    screen.press(:tab, :down, :ctrl_d)
+    screen.press(:down, :ctrl_d)
     assert_equal ["Buy fruit"], screen.state.items
-    screen.press(:ctrl_d, :ctrl_d)
+    assert_equal 0, screen.state.selected
+    screen.press(:ctrl_d, :ctrl_d, :down, :up)
+    assert_empty screen.state.items
+    assert_equal 0, screen.state.selected
+    screen.type("   ")
+    screen.press(:enter)
     assert_empty screen.state.items
     screen.press(:esc)
     assert_false screen.running?
+  end
+
+  test "todo keeps the selected item in sight when they do not all fit" do
+    screen = start(Todo, width: 40, height: 8)
+    1.upto(12) do |n|
+      screen.type("item#{n}")
+      screen.press(:enter)
+    end
+    assert_include screen.to_s, "Buy fruit"
+    assert_not_include screen.to_s, "item12"
+    screen.press(*[:down] * 20)
+    assert_equal 12, screen.state.selected
+    assert_include screen.to_s, "item12"
+    assert_not_include screen.to_s, "Buy fruit"
+    screen.press(*[:up] * 12)
+    assert_include screen.to_s, "Buy fruit"
+  end
+
+  test "dashboard shows percentages and a table of services" do
+    screen = start(Dashboard, width: 60, height: 14)
+    ["CPU", "Memory", "Services", "50%", "99%"].each { |word| assert_include screen.to_s, word }
+    ["name      port  status", "web       80    up", "database  5432  up", "cache     6379  idle"].each do |row|
+      assert_include screen.to_s, "│#{row}"
+    end
   end
 
   test "dashboard updates on a timer" do
@@ -37,7 +115,7 @@ class ExamplesTest < AppTestCase
     screen.advance(2)
     assert_not_equal before, screen.to_s
     assert_include screen.to_s, "Up 2s"
-    %w[CPU Memory Services name █].each { |word| assert_include screen.to_s, word }
+    assert_include screen.to_s, "q: quit"
     screen.press("q")
     assert_false screen.running?
   end

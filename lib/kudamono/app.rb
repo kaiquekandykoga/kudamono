@@ -65,13 +65,10 @@ module Kudamono
       kudamono.quit = true
     end
 
-    # Focuses the list or input bound to `key`; nil removes focus.
-    def focus(key)
-      kudamono.focus = key&.to_sym
-      kudamono.blurred = key.nil?
-    end
+    # Focuses the input or button called `name`; nil removes focus.
+    def focus(name) = kudamono.focus_on(name&.to_sym)
 
-    def focused?(key) = kudamono.focus == key.to_sym
+    def focused?(name) = kudamono.focus == name.to_sym
 
     # Takes over the terminal until the app quits, then returns the app.
     def run(terminal: Terminal.new, clock: Runtime::MONOTONIC)

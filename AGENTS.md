@@ -49,6 +49,9 @@ gem build kudamono.gemspec                       # check packaging
   Development uses only `test-unit` and `rake`.
 - **The DSL is the product.** Before adding a public method, write the app code you
   would like to read. Prefer an option on an existing word to a new word.
+- **Primitives only.** The view words are the layouts `vertical`, `horizontal` and
+  `grid`, and the widgets `label`, `input` and `button`. Anything that can be a
+  helper method combining them belongs in `examples/`, not in `lib/`.
 - Only `Terminal` touches the TTY. Everything else must be testable without one.
 - Text is measured in terminal columns with `Kudamono::Width`, never `String#length`.
 - Control characters in app text must never reach the terminal.

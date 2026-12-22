@@ -39,7 +39,7 @@ class RuntimeTest < AppTestCase
       title "Demo"
       state seen: ""
       on { |key| state.seen += key }
-      view { text "[#{state.seen}]" }
+      view { label "[#{state.seen}]" }
     end
     assert_equal "a", app.state.seen
     assert_equal ["Demo"], terminal.titles
@@ -50,7 +50,7 @@ class RuntimeTest < AppTestCase
 
   test "repaints fully when the size changes" do
     terminal = FakeTerminal.new([0, nil, [8, 3]])
-    run_app(terminal) { view { text "x" } }
+    run_app(terminal) { view { label "x" } }
     assert_equal 2, terminal.output.size
     assert_include terminal.output.last, "\e[2J"
   end
@@ -61,7 +61,7 @@ class RuntimeTest < AppTestCase
       state count: 0
       on("+") { state.count += 1 }
       on("q") { quit }
-      view { text state.count }
+      view { label state.count }
     end
     assert_equal 1, app.state.count
     assert_equal 1, terminal.timeouts.size
@@ -72,7 +72,7 @@ class RuntimeTest < AppTestCase
     app = run_app(terminal) do
       state got: []
       on(:esc) { |key| state.got << key }
-      view { text "" }
+      view { label "" }
     end
     assert_equal [:esc], app.state.got
   end
@@ -82,7 +82,7 @@ class RuntimeTest < AppTestCase
     app = run_app(terminal) do
       state ticks: 0
       every(0.25) { state.ticks += 1 }
-      view { text state.ticks }
+      view { label state.ticks }
     end
     assert_equal [0.1, 0.1, 0.05, 0.1], terminal.timeouts.map { |t| t.round(3) }
     assert_equal 1, app.state.ticks
@@ -94,7 +94,7 @@ class RuntimeTest < AppTestCase
     app = run_app(terminal) do
       state ticks: 0
       every(1) { state.ticks += 1 }
-      view { text state.ticks }
+      view { label state.ticks }
     end
     assert_equal 2, app.state.ticks
   end
@@ -103,7 +103,7 @@ class RuntimeTest < AppTestCase
     terminal = FakeTerminal.new([1, nil], [1, nil])
     run_app(terminal) do
       every(1) { quit }
-      view { text "x" }
+      view { label "x" }
     end
     assert_equal 1, terminal.timeouts.size
   end
@@ -116,7 +116,7 @@ class RuntimeTest < AppTestCase
     renders = 0
     trace = TracePoint.new(:call) { |point| renders += 1 if point.method_id == :canvas }
     terminal = FakeTerminal.new([0.1, nil], [0.1, nil], [0.1, nil])
-    trace.enable { run_app(terminal) { view { text "x" } } }
+    trace.enable { run_app(terminal) { view { label "x" } } }
     assert_equal 1, renders
   end
 end

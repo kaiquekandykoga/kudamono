@@ -7,21 +7,21 @@ class AppTest < AppTestCase
     screen = start do
       state name: "Kai"
       def greeting = "hi #{state.name}"
-      view { text greeting }
+      view { label greeting }
     end
     assert_equal "hi Kai", screen.to_s.rstrip
   end
 
   test "helpers can call widget words, and containers nest" do
     screen = start(width: 12, height: 4) do
-      def card(label) = box(title: label) { row(gap: 1) { yield } }
+      def card(title) = vertical(title: title) { horizontal(gap: 1) { yield } }
       view do
         card("c") do
-          text "a"
-          spacer
-          text "z"
+          label "a"
+          label "", grow: 1
+          label "z"
         end
-        progress 1, width: 2
+        label "██"
       end
     end
     assert_equal "┌ c ───────┐\n│a        z│\n└──────────┘\n██", screen.to_s
@@ -29,8 +29,8 @@ class AppTest < AppTestCase
 
   test "widget words outside the view raise" do
     screen = start do
-      on("x") { text "no" }
-      view { text "" }
+      on("x") { label "no" }
+      view { label "" }
     end
     error = assert_raise(Kudamono::Error) { screen.press("x") }
     assert_match(/view/, error.message)
@@ -46,7 +46,7 @@ class AppTest < AppTestCase
       state seen: []
       on("a", :up) { |key| state.seen << key }
       on { |key| state.seen << [:other, key] }
-      view { text state.seen.size }
+      view { label state.seen.size }
     end
     screen.press("a", :up, "z")
     assert_equal ["a", :up, [:other, "z"]], screen.state.seen
@@ -58,19 +58,19 @@ class AppTest < AppTestCase
       state count: 0
       on("q") { quit }
       on("+") { state.count += 1 }
-      view { text "x" }
+      view { label "x" }
     end
     screen.press("+", "q", "+")
     assert_false screen.running?
     assert_equal 1, screen.state.count
 
-    screen = start { view { text "x" } }
+    screen = start { view { label "x" } }
     screen.press(:ctrl_c)
     assert_false screen.running?
 
     screen = start do
       on(:ctrl_c) { nil }
-      view { text "x" }
+      view { label "x" }
     end
     screen.press(:ctrl_c)
     assert_true screen.running?
@@ -92,7 +92,7 @@ class AppTest < AppTestCase
       view do
         input :a
         input :b
-        text focused?(:a) ? "A" : "B"
+        label focused?(:a) ? "A" : "B"
       end
     end
     assert_equal "A", screen.to_s.split("\n").last
@@ -104,7 +104,7 @@ class AppTest < AppTestCase
     screen = start do
       state last: nil
       on { |key| state.last = key }
-      view { text "x" }
+      view { label "x" }
     end
     screen.press(:tab)
     assert_equal :tab, screen.state.last
@@ -145,20 +145,20 @@ class AppTest < AppTestCase
     assert_equal "x", screen.state.a
   end
 
-  test "list and input blocks run on the app" do
+  test "button and input blocks run on the app" do
     screen = start do
-      state draft: "", items: ["one"], selected: 0, picked: nil
+      state draft: "", items: ["one"], picked: nil
       view do
         input(:draft) do |value|
           state.items << value
           state.draft = ""
         end
-        list(:selected, state.items) { |item, index| state.picked = [item, index] }
+        button("pick") { state.picked = state.items.last }
       end
     end
     screen.type("two")
-    screen.press(:enter, :tab, :down, :enter)
-    assert_equal ["two", 1], screen.state.picked
+    screen.press(:enter, :tab, :enter)
+    assert_equal "two", screen.state.picked
   end
 
   test "class definitions inherit without leaking back" do
@@ -166,7 +166,7 @@ class AppTest < AppTestCase
       title "P"
       state a: 1
       on("p") { state.a += 1 }
-      view { text "a=#{state.a}" }
+      view { label "a=#{state.a}" }
     end
     child = Class.new(parent) do
       title "C"
@@ -193,7 +193,7 @@ class AppTest < AppTestCase
       def dispatch = "d"
       def refresh = add
       on("a") { refresh }
-      view { text "#{render}#{dispatch}#{state.n}" }
+      view { label "#{render}#{dispatch}#{state.n}" }
     end
     screen.press("a")
     assert_equal "rd1", screen.to_s.rstrip

@@ -11,10 +11,14 @@ Counter = Kudamono.app do
   on("q", :esc) { quit }
 
   view do
-    box title: "Counter", border: :round, fg: :cyan do
-      text state.count, align: :center, bold: true
+    vertical title: "Counter", border: :round, fg: :cyan do
+      label state.count, align: :center, bold: true
     end
-    text "+/- to change, q to quit", dim: true
+    horizontal gap: 1 do
+      button("-") { state.count -= 1 }
+      button("+") { state.count += 1 }
+      label "q to quit", dim: true
+    end
   end
 end
 

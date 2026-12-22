@@ -10,7 +10,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 
 - App DSL: `title`, `state`, `on`, `every` and `view`.
-- Widgets: `text`, `column`, `row`, `box`, `spacer`, `list`, `input`,
-  `progress` and `table`.
+- Layouts: `vertical`, `horizontal` and `grid`, with gaps, borders, titles and
+  padding; `vertical` can scroll to a child.
+- Widgets: `label`, `input` and `button`.
 - Focus handling, key parsing, Unicode column widths and differential rendering.
 - `Kudamono::Testing`, a headless driver for app tests.

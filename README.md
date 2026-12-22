@@ -4,6 +4,10 @@ A compact terminal UI framework for Ruby. You declare state, key bindings,
 timers and a view; Kudamono draws the view again after every event and writes
 only what changed. It has no runtime dependencies and needs Ruby 3.2 or newer.
 
+The view is made of six primitives: the layouts `vertical`, `horizontal` and
+`grid`, and the widgets `label`, `input` and `button`. Everything else is a
+helper method that combines them.
+
 ## Install
 
 The gem is not published yet. Build it from a checkout:
@@ -29,17 +33,28 @@ Counter = Kudamono.app do
   on("q", :esc) { quit }
 
   view do
-    box title: "Counter", border: :round, fg: :cyan do
-      text state.count, align: :center, bold: true
+    vertical title: "Counter", border: :round, fg: :cyan do
+      label state.count, align: :center, bold: true
     end
-    text "+/- to change, q to quit", dim: true
+    horizontal gap: 1 do
+      button("-") { state.count -= 1 }
+      button("+") { state.count += 1 }
+      label "q to quit", dim: true
+    end
   end
 end
 
 Counter.run if $PROGRAM_NAME == __FILE__
 ```
 
-More in `examples/`: `ruby -Ilib examples/todo.rb`.
+More in `examples/`, run with `ruby -Ilib examples/todo.rb`:
+
+| Example        | Shows                                                         |
+| -------------- | ------------------------------------------------------------- |
+| `counter.rb`   | State, key bindings and buttons                               |
+| `signup.rb`    | A form: inputs aligned by a grid, buttons, moving focus       |
+| `todo.rb`      | A selectable, scrolling list made of labels                   |
+| `dashboard.rb` | Panels, progress bars, a table and a timer                    |
 
 ## Reference
 
@@ -65,36 +80,87 @@ Subclasses inherit all of these.
 | --------------- | --------------------------------------------------------------- |
 | `state.name`    | Read or write state (`state[:name]` too); unknown names raise   |
 | `quit`          | Leave the app                                                   |
-| `focus(:name)`  | Focus the list or input bound to `name`; `focus(nil)` blurs     |
+| `focus(:name)`  | Focus the input or button called `name`; `focus(nil)` blurs     |
 | `focused?(:name)` | Whether it has focus                                          |
 
-### Widgets
+### Layouts
 
-The view is a column that fills the screen.
+The view itself is a `vertical` that fills the screen. Layouts nest freely.
 
 | Word | Meaning |
 | ---- | ------- |
-| `text value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right` |
-| `column(gap: 0) { }` | Children top to bottom |
-| `row(gap: 0) { }` | Children side by side |
-| `box(title: nil, border: :single, padding: 0) { }` | Bordered column; borders are `:single`, `:round`, `:double`, `:thick` |
-| `spacer` | Takes the leftover space (`grow: 1`) |
-| `list :name, items { \|item, index\| }` | Selectable rows; `state.name` is the index; the block runs on Enter |
-| `input :name, placeholder: "", mask: nil { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
-| `progress value` | Bar for a value from 0.0 to 1.0 |
-| `table rows, header: nil` | Columns sized to their content |
+| `vertical(scroll_to: nil) { }` | Children top to bottom; `scroll_to: index` keeps that child in view when they don't all fit |
+| `horizontal { }` | Children side by side |
+| `grid(columns:, rows: []) { }` | Children in cells, left to right, then top to bottom |
 
-Every widget also takes:
+Every layout also takes:
+
+- `gap:`: cells between children. A grid can set `column_gap:` and `row_gap:`
+  separately.
+- `border:`: `:single`, `:round`, `:double` or `:thick`.
+- `title:`: text on the top border; the border is `:single` unless you choose one.
+- `padding:`: cells between the edge or border and the children.
+
+A grid's `columns:` and `rows:` are either a number of equal parts or an array
+with one size for each:
+
+```ruby
+grid columns: 3 do ... end                  # three equal columns
+grid columns: [:auto, :grow] do ... end     # as wide as its content, then the rest
+grid columns: [20, :grow], rows: [1, :grow] # sizes in cells
+```
+
+Rows that aren't listed are `:auto`. For rows to `:grow`, the grid itself needs
+a height to share, usually by giving it `grow: 1`.
+
+### Widgets
+
+| Word | Meaning |
+| ---- | ------- |
+| `label value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right` |
+| `input :name, placeholder: "", mask: nil { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
+| `button value, name: nil { }` | Runs the block on Enter or Space; `name:` is for `focus` and `focused?` |
+
+A button without a `name:` is recognised between renders by the line its block is
+on and its position among the buttons from that line. Its label may change freely,
+but give it a unique `name:` when buttons made by a loop or a helper can be
+reordered, or appear and disappear, so that focus follows the right one.
+
+A button fills the width it is given; put it in a `horizontal` to keep it compact.
+
+### Sizes and styles
+
+Every layout and widget takes:
 
 - `width:`, `height:`: a fixed size.
-- `grow:`: a weight for sharing leftover space along the row or column. A
-  growing widget starts from zero size; a fixed size wins over `grow`.
+- `grow:`: a weight for sharing the leftover space of a `vertical` or
+  `horizontal`. A growing widget starts from zero size; a fixed size wins over
+  `grow`. Cells of a grid ignore it.
 - `fg:`, `bg:`: `:black`, `:red`, `:green`, `:yellow`, `:blue`, `:magenta`,
   `:cyan`, `:white`, their `:bright_` forms, `0..255` or `"#rrggbb"`.
 - `bold:`, `dim:`, `italic:`, `underline:`, `reverse:`: `true` or `false`.
 
-A box's style colours only its border and title. A `progress` in a row takes the
-whole width unless given `width:` or `grow:`.
+Children don't inherit the style of a layout: it colours the border and title,
+and `bg:` also fills the area behind the children.
+
+### Building your own widgets
+
+A helper method that uses these words is a widget. A progress bar is two labels
+sharing a line by weight:
+
+```ruby
+def bar(value, colour)
+  horizontal do
+    label "", bg: colour, grow: value
+    label "", bg: :bright_black, grow: 1 - value
+  end
+end
+```
+
+To push widgets apart, put `label "", grow: 1` between them. A selectable list is
+a `vertical` of labels, with `reverse:` on the selected one and `scroll_to:` its
+index; see `examples/todo.rb`. A table is a grid of `:auto` columns; see
+`examples/dashboard.rb`.
 
 ### Keys
 
@@ -115,8 +181,8 @@ A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
 | ------- | ------------ |
-| `list`  | `:up`, `:down`, `:home`, `:end`, `:page_up`, `:page_down`, `:enter` (with a block) |
 | `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:enter` (with a block) |
+| `button` | `:enter`, `" "` |
 
 ## Testing your app
 

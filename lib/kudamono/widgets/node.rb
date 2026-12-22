@@ -38,10 +38,13 @@ module Kudamono
 
       def draw(canvas, rect) = fill(canvas, rect)
 
-      def fill(canvas, rect)
-        return unless style.bg
+      # The style the whole area is painted with, if it has to be.
+      def backdrop = (style if style.bg || style.reverse)
 
-        rect.height.times { |row| canvas.write(rect.x, rect.y + row, " " * rect.width, style) }
+      def fill(canvas, rect)
+        look = backdrop or return
+
+        rect.height.times { |row| canvas.write(rect.x, rect.y + row, " " * rect.width, look) }
       end
     end
   end

@@ -113,7 +113,7 @@ module Kudamono
     end
 
     def build
-      @root = @context.build(Widgets::Column.new) { app.instance_exec(&@view) }
+      @root = @context.build(Widgets::Vertical.new) { app.instance_exec(&@view) }
       @focusables = []
       @root.each { |widget| @focusables << widget if widget.is_a?(Widgets::Focusable) }
     end
@@ -142,7 +142,7 @@ module Kudamono
     def cycle_focus(step)
       keys = @focusables.map(&:key).uniq
       current = keys.index(@context.focus) || (step.positive? ? -1 : 0)
-      app.focus(keys[(current + step) % keys.size])
+      @context.focus_on(keys[(current + step) % keys.size])
     end
   end
 end

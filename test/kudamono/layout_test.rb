@@ -3,86 +3,173 @@
 require "widget_helper"
 
 class LayoutTest < WidgetTestCase
-  test "text accepts any object, wraps and aligns" do
-    assert_equal ["42", ""], lines(text(42), 5, 2)
-    assert_equal ["ab", "cd"], lines(text("ab cd"), 3, 2)
-    assert_equal ["ab c", ""], lines(text("ab cd", wrap: false), 4, 2)
-    assert_equal ["    ab"], lines(text("ab", align: :right), 6, 1)
-    assert_equal ["  ab"], lines(text("ab", align: :center), 6, 1)
-    assert_raise(ArgumentError) { text("x", align: :middle) }
+  test "label accepts any object, wraps and aligns" do
+    assert_equal ["42", ""], lines(label(42), 5, 2)
+    assert_equal ["ab", "cd"], lines(label("ab cd"), 3, 2)
+    assert_equal ["ab c", ""], lines(label("ab cd", wrap: false), 4, 2)
+    assert_equal ["    ab"], lines(label("ab", align: :right), 6, 1)
+    assert_equal ["  ab"], lines(label("ab", align: :center), 6, 1)
+    assert_raise(ArgumentError) { label("x", align: :middle) }
   end
 
   test "unknown options raise and name the option" do
-    error = assert_raise(ArgumentError) { text("x", colour: :red) }
+    error = assert_raise(ArgumentError) { label("x", colour: :red) }
     assert_match(/colour/, error.message)
-    assert_raise(ArgumentError) { W::Column.new(gapp: 1) }
+    assert_raise(ArgumentError) { W::Vertical.new(gapp: 1) }
   end
 
-  test "column stacks children with a gap" do
-    column = tree(W::Column.new(gap: 1), text("a"), text("b"))
-    assert_equal ["a", "", "b"], lines(column, 3, 3)
-    assert_equal 3, column.natural_height(3)
-    assert_equal 1, column.natural_width(9)
+  test "vertical stacks children with a gap" do
+    vertical = tree(W::Vertical.new(gap: 1), label("a"), label("b"))
+    assert_equal ["a", "", "b"], lines(vertical, 3, 3)
+    assert_equal 3, vertical.natural_height(3)
+    assert_equal 1, vertical.natural_width(9)
   end
 
-  test "row places children side by side" do
-    row = tree(W::Row.new(gap: 2), text("ab"), text("c\nd"))
-    assert_equal ["ab  c", "    d"], lines(row, 8, 2)
-    assert_equal 2, row.natural_height(8)
-    assert_equal 5, row.natural_width(20)
+  test "horizontal places children side by side" do
+    horizontal = tree(W::Horizontal.new(gap: 2), label("ab"), label("c\nd"))
+    assert_equal ["ab  c", "    d"], lines(horizontal, 8, 2)
+    assert_equal 2, horizontal.natural_height(8)
+    assert_equal 5, horizontal.natural_width(20)
   end
 
   test "grow shares leftover space by weight and uses all of it" do
-    row = tree(W::Row.new, text("aaaaaa", grow: 1, wrap: false), text("bbbbbbbbbbbb", grow: 2, wrap: false))
-    assert_equal ["aaabbbbbbb"], lines(row, 10, 1)
+    horizontal = tree(W::Horizontal.new, label("aaaaaa", grow: 1, wrap: false), label("bbbbbbbbbbbb", grow: 2, wrap: false))
+    assert_equal ["aaabbbbbbb"], lines(horizontal, 10, 1)
   end
 
-  test "spacer pushes what follows to the end" do
-    row = tree(W::Row.new, text("a"), W::Spacer.new, text("z"))
-    assert_equal ["a    z"], lines(row, 6, 1)
-    column = tree(W::Column.new, W::Spacer.new, text("z"))
-    assert_equal ["", "", "z"], lines(column, 1, 3)
+  test "fractional grow weights use exactly all the leftover" do
+    [1, 2, 3, 7, 10, 33, 80, 101].each do |size|
+      (1..99).each do |k|
+        parts = [label("a" * 200, grow: k / 100.0, wrap: false), label("b" * 200, grow: 1 - (k / 100.0), wrap: false)]
+        row = lines(tree(W::Horizontal.new, *parts), size, 1).first
+        assert_equal size, row.length, "k=#{k} size=#{size}"
+        assert_equal (size * k / 100r).floor, row.count("a"), "k=#{k} size=#{size}" if k == 30
+      end
+    end
+  end
+
+  test "weights that do not add up exactly in floating point lose no cell" do
+    [[29, [0.01, 0.01]], [31, [0.1, 0.1, 0.1]]].each do |size, weights|
+      parts = weights.map { |weight| label("a" * 200, grow: weight, wrap: false) }
+      assert_equal "a" * size, lines(tree(W::Horizontal.new, *parts), size, 1).first
+    end
+  end
+
+  test "a zero or negative grow weight does not grow" do
+    [0.0, -1].each do |weight|
+      row = tree(W::Horizontal.new, label("a", grow: weight), label("", grow: 0.5), label("z"))
+      assert_equal ["a    z"], lines(row, 6, 1)
+    end
+  end
+
+  test "an empty growing label pushes what follows to the end" do
+    horizontal = tree(W::Horizontal.new, label("a"), label("", grow: 1), label("z"))
+    assert_equal ["a    z"], lines(horizontal, 6, 1)
+    vertical = tree(W::Vertical.new, label("", grow: 1), label("z"))
+    assert_equal ["", "", "z"], lines(vertical, 1, 3)
   end
 
   test "fixed sizes win and overflow clips later children" do
-    column = tree(W::Column.new, text("aaaa", width: 2, height: 2), text("b"), text("c"))
-    assert_equal ["aa", "aa", "b"], lines(column, 4, 3)
-    row = tree(W::Row.new, text("abcd"), text("ef"))
-    assert_equal ["abc"], lines(row, 3, 1)
+    vertical = tree(W::Vertical.new, label("aaaa", width: 2, height: 2), label("b"), label("c"))
+    assert_equal ["aa", "aa", "b"], lines(vertical, 4, 3)
+    horizontal = tree(W::Horizontal.new, label("abcd"), label("ef"))
+    assert_equal ["abc"], lines(horizontal, 3, 1)
   end
 
-  test "box draws a border with a title" do
-    box = tree(W::Box.new(title: "Hi"), text("x"))
-    assert_equal ["┌ Hi ──┐", "│x     │", "└──────┘"], lines(box, 8, 3)
-    assert_equal 3, box.natural_height(8)
-    assert_equal 6, box.natural_width(20)
+  test "a layout draws a border with a title" do
+    boxed = tree(W::Vertical.new(title: "Hi"), label("x"))
+    assert_equal ["┌ Hi ──┐", "│x     │", "└──────┘"], lines(boxed, 8, 3)
+    assert_equal 3, boxed.natural_height(8)
+    assert_equal 6, boxed.natural_width(20)
   end
 
-  test "box borders, padding and truncated titles" do
-    assert_equal ["╭──╮", "╰──╯"], lines(W::Box.new(border: :round), 4, 2)
-    assert_equal ["╔══╗", "╚══╝"], lines(W::Box.new(border: :double), 4, 2)
-    assert_equal ["┏━━┓", "┗━━┛"], lines(W::Box.new(border: :thick), 4, 2)
-    assert_equal ["┌ ab ┐"], lines(W::Box.new(title: "abcdef"), 6, 1)
-    padded = tree(W::Box.new(padding: 1), text("x"))
+  test "borders, padding and truncated titles" do
+    assert_equal ["╭──╮", "╰──╯"], lines(W::Vertical.new(border: :round), 4, 2)
+    assert_equal ["╔══╗", "╚══╝"], lines(W::Vertical.new(border: :double), 4, 2)
+    assert_equal ["┏━━┓", "┗━━┛"], lines(W::Vertical.new(border: :thick), 4, 2)
+    assert_equal ["┌ ab ┐"], lines(W::Vertical.new(title: "abcdef"), 6, 1)
+    padded = tree(W::Vertical.new(border: :single, padding: 1), label("x"))
     assert_equal ["┌───┐", "│   │", "│ x │", "│   │", "└───┘"], lines(padded, 5, 5)
-    assert_raise(ArgumentError) { W::Box.new(border: :dotted) }
+    error = assert_raise(ArgumentError) { W::Vertical.new(border: :dotted) }
+    assert_match(/dotted/, error.message)
   end
 
-  test "box style colours the border and title but not the content" do
-    out = paint(tree(W::Box.new(title: "t", fg: :red), text("x")), 6, 3).diff(nil)
+  test "layout style colours the border and title but not the content" do
+    out = paint(tree(W::Vertical.new(title: "t", fg: :red), label("x")), 6, 3).diff(nil)
     assert_include out, "\e[0;31m┌ t ─┐"
     assert_include out, "\e[0mx"
   end
 
   test "background fills the area of a widget" do
-    out = paint(tree(W::Row.new(bg: :blue), text("a")), 3, 1).diff(nil)
+    out = paint(tree(W::Horizontal.new(bg: :blue), label("a")), 3, 1).diff(nil)
     assert_include out, "\e[0;44ma  "
   end
 
+  test "padding works without a border" do
+    padded = tree(W::Vertical.new(padding: 1), label("x"))
+    assert_equal ["", " x", ""], lines(padded, 3, 3)
+    assert_equal 3, padded.natural_height(3)
+    assert_equal 3, padded.natural_width(9)
+  end
+
+  test "every layout takes a frame and clips its children to the inside" do
+    horizontal = tree(W::Horizontal.new(border: :single), label("abcdef", wrap: false), label("g"))
+    assert_equal ["┌───┐", "│abc│", "└───┘"], lines(horizontal, 5, 3)
+    assert_equal 3, horizontal.natural_height(20)
+    assert_equal 9, horizontal.natural_width(20)
+  end
+
+  test "layout background fills the border and the inside, using only bg" do
+    node = tree(W::Vertical.new(border: :single, bg: :blue, underline: true), label("x"))
+    out = paint(node, 4, 3).diff(nil)
+    assert_include out, "\e[0;4;44m┌──┐"
+    assert_include out, "\e[0;44mx "
+    assert_not_include out, "\e[0;4;44mx"
+  end
+
+  test "a reversed label highlights its whole row, a reversed layout only its frame" do
+    out = paint(tree(W::Vertical.new, label("ab", reverse: true)), 4, 1).diff(nil)
+    assert_include out, "\e[0;7mab  "
+    out = paint(tree(W::Vertical.new(reverse: true), label("x")), 3, 1).diff(nil)
+    assert_not_include out, "\e[0;7m"
+  end
+
+  def scrolled(index, height, *children, **options)
+    lines(tree(W::Vertical.new(scroll_to: index, **options), *children), 3, height)
+  end
+
+  def abcde = %w[a b c d e].map { |text| label(text) }
+
+  test "scroll_to shifts the content just enough to show that child" do
+    assert_equal %w[a b c], scrolled(nil, 3, *abcde)
+    assert_equal %w[a b c], scrolled(2, 3, *abcde)
+    assert_equal %w[b c d], scrolled(3, 3, *abcde)
+    assert_equal %w[c d e], scrolled(4, 3, *abcde)
+    assert_equal ["a", "b", ""], scrolled(1, 3, label("a"), label("b"))
+  end
+
+  test "scroll_to counts gaps and shows a child taller than the area from its start" do
+    assert_equal ["b", "", "c"], scrolled(2, 3, *abcde, gap: 1)
+    assert_equal %w[b c], scrolled(1, 2, label("a"), label("b\nc\nd"), label("e"))
+  end
+
+  test "scroll_to clamps the index and accepts no children" do
+    assert_equal %w[c d e], scrolled(99, 3, *abcde)
+    assert_equal %w[a b c], scrolled(-4, 3, *abcde)
+    assert_equal ["", ""], scrolled(3, 2)
+  end
+
+  test "scrolled content never draws over the border or the siblings" do
+    list = tree(W::Vertical.new(scroll_to: 4, border: :single, grow: 1), *abcde)
+    column = tree(W::Vertical.new, label("top"), list, label("end"))
+    assert_equal ["top", "┌─┐", "│d│", "│e│", "└─┘", "end"], lines(column, 3, 6)
+    assert_raise(ArgumentError) { W::Horizontal.new(scroll_to: 1) }
+  end
+
   test "tiny sizes never crash" do
-    node = tree(W::Column.new(gap: 1),
-                tree(W::Box.new(title: "世界", padding: 1), text("世界", grow: 1)),
-                tree(W::Row.new(gap: 3), text("ab"), W::Spacer.new))
+    node = tree(W::Vertical.new(gap: 1),
+                tree(W::Vertical.new(title: "世界", padding: 1), label("世界", grow: 1)),
+                tree(W::Horizontal.new(gap: 3), label("ab"), label("", grow: 1)))
     [[0, 0], [1, 1], [1, 0], [0, 1], [2, 2], [3, 9]].each do |width, height|
       assert_nothing_raised { paint(node, width, height) }
       assert_nothing_raised { node.natural_height(width) + node.natural_width(width) }
