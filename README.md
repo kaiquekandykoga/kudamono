@@ -128,7 +128,7 @@ a height to share, usually by giving it `grow: 1`.
 
 | Word | Meaning |
 | ---- | ------- |
-| `label value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right` |
+| `label value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right`; escape sequences, such as colour codes, are removed |
 | `input :name, placeholder: "", mask: nil { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
 | `button value, name: nil { }` | Runs the block on Enter or Space; `name:` is for `focus` and `focused?` |
 

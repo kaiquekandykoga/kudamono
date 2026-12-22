@@ -339,6 +339,6 @@ class AppTest < AppTestCase
     ui.press(:f1) # so that the view is built without focus
     ui.paste("a\e[31mb")
     assert_equal "a\e[31mb", ui.state.pasted
-    assert_equal ["a[31mb", "a[31mb"], ui.to_s.lines.map(&:rstrip)
+    assert_equal ["ab", "ab"], ui.to_s.lines.map(&:rstrip)
   end
 end

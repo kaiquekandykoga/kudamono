@@ -23,6 +23,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - A line feed is now `:enter`, so Ctrl+J can no longer be bound separately from
   Enter.
 - Drawing is several times faster, with the same output.
+- Whole escape sequences, such as colour codes, are removed from text. Before, only
+  the `ESC` byte was, which left text such as `[32m` on the screen.
 - Pasted text is inserted into the focused input as one edit, and is no longer
   read as key presses.
 

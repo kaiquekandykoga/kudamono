@@ -119,7 +119,7 @@ class InputTest < WidgetTestCase
 
   test "a paste loses control characters, has spaces for newlines and never submits" do
     press(paste("a\e[31mb\nc\td\u0007\n"))
-    assert_equal "a[31mb c d ", @state.draft
+    assert_equal "ab c d ", @state.draft
     assert_equal [], @sent
   end
 end
