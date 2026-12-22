@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.0]
+
 ### Added
 
 - Ctrl+W in an `input` deletes the word before the cursor. Words are separated by
