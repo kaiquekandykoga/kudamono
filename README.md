@@ -82,6 +82,7 @@ Subclasses inherit all of these.
 | `screen.width`, `screen.height` | The size of the terminal in cells; the view runs again when it is resized |
 | `quit`          | Leave the app                                                   |
 | `redraw`        | Paint every cell next time, not only the ones that changed      |
+| `post { }`      | Run the block on the app's thread, then draw; see Background work |
 | `focus(:name)`  | Focus the input or button called `name`; `focus(nil)` blurs     |
 | `focused?(:name)` | Whether it has focus                                          |
 
@@ -193,6 +194,38 @@ A focused input therefore receives `"q"` before your `on("q")` does.
 | `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:enter` (with a block) |
 | `button` | `:enter`, `" "` |
 
+### Background work
+
+`post { }` is a method of the app. It hands a block to the app's own thread.
+The block runs like a key block, and then the screen is drawn again. `post`
+returns at once. You can call it from any thread or signal handler.
+
+```ruby
+def follow(io)
+  @reader = Thread.new do
+    io.each_line(chomp: true) { |line| post { state.lines << line } }
+    post { state.note = "done" }
+  end
+end
+```
+
+Change state only inside `post`. Then state is only ever changed on one thread,
+and you need no locks.
+
+`run` doesn't stop your threads or processes. Stop what you started when it
+returns.
+
+Posts made before `run` run once it starts. Posts made after `quit` are
+dropped.
+
+To quit cleanly on `TERM`, you need the instance:
+
+```ruby
+app = Counter.new
+Signal.trap("TERM") { app.post { quit } }
+app.run
+```
+
 ## Testing your app
 
 `Kudamono::Testing` runs an app without a terminal, through the same code:
@@ -215,6 +248,16 @@ end
 
 The screen also has `type("text")`, `advance(seconds)` for timers,
 `resize(width, height)` and `running?`.
+
+`app` returns the app, and `deliver` runs the posts that are waiting, then
+draws. Posts only run in `deliver`, so tests need no threads:
+
+```ruby
+screen.app.post { quit }
+screen.deliver
+
+assert_false screen.running?
+```
 
 ## Development
 

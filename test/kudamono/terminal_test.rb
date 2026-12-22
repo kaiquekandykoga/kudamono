@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "io/console"
+require "io/wait"
 require "pty"
 require "stringio"
 
@@ -67,5 +68,76 @@ class TerminalTest < Test::Unit::TestCase
     terminal.write("x")
     terminal.title = "a\a\e]b\nc"
     assert_equal "x\e]0;a]b c\a", output.string
+  end
+
+  test "read returns :wake after wake was called" do
+    @terminal.open do
+      @terminal.wake
+      assert_equal :wake, @terminal.read(5)
+    end
+  end
+
+  test "read returns the bytes when a wake-up came too" do
+    @terminal.open do
+      @terminal.wake
+      @master << "a"
+      @slave.wait_readable(5)
+      assert_equal "a", @terminal.read(5)
+    end
+  end
+
+  test "a wake-up is reported once, however often wake was called and even beside bytes" do
+    @terminal.open do
+      3.times { @terminal.wake }
+      assert_equal :wake, @terminal.read(5)
+      assert_nil @terminal.read(0)
+
+      @terminal.wake
+      @master << "a"
+      @slave.wait_readable(5)
+      assert_equal "a", @terminal.read(5)
+      assert_nil @terminal.read(0)
+    end
+  end
+
+  test "any number of wake calls with nobody reading neither block nor raise" do
+    @terminal.open do
+      assert_nothing_raised { 100_000.times { @terminal.wake } }
+      assert_equal :wake, @terminal.read(5)
+      assert_nil @terminal.read(0)
+    end
+  end
+
+  test "wake does nothing before open" do
+    assert_nil @terminal.wake
+    assert_nil @terminal.read(0)
+  end
+
+  test "the wake-up pipe is closed when open ends, and wake then does nothing" do
+    pipe = nil
+    original = IO.method(:pipe)
+    IO.define_singleton_method(:pipe) { pipe = original.call }
+    begin
+      @terminal.open { @terminal.wake }
+      assert_true pipe.all?(&:closed?)
+      assert_nil @terminal.wake
+      assert_nil @terminal.read(0)
+
+      assert_raise(RuntimeError) { @terminal.open { raise "boom" } }
+      assert_true pipe.all?(&:closed?)
+      assert_nil @terminal.wake
+    ensure
+      IO.define_singleton_method(:pipe, original)
+    end
+  end
+
+  # Another thread can take the pipe just before `open` closes it.
+  test "waking a pipe that has just been closed does nothing" do
+    [IOError, Errno::EPIPE].each do |error|
+      waker = Object.new
+      waker.define_singleton_method(:write_nonblock) { |*, **| raise error }
+      @terminal.instance_variable_set(:@waker, waker)
+      assert_nil @terminal.wake
+    end
   end
 end

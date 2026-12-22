@@ -81,4 +81,57 @@ class TestingTest < AppTestCase
     ui.press(:ctrl_l)
     assert_equal "x", ui.to_s.rstrip
   end
+
+  test "deliver runs a post on the app, then draws" do
+    ui = start(width: 10, height: 1) do
+      state seen: nil
+      view { label state.seen.class }
+    end
+    app = ui.app
+    app.post { state.seen = self }
+    assert_same ui, ui.deliver
+    assert_same app, ui.state.seen
+    assert_not_equal "NilClass", ui.to_s.rstrip
+  end
+
+  test "deliver runs only the posts waiting when it starts, in order" do
+    ui = start(width: 10, height: 1) do
+      state seen: []
+      def again
+        state.seen << :again
+        post { again } if state.seen.count(:again) < 3
+      end
+      view { label state.seen.size }
+    end
+    ui.app.post { ui.app.again }
+    ui.app.post { state.seen << :second }
+    ui.deliver
+    assert_equal %i[again second], ui.state.seen
+    ui.deliver
+    assert_equal %i[again second again], ui.state.seen
+  end
+
+  test "quit in a post stops the app and the posts after it" do
+    ui = start do
+      state seen: []
+      view { label "x" }
+    end
+    ui.app.post { quit }
+    ui.app.post { state.seen << :after }
+    ui.deliver
+    assert_false ui.running?
+    assert_equal [], ui.state.seen
+    ui.deliver
+    assert_equal [], ui.state.seen
+  end
+
+  test "press and advance leave posts waiting for deliver" do
+    ui = start(Clock)
+    ui.app.post { state.ticks = 100 }
+    ui.press("z")
+    ui.advance(1)
+    assert_equal 1, ui.state.ticks
+    ui.deliver
+    assert_equal "ticks 100", ui.to_s.rstrip
+  end
 end

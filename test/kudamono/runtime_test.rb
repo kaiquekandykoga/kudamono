@@ -5,13 +5,14 @@ require "app_helper"
 class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
-    attr_reader :output, :titles, :timeouts, :size, :now, :state
+    attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes
 
     def initialize(*steps)
       @steps = steps
       @output = []
       @titles = []
       @timeouts = []
+      @wakes = 0
       @size = [10, 2]
       @now = 0.0
     end
@@ -24,6 +25,9 @@ class RuntimeTest < AppTestCase
     end
 
     def write(data) = @output << data
+    def wake
+      @wakes += 1
+    end
     def title=(title)
       @titles << title
     end
@@ -33,7 +37,8 @@ class RuntimeTest < AppTestCase
       seconds, bytes, size = @steps.shift || [0, :eof]
       @now += seconds
       @size = size if size
-      bytes
+      # A lambda stands for what happens elsewhere during the wait.
+      bytes.respond_to?(:call) ? bytes.call : bytes
     end
   end
 
@@ -285,6 +290,185 @@ class RuntimeTest < AppTestCase
     app = run_app(terminal) do
       state calls: 0
       def redraw = state.calls += 1
+      view { label "x" }
+    end
+    assert_equal 0, app.state.calls
+  end
+
+  def run_instance(app, terminal) = app.run(terminal: terminal, clock: -> { terminal.now })
+
+  # A step in which another thread posts the block and so ends the wait.
+  def posting(app, &block)
+    lambda do
+      app.post(&block)
+      :wake
+    end
+  end
+
+  test "a post that ends the wait runs and is painted" do
+    app = Kudamono.app do
+      state seen: "-"
+      view { label state.seen }
+    end.new
+    terminal = FakeTerminal.new([0, posting(app) { state.seen = "posted" }])
+    run_instance(app, terminal)
+    assert_equal "posted", app.state.seen
+    assert_equal 2, terminal.output.size
+    assert_include terminal.output.last, "posted"
+  end
+
+  test "with nothing posted, neither idle steps nor wake-ups build or paint" do
+    terminal = FakeTerminal.new([0.1, nil], [0, :wake], [0, :wake])
+    app = run_app(terminal) do
+      state runs: 0
+      view { label state.runs += 1 }
+    end
+    assert_equal 1, app.state.runs
+    assert_equal 1, terminal.output.size
+  end
+
+  test "post wakes the terminal while the app runs, and only then" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.post { nil }
+    terminal = FakeTerminal.new([0, posting(app) { nil }])
+    assert_equal 0, terminal.wakes
+    run_instance(app, terminal)
+    assert_equal 1, terminal.wakes
+    app.post { nil }
+    assert_equal 1, terminal.wakes
+  end
+
+  test "an error in a post is raised from run, with the terminal restored and wake cleared" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.post { raise "boom" }
+    terminal = FakeTerminal.new([0, nil])
+    assert_raise_message("boom") { run_instance(app, terminal) }
+    assert_equal :restored, terminal.state
+    app.post { nil }
+    assert_equal 0, terminal.wakes
+  end
+
+  test "posts made before run are run by the first step, without waiting" do
+    app = Kudamono.app do
+      state seen: []
+      view { label state.seen.join }
+    end.new
+    app.post { state.seen << "a" }
+    app.post { state.seen << "b" }
+    terminal = FakeTerminal.new([0, nil])
+    run_instance(app, terminal)
+    assert_equal %w[a b], app.state.seen
+    assert_equal 0, terminal.timeouts.first
+    assert_equal Kudamono::Runtime::IDLE, terminal.timeouts.last
+    assert_equal 2, terminal.output.size
+  end
+
+  test "many posts waiting cause one build and one paint" do
+    app = Kudamono.app do
+      state count: 0, runs: 0
+      view do
+        state.runs += 1
+        label state.count
+      end
+    end.new
+    terminal = FakeTerminal.new([0, -> { 50.times { app.post { state.count += 1 } } && :wake }])
+    run_instance(app, terminal)
+    assert_equal [50, 2], [app.state.count, app.state.runs]
+    assert_equal 2, terminal.output.size
+  end
+
+  test "a post that posts itself runs once a step, and keys are still handled" do
+    app = Kudamono.app do
+      state log: []
+      def again
+        state.log << :post
+        post { again }
+      end
+      on("k") { state.log << :key }
+      view { label "" }
+    end.new
+    app.post { again }
+    terminal = FakeTerminal.new([0, nil], [0, "k"], [0, nil])
+    run_instance(app, terminal)
+    assert_equal %i[post key post post], app.state.log
+    assert_equal [0, 0, 0, 0], terminal.timeouts
+  end
+
+  test "a post made by a key block runs in the same step" do
+    terminal = FakeTerminal.new([0, "a"])
+    app = run_app(terminal) do
+      state seen: "-"
+      on("a") { post { state.seen = "p" } }
+      view { label state.seen }
+    end
+    assert_equal "p", app.state.seen
+    assert_equal 2, terminal.output.size
+    assert_include terminal.output.last, "p"
+  end
+
+  test "the end of input runs no posts" do
+    app = Kudamono.app do
+      state ran: false
+      view { label "x" }
+    end.new
+    input_ends = lambda do
+      app.post { state.ran = true }
+      :eof
+    end
+    terminal = FakeTerminal.new([0, input_ends])
+    run_instance(app, terminal)
+    assert_false app.state.ran
+  end
+
+  test "quit in a post stops the app before the posts and timers after it" do
+    app = Kudamono.app do
+      state ran: []
+      every(1) { state.ran << :timer }
+      view { label "x" }
+    end.new
+    app.post { quit }
+    app.post { state.ran << :post }
+    terminal = FakeTerminal.new([1, nil], [1, nil])
+    run_instance(app, terminal)
+    assert_equal [], app.state.ran
+    assert_equal 1, terminal.timeouts.size
+    assert_equal 1, terminal.output.size
+  end
+
+  test "a step handles keys, then posts, then timers" do
+    app = Kudamono.app do
+      state log: []
+      every(1) { state.log << :timer }
+      on("k") { state.log << :key }
+      view { label "" }
+    end.new
+    app.post { state.log << :post }
+    run_instance(app, FakeTerminal.new([1, "k"]))
+    assert_equal %i[key post timer], app.state.log
+  end
+
+  test "a lone escape arrives while posts keep coming" do
+    app = Kudamono.app do
+      state got: []
+      on(:esc) { |key| state.got << key }
+      view { label "" }
+    end.new
+    busy = posting(app) { nil }
+    terminal = FakeTerminal.new([0, "\e"], [0.05, busy], [0.05, busy])
+    run_instance(app, terminal)
+    assert_equal [:esc], app.state.got
+  end
+
+  test "an arrow split around a wake-up is still an arrow" do
+    terminal = FakeTerminal.new([0, "\e"], [0.05, :wake], [0.01, "[A"])
+    assert_equal [[:up, 0.06]], keys_pressed(terminal)
+  end
+
+  test "an app's own post helper is not called by the runtime" do
+    terminal = FakeTerminal.new([0, "a"], [0, :wake])
+    app = run_app(terminal) do
+      state calls: 0
+      def post = state.calls += 1
       view { label "x" }
     end
     assert_equal 0, app.state.calls

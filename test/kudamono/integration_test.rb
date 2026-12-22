@@ -2,6 +2,7 @@
 
 require "test_helper"
 require "io/console"
+require "io/wait"
 require "pty"
 require "rbconfig"
 require "shellwords"
@@ -77,6 +78,42 @@ class IntegrationTest < Test::Unit::TestCase
       expect(Regexp.new(Regexp.escape(LEAVE)))
       expect(/boom/)
       assert_restored(status: 1)
+    end
+  end
+
+  test "a post from another thread is drawn though no key is pressed" do
+    app = <<~RUBY
+      Kudamono.run do
+        state note: "ready"
+        on("g") do
+          Thread.new do
+            sleep 0.3 # so that the app is back waiting for input
+            post { state.note = "posted" }
+          end
+        end
+        view { label state.note }
+      end
+    RUBY
+    session(RbConfig.ruby, "-w", "-Ilib", "-rkudamono", "-e", app) do |writer|
+      expect(/ready/)
+      writer.write("g")
+      expect(/posted/)
+      writer.write("\x03")
+      assert_restored(status: 0)
+    end
+  end
+
+  test "a TERM trap can post quit, which restores the terminal" do
+    app = <<~RUBY
+      app = Kudamono.app { view { label "pid=\#{Process.pid}." } }.new
+      Signal.trap("TERM") { app.post { quit } }
+      app.run
+    RUBY
+    session(RbConfig.ruby, "-w", "-Ilib", "-rkudamono", "-e", app) do
+      pid = expect(/pid=(\d+)\./)[1].to_i
+      Process.kill(:TERM, pid)
+      expect(Regexp.new(Regexp.escape(LEAVE)))
+      assert_restored(status: 0)
     end
   end
 end

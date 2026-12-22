@@ -46,8 +46,15 @@ module Kudamono
         self
       end
 
+      def deliver
+        @runtime.deliver
+        render
+        self
+      end
+
+      def app = @runtime.app
       def to_s = @canvas.to_s
-      def state = @runtime.app.state
+      def state = app.state
       def running? = @runtime.running?
 
       private

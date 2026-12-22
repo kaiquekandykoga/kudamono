@@ -236,4 +236,55 @@ class AppTest < AppTestCase
     ui.resize(10, 1)
     assert_equal "mine", ui.to_s.rstrip
   end
+
+  test "post needs a block" do
+    app = Kudamono.app { view { label "x" } }.new
+    assert_raise(ArgumentError) { app.post }
+  end
+
+  test "post returns nil" do
+    app = Kudamono.app { view { label "x" } }.new
+    assert_nil app.post { nil }
+  end
+
+  test "posts made after quitting are dropped, so they don't pile up" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.quit
+    assert_nil app.post { nil }
+    assert_equal 0, app.kudamono.posts.size
+  end
+
+  # Another thread must never be the one to build what post needs.
+  test "an app has what post needs as soon as it is made" do
+    app = Kudamono.app { view { label "x" } }.new.freeze
+    assert_nothing_raised { app.post { nil } }
+  end
+
+  test "post works from a signal handler before run" do
+    ui = start do
+      state seen: false
+      view { label "x" }
+    end
+    app = ui.app
+    previous = Signal.trap("USR2") { app.post { state.seen = true } }
+    begin
+      Process.kill("USR2", Process.pid)
+    ensure
+      Signal.trap("USR2", previous)
+    end
+    ui.deliver
+    assert_true ui.state.seen
+  end
+
+  test "a subclass initialize may use state without calling super" do
+    app = Class.new(Kudamono::App) do
+      state name: "a"
+      view { label state.name }
+
+      def initialize
+        state.name = "b"
+      end
+    end
+    assert_equal "b", start(app).to_s.rstrip
+  end
 end

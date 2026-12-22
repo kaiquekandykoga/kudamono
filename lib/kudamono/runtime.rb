@@ -34,11 +34,14 @@ module Kudamono
     def run(terminal)
       parser = Keys.new
       terminal.open do
+        @context.wake = terminal.method(:wake)
         terminal.title = app.class.title if app.class.title
         @painted = nil
         resize(*terminal.size)
         paint(terminal)
         nil while running? && step(terminal, parser)
+      ensure
+        @context.wake = nil
       end
     end
 
@@ -57,6 +60,18 @@ module Kudamono
       end
       refresh unless due.empty?
       !due.empty?
+    end
+
+    # Runs the posts waiting now, so that a flood can't lock out the keys.
+    def deliver
+      waiting = @context.posts.size
+      waiting.times do
+        break unless running?
+
+        app.instance_exec(&@context.posts.pop)
+      end
+      refresh if waiting.positive? && running?
+      waiting.positive?
     end
 
     def press(key)
@@ -89,10 +104,11 @@ module Kudamono
       return false if data == :eof
 
       resized = resize(*terminal.size)
-      keys = read_keys(data, parser)
+      keys = read_keys((data unless data == :wake), parser)
       keys.each { |key| press(key) }
+      posted = deliver
       fired = tick
-      paint(terminal) if resized || fired || !keys.empty?
+      paint(terminal) if resized || posted || fired || !keys.empty?
       true
     end
 
@@ -112,6 +128,8 @@ module Kudamono
     end
 
     def wait
+      return 0 unless @context.posts.empty?
+
       wake = [next_due, @escape_deadline].compact.min
       wake ? (wake - @clock.call).clamp(0, IDLE) : IDLE
     end
