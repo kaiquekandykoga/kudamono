@@ -14,17 +14,13 @@ concurrency:
 
 jobs:
   test:
-    name: Test (Ruby ${{ matrix.ruby }}, ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: Test (Ruby ${{ matrix.ruby }})
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
         ruby: ["3.2", "3.3", "3.4", "4.0"]
-        include:
-          - os: macos-latest
-            ruby: "4.0"
     steps:
       - uses: actions/checkout@v7
       - uses: ruby/setup-ruby@v1
