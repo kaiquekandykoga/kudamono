@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Ctrl+W in an `input` deletes the word before the cursor. Words are separated by
+  whitespace. An app's own `on(:ctrl_w)` no longer runs while an input has the focus.
+
 ## [0.2.0]
 
 ### Added

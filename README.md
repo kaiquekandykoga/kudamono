@@ -266,7 +266,7 @@ A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
 | ------- | ------------ |
-| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:enter` (with a block), pasted text |
+| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:ctrl_w` (delete the word before the cursor), `:enter` (with a block), pasted text |
 | `button` | `:enter`, `" "` |
 
 ### Background work

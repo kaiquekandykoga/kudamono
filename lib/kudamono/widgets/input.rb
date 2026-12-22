@@ -26,6 +26,7 @@ module Kudamono
         when :backspace then cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join)
         when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join)
         when :ctrl_u then edit("", @chars.drop(cursor).join)
+        when :ctrl_w then edit(@chars.take(previous_word_start).join, @chars.drop(cursor).join)
         when :left then move(cursor - 1)
         when :right then move(cursor + 1)
         when :home, :ctrl_a then move(0)
@@ -45,6 +46,15 @@ module Kudamono
       end
 
       def insert(text) = edit(@chars[0...cursor].join + text, @chars.drop(cursor).join)
+
+      def previous_word_start
+        position = cursor
+        position -= 1 while position.positive? && space?(@chars[position - 1])
+        position -= 1 while position.positive? && !space?(@chars[position - 1])
+        position
+      end
+
+      def space?(char) = char.match?(/\A[[:space:]]+\z/)
 
       # Replaces the value, leaving the cursor between the two halves.
       def edit(before, after)

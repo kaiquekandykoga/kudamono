@@ -39,6 +39,63 @@ class InputTest < WidgetTestCase
     assert_equal "c", @state.draft
   end
 
+  test "ctrl_w deletes the word before the cursor" do
+    @state.draft = "foo bar-baz.rb"
+    assert_true press(:ctrl_w)
+    assert_equal "foo ", @state.draft
+  end
+
+  test "ctrl_w also deletes the whitespace between the word and the cursor" do
+    @state.draft = "one two  "
+    press(:ctrl_w)
+    assert_equal "one ", @state.draft
+    @state.draft = "   "
+    press(:ctrl_w)
+    assert_equal "", @state.draft
+  end
+
+  test "ctrl_w treats any Unicode whitespace as a word separator" do
+    ["\n", "\u3000"].each do |space|
+      @memory.clear
+      @state.draft = "one#{space}two#{space}"
+      press(:ctrl_w)
+      assert_equal "one#{space}", @state.draft, space.inspect
+    end
+  end
+
+  test "ctrl_w inside a word deletes only the part before the cursor" do
+    @state.draft = "one two"
+    press(:left, :ctrl_w)
+    assert_equal "one o", @state.draft
+    press(paste("tw"))
+    assert_equal "one two", @state.draft
+  end
+
+  test "ctrl_w at the start or in an empty input changes nothing but is consumed" do
+    assert_true press(:ctrl_w)
+    assert_equal "", @state.draft
+    @state.draft = "abc"
+    assert_true press(:home, :ctrl_w)
+    assert_equal "abc", @state.draft
+  end
+
+  test "ctrl_w removes whole graphemes" do
+    @state.draft = "a 世界e\u0301👨\u200D👩"
+    press(:ctrl_w)
+    assert_equal "a ", @state.draft
+    @memory.clear
+    @state.draft = "x \u0301y"
+    press(:ctrl_w)
+    assert_equal "", @state.draft
+  end
+
+  test "ctrl_w works the same when masked" do
+    @state.draft = "one two"
+    input(mask: true).handle(:ctrl_w)
+    assert_equal "one ", @state.draft
+    assert_equal "••••[ ]", shown(mask: true)
+  end
+
   test "edges are harmless" do
     press(:left, :backspace, :delete, :right, :right)
     assert_equal "", @state.draft
