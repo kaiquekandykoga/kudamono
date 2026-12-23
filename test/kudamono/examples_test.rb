@@ -571,6 +571,58 @@ class ExamplesTest < AppTestCase
     end
   end
 
+  # The file pane's rows as text, without the status line.
+  def file_pane(screen) = rows(screen)[0...-1].map { |row| row[0, 26] }
+
+  test "files selects the file that is clicked" do
+    browsing do |screen|
+      screen.click("a.txt")
+      assert_equal "a.txt", screen.state.entries[screen.state.selected]
+      assert screen.app.focused?(:files)
+      # Row 0 is the border, and the other pane has the name as its title.
+      assert screen.style_at(2, screen.state.selected + 1).reverse
+      assert_include screen.to_s, "1 alpha"
+    end
+  end
+
+  test "files does not move a long list when a file in sight is clicked" do
+    browsing do |screen, dir|
+      30.times { |n| File.write(File.join(dir, format("f%02d", n)), "") }
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "f20")
+      assert_not_include screen.to_s, "a.txt"
+      before = file_pane(screen)
+      screen.click("f15")
+      assert_equal "f15", screen.state.entries[screen.state.selected]
+      assert_equal before, file_pane(screen)
+      screen.press(:up)
+      assert_equal before, file_pane(screen)
+    end
+  end
+
+  test "files moves to the line of the text that is clicked" do
+    browsing do |screen|
+      select(screen, "b.txt")
+      screen.click("line 5")
+      assert screen.app.focused?(:text)
+      assert_equal 4, screen.state.line
+      assert screen.style_at("line 5").reverse
+    end
+  end
+
+  test "files scrolls the text with the wheel and leaves the focus on the files" do
+    browsing do |screen|
+      select(screen, "b.txt")
+      3.times { screen.scroll("line 3", :down) }
+      assert_equal 3, screen.state.line
+      screen.scroll("line 3", :up)
+      assert_equal 2, screen.state.line
+      assert screen.app.focused?(:files)
+      assert_equal "b.txt", screen.state.entries[screen.state.selected]
+    end
+  end
+
   test "files quits with q or esc and keeps its status line on a narrow terminal" do
     ["q", :esc].each do |key|
       browsing do |screen|

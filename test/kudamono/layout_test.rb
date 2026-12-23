@@ -839,7 +839,8 @@ class CountedListTest < AppTestCase
   HEIGHTS = [[1], [2, 1, 3], [1, 1, 7]].freeze
 
   Lists = Kudamono.app do
-    state counted: false, count: 12, scroll: nil, heights: [1], fixed: false, gap: 0, padding: 0, border: nil, height: 5
+    state counted: false, count: 12, scroll: nil, heights: [1], fixed: false, gap: 0, padding: 0, border: nil,
+          height: 5, name: nil
 
     define_method(:row) do |index|
       lines = state.heights[index % state.heights.size]
@@ -849,7 +850,7 @@ class CountedListTest < AppTestCase
 
     view do
       options = { gap: state.gap, padding: state.padding, border: state.border, scroll_to: state.scroll,
-                  height: state.height }
+                  height: state.height, name: state.name }
       if state.counted
         vertical(count: state.count, **options) { |index| row(index) }
       else
@@ -875,6 +876,21 @@ class CountedListTest < AppTestCase
       [count, gap, padding, border, height, state.heights, state.fixed, wrong] unless wrong.empty?
     end
     assert_equal [], different
+  end
+
+  test "a named counted list stays where the whole one would, wherever it is walked" do
+    random = Random.new(1)
+    different = 60.times.filter_map do |walk|
+      screens = [false, true].map { |counted| start(Lists, width: 12, height: 6).tap { |s| s.state.counted = counted } }
+      setup = { name: :list, count: 30, scroll: 0, gap: walk % 2, border: (:single if walk % 4 > 1),
+                heights: HEIGHTS[walk % 3], fixed: walk % 8 > 3 }
+      history = [setup] + Array.new(25) { step(random, setup) }
+      wrong = history.index do |changes|
+        screens.map { |screen| changed(screen, changes) }.uniq.size > 1
+      end
+      [walk, history.take(wrong + 1)] if wrong
+    end
+    assert_equal [], different.take(1)
   end
 
   test "a long list builds only what can be in sight" do
@@ -986,10 +1002,113 @@ class CountedListTest < AppTestCase
 
   private
 
+  # A move of the target, mostly, or a change of the area or of the list.
+  def step(random, walked)
+    case random.rand(10)
+    when 0 then { height: [1, 3, 4, 6, nil].sample(random: random) }
+    when 1 then { count: walked[:count] = [0, 2, 9, 30].sample(random: random) }
+    when 2, 3 then { scroll: walked[:scroll] = random.rand(walked[:count] + 1) }
+    else
+      to = walked[:scroll] + [-2, -1, 1, 2].sample(random: random)
+      { scroll: walked[:scroll] = to.clamp(0, walked[:count]) }
+    end
+  end
+
+  def changed(screen, changes)
+    changes.each { |name, value| screen.state[name] = value }
+    screen.deliver.to_s
+  end
+
   def drawn(screen, scroll, counted)
     screen.state.scroll = scroll
     screen.state.counted = counted
     screen.deliver
     screen.to_s
+  end
+end
+
+class ListPositionTest < AppTestCase
+  List = Kudamono.app do
+    state selected: 0, count: 20, name: :list, shown: true, query: "", height: 4
+    view do
+      input :query
+      if state.shown
+        vertical(name: state.name, scroll_to: state.selected, height: state.height) do
+          state.count.times { |i| label "row #{i}", reverse: i == state.selected }
+        end
+      end
+    end
+  end
+
+  def shown(screen, **changes)
+    changes.each { |name, value| screen.state[name] = value }
+    screen.deliver.to_s.scan(/row (\d+)/).flatten.map(&:to_i)
+  end
+
+  test "a named list moves only as far as needed to show its target" do
+    screen = start(List, height: 6)
+    assert_equal [0, 1, 2, 3], shown(screen)
+    assert_equal [4, 5, 6, 7], shown(screen, selected: 7)
+    assert_equal [4, 5, 6, 7], shown(screen, selected: 5)
+    assert_equal [4, 5, 6, 7], shown(screen, selected: 4)
+    assert_equal [3, 4, 5, 6], shown(screen, selected: 3)
+    assert_equal [6, 7, 8, 9], shown(screen, selected: 9)
+  end
+
+  test "a list without a name keeps the target at the bottom" do
+    screen = start(List, height: 6)
+    shown(screen, name: nil, selected: 7)
+    assert_equal [2, 3, 4, 5], shown(screen, selected: 5)
+  end
+
+  test "a list leaves no room below its last child when there is more above" do
+    screen = start(List, height: 10)
+    assert_equal [16, 17, 18, 19], shown(screen, selected: 19)
+    assert_equal [13, 14, 15, 16], shown(screen, selected: 16, count: 17)
+    assert_equal [11, 12, 13, 14, 15, 16], shown(screen, height: 6)
+    assert_equal [0, 1, 2], shown(screen, selected: 0, count: 3)
+    assert_equal [0, 1, 2, 3, 4, 5], shown(screen, count: 20)
+  end
+
+  test "a list that left the view starts afresh" do
+    screen = start(List, height: 6)
+    shown(screen, selected: 9)
+    shown(screen, selected: 6)
+    assert_equal [6, 7, 8, 9], shown(screen)
+    shown(screen, shown: false)
+    assert_equal [3, 4, 5, 6], shown(screen, shown: true)
+  end
+
+  test "a list and an input of the same name do not share their memory" do
+    screen = start(List, height: 6)
+    screen.type("abc")
+    screen.press(:left)
+    shown(screen, name: :query, selected: 9)
+    assert_equal [6, 7, 8, 9], shown(screen, selected: 6)
+    screen.type("x")
+    assert_equal "abxc", screen.state.query
+    assert_equal [6, 7, 8, 9], shown(screen)
+  end
+
+  test "drawing again shows the same, and a click on a row in sight does not move the list" do
+    app = Kudamono.app do
+      state selected: 0
+      view do
+        vertical(count: 100, name: :list, scroll_to: state.selected,
+                 keys: { click: ->(row) { state.selected = row } }) do |i|
+          label "row #{i}", reverse: i == state.selected
+        end
+      end
+    end
+    screen = start(app, height: 5)
+    screen.state.selected = 50
+    screen.deliver
+    screen.state.selected = 48
+    before = screen.deliver.to_s
+    assert_equal before, screen.deliver.to_s
+    screen.click("row 46")
+    assert_equal [46, before], [screen.state.selected, screen.to_s]
+    screen.click("row 50")
+    assert_equal [50, before], [screen.state.selected, screen.to_s]
   end
 end

@@ -33,6 +33,9 @@ module Kudamono
         self
       end
 
+      # Whether it has a place to be kept from one build to the next.
+      def remembers_position? = false
+
       def handle(key)
         return false unless @keys
 

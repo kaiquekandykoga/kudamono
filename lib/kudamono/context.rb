@@ -148,6 +148,9 @@ module Kudamono
       @copied = @unsent = nil
       @memory = {}
       @used = Set.new
+      # Where named lists are scrolled to, apart from the inputs' memory.
+      @positions = {}
+      @placed = Set.new
       @containers = []
       @asked = []
       @occurrences = Hash.new(0)
@@ -251,6 +254,7 @@ module Kudamono
       @containers = [root]
       @occurrences.clear
       @used.clear
+      @placed.clear
       @row = nil
       yield
       root
@@ -267,6 +271,7 @@ module Kudamono
     def nest(app, node, name: nil, keys: nil, &block)
       node.key = key_for(name) if name
       node.keys = key_actions(app, keys) unless keys.nil?
+      node.position = position_of(node.key) if node.remembers_position?
       add(node)
       @containers.push(node)
       begin
@@ -297,10 +302,18 @@ module Kudamono
       { state: state, memory: (@memory[key.to_sym] ||= {}), on_enter: on_enter }
     end
 
-    # Drops what is remembered about inputs the latest build didn't have.
-    def forget_unused = @memory.select! { |key, _| @used.include?(key) }
+    # Drops what is remembered about inputs and lists the latest build didn't have.
+    def forget_unused
+      @memory.select! { |key, _| @used.include?(key) }
+      @positions.select! { |key, _| @placed.include?(key) }
+    end
 
     private
+
+    # Of lists with the same name, only the first has one.
+    def position_of(key)
+      @positions[key] ||= {} if @placed.add?(key)
+    end
 
     def add_row(app, list, index, block)
       outer = @row
