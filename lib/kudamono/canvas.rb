@@ -48,7 +48,9 @@ module Kudamono
 
     attr_reader :width, :height
 
-    def initialize(width, height)
+    # A marking canvas also remembers what was drawn where, for `at`.
+    def initialize(width, height, marking: false)
+      @marks = ([] if marking)
       @width = width
       @height = height
       @rows = Array.new(height) { Array.new(width, BLANK) }
@@ -87,6 +89,17 @@ module Kudamono
     ensure
       @clip = previous
     end
+
+    # Says that `node` is what is being drawn in `rect`.
+    def mark(node, rect)
+      return unless @marks
+
+      area = @clip.intersect(rect)
+      @marks << [node, area] unless area.width.zero? || area.height.zero?
+    end
+
+    # The last node marked over a cell, which is the one seen there.
+    def at(x, y) = @marks&.reverse_each&.find { |_, area| area.cover?(x, y) }&.first
 
     def style_at(x, y) = @rows[y][x].style
 

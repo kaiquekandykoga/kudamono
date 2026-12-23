@@ -99,6 +99,19 @@ module Kudamono
     # Text pasted into the terminal.
     Paste = Data.define(:text)
 
+    # A click or a turn of the wheel at a cell, counted from 0.
+    Mouse = Data.define(:action, :x, :y)
+
+    # ESC [ < button ; column ; row, then M for a press and m for a release.
+    SGR_MOUSE = /\A<(\d{1,3});(\d{1,5});(\d{1,5})\z/
+    # The left button and the wheel; motion, other buttons and a sideways wheel are none.
+    MOUSE_BUTTONS = { 0 => :click, 64 => :up, 65 => :down }.freeze
+    # The bits of the button that say which modifiers are held.
+    MOUSE_HELD = 4 | 8 | 16
+    # Further out than any screen, so a report there is garbled.
+    FARTHEST_CELL = 10_000
+    private_constant :SGR_MOUSE, :MOUSE_BUTTONS, :MOUSE_HELD, :FARTHEST_CELL
+
     CONTROL_NAMES = ("a".."z").map { |letter| :"ctrl_#{letter}" } | CONTROL.values.grep(/\Actrl_/)
     # The symbols for keys without Alt, and those that Alt goes with besides characters.
     PLAIN_NAMES = (CSI.values | TILDE.values | CONTROL_NAMES | %i[enter tab backspace esc]).freeze
@@ -286,6 +299,8 @@ module Kudamono
     end
 
     def csi_key(params, final)
+      return mouse_report(params, final) if params.start_with?("<")
+
       found = EVENT.match(params)
       return if found && found[2] == RELEASE
 
@@ -469,6 +484,17 @@ module Kudamono
 
       key = LINUX[final]
       [key ? 4 : 3, key]
+    end
+
+    def mouse_report(params, final)
+      found = SGR_MOUSE.match(params)
+      return unless found && final == "M"
+
+      button, column, row = found.captures.map(&:to_i)
+      action = MOUSE_BUTTONS[button & ~MOUSE_HELD]
+      return unless action && [column, row].all? { |number| number.between?(1, FARTHEST_CELL) }
+
+      Mouse.new(action, column - 1, row - 1)
     end
 
     # An X10 mouse report, left on by a program that crashed: three bytes follow.

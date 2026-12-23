@@ -43,6 +43,12 @@ module Kudamono
         end
       end
 
+      # Puts the cursor at the cell clicked, going by what was drawn.
+      def click(x, y)
+        take_over_changes
+        move(position_at(x - @drawn.x, y - @drawn.y))
+      end
+
       private
 
       def split_value(text) = @chars = Width.clusters(text).to_a
@@ -138,6 +144,7 @@ module Kudamono
       def content_height(_width) = 1
 
       def draw(canvas, rect)
+        @drawn = rect
         super
         @chars.empty? ? draw_placeholder(canvas, rect) : draw_value(canvas, rect)
       end
@@ -148,12 +155,24 @@ module Kudamono
       end
 
       def draw_value(canvas, rect)
-        first = focused ? scroll(rect.width) : 0
+        first = first_shown(rect.width)
         canvas.write(rect.x, rect.y, Width.truncate(fitting(first, rect.width).join, rect.width), style)
         return unless focused
 
         column = rect.x + Width.of((first...cursor).map { |index| glyph(index) }.join)
         draw_cursor(canvas, column, rect.y, glyphs_from(cursor))
+      end
+
+      # Only the focused input scrolls.
+      def first_shown(columns) = focused ? scroll(columns) : 0
+
+      # The position of the cursor on the glyph that covers `column` of the row.
+      def position_at(column, _row)
+        position = first_shown(@drawn.width)
+        while position < @chars.size && (column -= Width.of(glyph(position))) >= 0
+          position += 1
+        end
+        position
       end
 
       def draw_cursor(canvas, column, row, rest)

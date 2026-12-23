@@ -25,6 +25,10 @@ module Kudamono
         handled
       end
 
+      def click(x, y)
+        super.tap { @memory.delete(:column) }
+      end
+
       private
 
       # False on the first and last rows, so that the key goes on to the bindings.
@@ -90,12 +94,19 @@ module Kudamono
       def draw_value(canvas, rect)
         layout = rows(rect.width)
         cursor_row = layout.row_of(cursor)
-        top = focused ? [cursor_row - rect.height + 1, 0].max : 0
+        top = first_row(layout, rect.height)
         draw_rows(canvas, rect, layout, top)
         return unless focused
 
         rest = glyphs[cursor...layout.drawn(cursor_row).end]
         draw_cursor(canvas, rect.x + layout.column(cursor), rect.y + cursor_row - top, rest)
+      end
+
+      def first_row(layout, height) = focused ? [layout.row_of(cursor) - height + 1, 0].max : 0
+
+      def position_at(column, row)
+        layout = rows(@drawn.width)
+        layout.position([first_row(layout, @drawn.height) + row, layout.count - 1].min, column)
       end
 
       def draw_rows(canvas, rect, layout, top)

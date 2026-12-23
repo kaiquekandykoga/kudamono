@@ -1133,4 +1133,45 @@ class RuntimeTest < AppTestCase
       assert_equal off, terminal.output.include?(:mouse_off), [outer, inner].inspect
     end
   end
+
+  def clickable
+    Kudamono.app do
+      state got: [], b: ""
+      on(:up) { state.got << :up }
+      on { |key| state.got << key }
+      view do
+        button("Go") { state.got << :go }
+        input :b
+      end
+    end.new
+  end
+
+  # A left click on the input, one on the button, and a turn of the wheel.
+  CLICKS = "\e[<0;1;2M\e[<0;1;1M\e[<0;1;1m\e[<64;1;1M"
+
+  test "the mouse is ignored entirely unless the runtime has it on" do
+    terminal = FakeTerminal.new([0, CLICKS], [0, "x"])
+    app = clickable.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal ["x"], app.state.got
+    assert !app.focused?(:b)
+    assert_equal "", app.state.b
+  end
+
+  test "with the mouse on, its reports reach the view" do
+    terminal = FakeTerminal.new([0, CLICKS])
+    app = clickable
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: true).run(terminal)
+    assert_equal %i[go up], app.state.got
+  end
+
+  test "a mouse report during a paste doesn't end it" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [2, "\e[<0;1;1M"], [0, "cd\e[201~"])
+    app = Kudamono.app do
+      state got: []
+      on(:paste) { |text| state.got << text }
+      view { button("Go") { state.got << :go } }
+    end.new
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: true).run(terminal)
+    assert_equal ["ab\e[<0;1;1Mcd"], app.state.got
+  end
 end

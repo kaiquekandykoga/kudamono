@@ -42,6 +42,12 @@ module Kudamono
         true
       end
 
+      def click_on(child)
+        action = @keys && @keys[:click] or return false
+        action.call(child && index_of(child))
+        true
+      end
+
       def path_to(node)
         return super if equal?(node)
 
@@ -65,6 +71,8 @@ module Kudamono
       end
 
       private
+
+      def index_of(child) = children.index(child)
 
       def shown_focusables = children.flat_map(&:focusables)
 

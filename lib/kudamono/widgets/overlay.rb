@@ -17,6 +17,11 @@ module Kudamono
         @valign = VERTICAL.fetch(valign) { raise ArgumentError, "unknown valign #{valign.inspect}" }
       end
 
+      def covers?(child)
+        top = children.rindex { |layer| !layer.focusables.empty? }
+        !top.nil? && children.index(child) < top
+      end
+
       private
 
       # Only the topmost layer with something to focus: the others are covered.

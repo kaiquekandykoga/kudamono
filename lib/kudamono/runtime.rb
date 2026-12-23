@@ -4,6 +4,7 @@ require_relative "canvas"
 require_relative "error"
 require_relative "keys"
 require_relative "painter"
+require_relative "pointer"
 require_relative "terminal"
 require_relative "watcher"
 
@@ -102,9 +103,9 @@ module Kudamono
     end
 
     def press(key)
-      return unless running?
+      return unless running? && usable?(key)
 
-      dispatch(key)
+      key.is_a?(Keys::Mouse) ? point(key) : dispatch(key)
       refresh if running?
     end
 
@@ -124,9 +125,9 @@ module Kudamono
       true
     end
 
-    def canvas
+    def canvas(marking: false)
       area = Rect.new(0, 0, @screen.width, canvas_height)
-      Canvas.new(area.width, area.height).tap { |canvas| @root.render(canvas, area) }
+      Canvas.new(area.width, area.height, marking: marking).tap { |canvas| @root.render(canvas, area) }
     end
 
     def inline? = @modes.key?(:inline)
@@ -141,6 +142,10 @@ module Kudamono
 
       [@root.natural_height(@screen.width).clamp(1, nil), @screen.height].min
     end
+
+    # :click only names a click in `keys:`, which only the mouse makes. Another
+    # program may have left the mouse on, so its reports may come unasked.
+    def usable?(key) = key != :click && (mouse? || !key.is_a?(Keys::Mouse))
 
     # One run on the terminal, from opening to restoring it.
     def serve(terminal)
@@ -204,7 +209,8 @@ module Kudamono
       return false if pause < KEY_GAP - EPSILON || parser.continues_paste_end?(data)
 
       key = lone_key(data)
-      !key.nil? && (!text?(Keys.plain(key) || key) || pause >= PASTE_WAIT - EPSILON)
+      # A mouse report is no key that was pressed.
+      !key.nil? && !key.is_a?(Keys::Mouse) && (!text?(Keys.plain(key) || key) || pause >= PASTE_WAIT - EPSILON)
     end
 
     # The key, if `data` is exactly one whole key; a longer read can't be.
@@ -379,6 +385,24 @@ module Kudamono
         reachable.include?(previous) ? previous : reachable.first
       else entry
       end
+    end
+
+    # A click or a turn of the wheel, by what is under the pointer now.
+    def point(mouse)
+      pointer = Pointer.at(@root, canvas(marking: true), mouse.x, mouse.y) or return
+      return wheel(pointer, mouse.action) unless mouse.action == :click
+
+      target = pointer.innermost(@focusables)
+      @context.focus_on(target.key) if target
+      pointer.click
+    end
+
+    # The wheel is :up or :down for what is under it, and then for the bindings.
+    def wheel(pointer, key)
+      return if pointer.scroll(key)
+
+      binding = @bindings[key]
+      @context.run_block(app, binding, key) if binding
     end
 
     # A modified key that nothing takes is tried again without the modifier. The

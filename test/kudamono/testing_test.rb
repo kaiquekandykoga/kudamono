@@ -363,4 +363,33 @@ class TestingTest < AppTestCase
     assert_equal "2", screen.press("n").copied
     assert_equal "2", screen.press("z").copied
   end
+
+  test "click and scroll take a place as style_at does, and return the screen" do
+    ui = start(width: 10, height: 2) { view { label "ab" } }
+    assert_same ui, ui.click("ab").click(9, 1).scroll("ab", :up).scroll(0, 0, :down)
+  end
+
+  test "click and scroll refuse a place off the screen and another direction" do
+    ui = start(width: 10, height: 2) { view { label "ab" } }
+    assert_raise(ArgumentError) { ui.click(10, 0) }
+    assert_raise(ArgumentError) { ui.click(0, -1) }
+    assert_raise(ArgumentError) { ui.click(1) }
+    assert_raise(ArgumentError) { ui.click("cd") }
+    assert_raise(ArgumentError) { ui.scroll(0, 2, :up) }
+    assert_raise(ArgumentError) { ui.scroll("ab", :left) }
+    assert_raise(ArgumentError) { ui.scroll("ab") }
+    assert_raise(ArgumentError) { ui.scroll(0, 0) }
+  end
+
+  test "click and scroll do nothing after quit" do
+    ui = start(width: 10, height: 2) do
+      state got: []
+      on("q") { quit }
+      on(:up) { state.got << :up }
+      view { button("Go") { state.got << :go } }
+    end
+    ui.press("q")
+    ui.click("Go").scroll("Go", :up)
+    assert_equal [], ui.state.got
+  end
 end

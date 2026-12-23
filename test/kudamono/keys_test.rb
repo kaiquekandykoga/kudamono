@@ -128,8 +128,45 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [:page_up], feed("~")
   end
 
+  def mouse(action, x, y) = Kudamono::Keys::Mouse.new(action, x, y)
+
+  test "an SGR left press is a click, with the column and row from 0" do
+    assert_equal [mouse(:click, 0, 0), mouse(:click, 79, 23)], feed("\e[<0;1;1M\e[<0;80;24M")
+  end
+
+  test "the wheel goes up and down, whatever is held with it" do
+    assert_equal [mouse(:up, 1, 2), mouse(:down, 1, 2)], feed("\e[<64;2;3M\e[<65;2;3M")
+    assert_equal [mouse(:up, 0, 0), mouse(:down, 0, 0)], feed("\e[<68;1;1M\e[<93;1;1M")
+  end
+
+  test "a left press with a modifier is a click too" do
+    assert_equal [mouse(:click, 0, 0)] * 3, feed("\e[<4;1;1M\e[<8;1;1M\e[<16;1;1M")
+  end
+
+  test "releases, other buttons, motion and a sideways wheel give no key" do
+    reports = %w[<0;1;1m <64;1;1m <1;1;1M <2;1;1M <3;1;1M <32;1;1M <35;1;1M
+                 <66;1;1M <67;1;1M <96;1;1M <128;1;1M]
+    assert_equal ["a"], feed("#{reports.map { |report| "\e[#{report}" }.join}a")
+  end
+
+  test "a malformed mouse report or one far outside any screen gives no key" do
+    reports = %w[<0;0;1M <0;1;0M <0;99999;1M <0;1;99999M <0;1M <0;1;1;1M <;1;1M <0:0;1;1M <M <0;-1;1M
+                 <0;1;1~]
+    assert_equal ["a"], feed("#{reports.map { |report| "\e[#{report}" }.join}a")
+  end
+
+  test "a mouse report may arrive in pieces and with the 8-bit introducer" do
+    assert_equal [], feed("\e[<0;1")
+    assert_equal [mouse(:click, 11, 0)], feed("2;1M")
+    assert_equal [mouse(:click, 0, 0), mouse(:click, 0, 0)], feed("\x9B<0;1;1M\xC2\x9B<0;1;1M".b)
+  end
+
+  test "a mouse report in a paste is text" do
+    assert_equal [Kudamono::Keys::Paste.new("\e[<0;1;1M")], feed("\e[200~\e[<0;1;1M\e[201~")
+  end
+
   test "unknown sequences are consumed silently" do
-    assert_equal ["a"], feed("\e[99~\e[?1;2c\e[<0;1;1M\eOza")
+    assert_equal ["a"], feed("\e[99~\e[?1;2c\e[<2;1;1M\eOza")
   end
 
   test "a broken sequence does not swallow what follows" do
