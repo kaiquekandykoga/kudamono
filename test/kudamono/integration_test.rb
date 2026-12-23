@@ -48,8 +48,9 @@ class IntegrationTest < Test::Unit::TestCase
     # Already gone.
   end
 
+  # A read can end in the middle of a character, which nothing can be matched against.
   def expect(pattern)
-    until (match = @seen.match(pattern))
+    until @seen.valid_encoding? && (match = @seen.match(pattern))
       flunk "no #{pattern.inspect} in #{@seen.inspect}" unless receive(5)
     end
     @seen = match.post_match
@@ -325,13 +326,34 @@ class IntegrationTest < Test::Unit::TestCase
     end
   end
 
+  # Reads a pipe in place of a terminal, to cut the output where the test wants it.
+  def half_a_character
+    IO.pipe do |reader, writer|
+      @reader = reader
+      @seen = +""
+      @everything = +""
+      writer.write("caf\xC3".b)
+      receive(1)
+      writer.write("\xA9 ready".b)
+      yield
+    end
+  end
+
+  test "output cut in the middle of a character is read on before it is matched" do
+    half_a_character { assert_equal "caf\u00e9 ready", expect(/.*ready/)[0] }
+  end
+
+  test "output cut in the middle of a character is read on before it is put on a screen" do
+    half_a_character { assert_equal ["caf\u00e9 ready"], await_screen("caf\u00e9 ready").lines }
+  end
+
   # Reads until the screen, as the output so far leaves it, shows `rows`.
   def await_screen(*rows)
     loop do
-      screen = ScreenEmulator.new(40, 10).feed(@everything)
-      break screen if screen.lines == rows
+      screen = ScreenEmulator.new(40, 10).feed(@everything) if @everything.valid_encoding?
+      break screen if screen&.lines == rows
 
-      flunk "#{screen.lines.inspect} is not #{rows.inspect}" unless receive(5)
+      flunk "#{screen&.lines.inspect} is not #{rows.inspect}" unless receive(5)
     end
   end
 
