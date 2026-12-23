@@ -18,8 +18,8 @@ module Kudamono
         handled = case key
                   when :alt_enter, :shift_enter then insert("\n")
                   when :enter then @on_enter ? submit : insert("\n")
-                  when :home, :ctrl_a then move(line_start)
-                  when :end, :ctrl_e then move(line_end)
+                  when :home, :ctrl_a then go(line_start)
+                  when :end, :ctrl_e then go(line_end)
                   when :ctrl_u then edit(@chars.take(line_start).join, @chars.drop(cursor).join)
                   else super
                   end
@@ -42,7 +42,7 @@ module Kudamono
         return false unless row.between?(0, layout.count - 1)
 
         column = @memory[:column] || layout.column(cursor)
-        move(layout.position(row, column))
+        go(layout.position(row, column))
         @memory[:column] = column
         true
       end
@@ -54,7 +54,7 @@ module Kudamono
 
       def line_end = (cursor...@chars.size).find { |index| @chars[index] == "\n" } || @chars.size
 
-      def insert_cleaned(text) = insert(text)
+      def insert_cleaned(text, kind = nil) = insert(text, kind)
 
       def paste(text) = insert(text)
 

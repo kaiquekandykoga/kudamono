@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "focusable"
+require_relative "input_history"
 
 module Kudamono
   module Widgets
@@ -34,19 +35,22 @@ module Kudamono
       def handle(key)
         take_over_changes
         case key
-        when String then insert_cleaned(Width.clean(key))
+        when String then type(Width.clean(key))
         when Keys::Paste then paste(Width.clean(key.text))
-        when :backspace then cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join)
-        when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join)
+        when :backspace
+          cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join, :backspace)
+        when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join, :delete)
         when :ctrl_u then edit("", @chars.drop(cursor).join)
         when :ctrl_w, :alt_backspace, :ctrl_backspace
           edit(@chars.take(previous_word_start).join, @chars.drop(cursor).join)
-        when :left then move(cursor - 1)
-        when :right then move(cursor + 1)
-        when :ctrl_left, :alt_left, :alt_b then move(previous_word_start)
-        when :ctrl_right, :alt_right, :alt_f then move(next_word_end)
-        when :home, :ctrl_a then move(0)
-        when :end, :ctrl_e then move(@chars.size)
+        when :left then go(cursor - 1)
+        when :right then go(cursor + 1)
+        when :ctrl_left, :alt_left, :alt_b then go(previous_word_start)
+        when :ctrl_right, :alt_right, :alt_f then go(next_word_end)
+        when :home, :ctrl_a then go(0)
+        when :end, :ctrl_e then go(@chars.size)
+        when :ctrl_underscore then restore(history.back(snapshot))
+        when :ctrl_y then restore(history.forward(snapshot))
         when :enter then submit
         else false
         end
@@ -55,14 +59,19 @@ module Kudamono
       # Puts the cursor at the cell clicked, going by what was drawn.
       def click(x, y)
         take_over_changes
-        move(position_at(x - @drawn.x, y - @drawn.y))
+        go(position_at(x - @drawn.x, y - @drawn.y))
       end
 
       private
 
       def split_value(text) = @chars = Width.clusters(text).to_a
 
-      def forget_cursor = @memory.delete(:cursor)
+      def forget_cursor
+        @memory.delete(:cursor)
+        history.clear
+      end
+
+      def history = InputHistory.new(@memory)
 
       def cursor = @memory.fetch(:cursor, @chars.size).clamp(0, @chars.size)
 
@@ -73,9 +82,17 @@ module Kudamono
         true
       end
 
-      def insert(text) = edit(@chars[0...cursor].join + text, @chars.drop(cursor).join)
+      # Moves the cursor on the user's behalf.
+      def go(position)
+        history.interrupt
+        move(position)
+      end
 
-      def insert_cleaned(text) = insert(text.tr("\n", " "))
+      def type(text) = insert_cleaned(text, :type)
+
+      def insert(text, kind = nil) = edit(@chars[0...cursor].join + text, @chars.drop(cursor).join, kind, text)
+
+      def insert_cleaned(text, kind = nil) = insert(text.tr("\n", " "), kind)
 
       # The break copied along with a line is not part of it.
       def paste(text) = insert_cleaned(text.sub(/(?<!\n)\n+\z/, ""))
@@ -108,10 +125,24 @@ module Kudamono
       def space?(char) = char.match?(/\A[[:space:]]+\z/)
 
       # Replaces the value, leaving the cursor between the two halves.
-      def edit(before, after)
+      def edit(before, after, kind = nil, added = "")
         text = before + after
-        replace(text) unless text == @value
+        unless text == @value
+          history.record(snapshot, kind, space: space?(added))
+          replace(text)
+        end
         move(Width.clusters(before).to_a.size)
+      end
+
+      # What undoing goes back to. The value is replaced by each edit, never changed.
+      def snapshot = [@value, cursor]
+
+      def restore(step)
+        return false unless step
+
+        text, position = step
+        replace(text)
+        move(position)
       end
 
       def replace(text)

@@ -684,3 +684,94 @@ class BoundInputTest < AppTestCase
     assert_equal [{ name: "bcd", qty: "2" }, { name: "a", qty: "10" }], ui.state.rows
   end
 end
+
+class InputUndoTest < AppTestCase
+  APP = Kudamono.app do
+    state text: "", log: []
+    on(:ctrl_underscore, :ctrl_y) { |key| state.log << key }
+    on(:f1) { state.text = "app" }
+    view { input(:text) { |value| state.log << value } }
+  end
+
+  def typed(text, *keys)
+    ui = start(APP)
+    ui.type(text)
+    ui.press(*keys)
+  end
+
+  # The text after each of `times` undos.
+  def undos(ui, times) = Array.new(times) { ui.press(:ctrl_underscore).state.text.dup }
+
+  test "undoes typing a word at a time, and redoes it" do
+    ui = typed("one  two three")
+    assert_equal ["one  two ", "one  ", ""], undos(ui, 3)
+    assert_equal "one  ", ui.press(:ctrl_y).state.text
+    assert_equal "one  two three", ui.press(:ctrl_y, :ctrl_y).state.text
+  end
+
+  test "puts the cursor back too" do
+    assert_equal "a|bc", typed("abc", :left, :left, "x", :ctrl_underscore, "|").state.text
+    assert_equal "ax|bc", typed("abc", :left, :left, "x", :ctrl_underscore, :ctrl_y, "|").state.text
+  end
+
+  test "the keys are only taken when there is something to undo or redo" do
+    ui = typed("", :ctrl_underscore, :ctrl_y)
+    assert_equal %i[ctrl_underscore ctrl_y], ui.state.log
+    ui.press("a", :ctrl_underscore, :ctrl_underscore, :ctrl_y, :ctrl_y)
+    assert_equal %i[ctrl_underscore ctrl_y] * 2, ui.state.log
+  end
+
+  test "a cursor move, even there and back, starts a step" do
+    assert_equal ["ab"], undos(typed("ab", :left, :right, "cd"), 1)
+    assert_equal ["ab"], undos(typed("ab", :home, :end, "cd"), 1)
+  end
+
+  test "a run of backspaces or of deletes is one step" do
+    assert_equal ["abcd"], undos(typed("abcd", :backspace, :backspace), 1)
+    assert_equal ["abcd"], undos(typed("abcd", :home, :delete, :delete), 1)
+    assert_equal ["ad", "abcd"], undos(typed("abcd", :left, :backspace, :backspace, :delete), 2)
+  end
+
+  test "a paste and each other edit is a step of its own" do
+    ui = typed("ab")
+    ui.paste("cd")
+    ui.paste("ef")
+    ui.type("gh")
+    ui.press(:left, :ctrl_u, :end, :ctrl_w)
+    assert_equal ["h", "abcdefgh", "abcdef", "abcd", "ab", ""], undos(ui, 6)
+  end
+
+  test "a new edit drops what could be redone" do
+    ui = typed("ab cd", :ctrl_underscore, "x", :ctrl_y)
+    assert_equal "ab x", ui.state.text
+    assert_equal [:ctrl_y], ui.state.log
+  end
+
+  test "submitting does not count, and a key that changes nothing is no step" do
+    assert_equal [""], undos(typed("ab", :delete, :enter), 1)
+  end
+
+  test "history goes when the app changes the text" do
+    ui = typed("ab", :f1, :ctrl_underscore)
+    assert_equal "app", ui.state.text
+    assert_equal [:ctrl_underscore], ui.state.log
+  end
+
+  test "history goes with the input" do
+    app = Kudamono.app do
+      state text: "", open: true
+      on(:f1) { state.open = !state.open }
+      view { input :text if state.open }
+    end
+    assert_equal "ab", start(app).press("a", "b", :f1, :f1, :ctrl_underscore).state.text
+  end
+
+  test "undoing in a multiline input, a line break being a step" do
+    app = Kudamono.app do
+      state text: ""
+      view { input :text, multiline: true }
+    end
+    ui = start(app).press("a", :enter, "b")
+    assert_equal ["a\n", "a", ""], undos(ui, 3)
+  end
+end
