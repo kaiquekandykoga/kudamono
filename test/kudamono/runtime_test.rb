@@ -1189,4 +1189,24 @@ class RuntimeTest < AppTestCase
     assert_equal [:f1], app.state.got
     assert_include terminal.output.first, "#{Kudamono::Terminal::MODE}\e[=1u"
   end
+
+  test "delayed blocks pending when a run ends are dropped, and after works in the next" do
+    app = Kudamono.app do
+      state log: []
+      on("a") { after(0.05) { state.log += [:first] } }
+      on("b") do
+        after(0) do
+          state.log += [:second]
+          quit
+        end
+      end
+      on("q") { quit }
+      view { label "" }
+    end.new
+    terminal = FakeTerminal.new([0, "aq"])
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    terminal = FakeTerminal.new([1, "b"], [0, nil])
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal [:second], app.state.log
+  end
 end

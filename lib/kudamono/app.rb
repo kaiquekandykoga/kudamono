@@ -38,14 +38,21 @@ module Kudamono
         Context.each_of(keys, "on") { |key| kudamono_words.bindings[Context.binding_key(key)] = block }
       end
 
-      def every(seconds, &block)
+      # With `if:`, a block or the name of a state or method, the timer runs only
+      # while that holds.
+      def every(seconds, if: nil, &block)
+        condition = binding.local_variable_get(:if)
         unless seconds.respond_to?(:positive?) && seconds.positive?
           raise ArgumentError, "every needs a positive interval"
         end
 
         raise ArgumentError, "every needs a block" unless block
 
-        kudamono_words.timers << Runtime::Timer.new(seconds, block)
+        unless condition.nil? || condition.is_a?(Symbol) || condition.is_a?(Proc)
+          raise ArgumentError, "every takes a block or a symbol as if:, not #{condition.inspect}"
+        end
+
+        kudamono_words.timers << Runtime::Timer.new(seconds, block, condition)
       end
 
       def view(&block)
@@ -99,6 +106,10 @@ module Kudamono
 
       kudamono.post(block)
     end
+
+    # Runs the block once on the app's own thread, that many seconds from now, then
+    # draws again. `cancel` on what it returns drops it.
+    def after(seconds, &block) = kudamono.after(seconds, block)
 
     # Gives the terminal back while the block runs, for another program to use, and
     # returns what the block does.

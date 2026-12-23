@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "delay"
 require_relative "error"
 require_relative "keys"
 require_relative "state"
@@ -127,7 +128,10 @@ module Kudamono
     # `covered` holds what had focus before a layer covered it, newest last: keys
     # or a Blur. `reachable` is what could be focused when focus was last settled.
     attr_reader :state, :posts, :covered
-    attr_accessor :focus, :blurred, :reachable, :quit, :redraw
+    attr_accessor :focus, :blurred, :reachable, :redraw
+    attr_reader :quit
+    # What `after` was asked for and has not yet run, in the order asked.
+    attr_reader :delays
     # The text last copied, as UTF-8.
     attr_reader :copied
     # `wake` ends the runtime's wait; it is nil when nothing is running.
@@ -146,6 +150,8 @@ module Kudamono
       @redraw = false
       @posts = Queue.new
       @wake = nil
+      @delays = []
+      @clock = nil
       @suspender = nil
       @copied = @unsent = nil
       @memory = {}
@@ -170,6 +176,34 @@ module Kudamono
       nil
     end
 
+    def quit=(value)
+      @quit = value
+      @delays.clear if value
+    end
+
+    def after(seconds, block)
+      unless seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && !seconds.negative?
+        raise ArgumentError, "after needs a number of seconds of 0 or more, not #{seconds.inspect}"
+      end
+      raise ArgumentError, "after needs a block" unless block
+      # Each build would add one.
+      raise Error, "after can't be used inside view" if building?
+
+      delay = Delay.new(@delays, seconds, block)
+      # Nothing would run it after the end, so it is not kept.
+      return delay if @quit || @over
+
+      delay.start(@clock.call) if @clock
+      @delays << delay
+      delay
+    end
+
+    # Delays asked for before the run count from here.
+    def start_clock(clock)
+      @clock = clock
+      @delays.each { |delay| delay.start(clock.call) }
+    end
+
     def suspend(&block) = @suspender ? @suspender.call(&block) : yield
 
     def copy(text)
@@ -187,6 +221,8 @@ module Kudamono
 
     def finish_run
       @over = true
+      @clock = nil
+      @delays.clear
     end
 
     # Undoes the quit that ended an earlier run; one made before the first run holds.
@@ -311,6 +347,9 @@ module Kudamono
     end
 
     private
+
+    # Only a build has containers to add to.
+    def building? = !@containers.empty?
 
     # Of lists with the same name, only the first has one.
     def position_of(key)

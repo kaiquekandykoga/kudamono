@@ -1264,3 +1264,81 @@ class AppTest < AppTestCase
   end
 
 end
+
+# every(..., if:)
+class ConditionalTimerTest < AppTestCase
+  def spinner(condition = :loading)
+    Kudamono.app do
+      state loading: false, frame: 0
+      on("s") { state.loading = !state.loading }
+      every(1, if: condition) { state.frame += 1 }
+      view { label state.frame }
+    end
+  end
+
+  test "the timer runs only while the condition holds, anew from when it becomes true" do
+    ui = start(spinner)
+    assert_equal 0, ui.advance(5.5).state.frame
+    ui.press("s").advance(0.9)
+    assert_equal 0, ui.state.frame
+    assert_equal 1, ui.advance(0.1).state.frame
+    assert_equal 1, ui.press("s").advance(3).state.frame
+    assert_equal 2, ui.press("s").advance(1).state.frame
+  end
+
+  test "a condition that stays true keeps the timer's own time" do
+    ui = start(spinner).press("s").advance(0.6).press("x")
+    assert_equal 1, ui.advance(0.4).state.frame
+  end
+
+  test "the condition may be a block, a lambda, or a method of the app, private too" do
+    by_method = Class.new(spinner(:busy?)) do
+      private
+
+      def busy? = state.loading && "yes"
+    end
+    [proc { state.loading }, -> { state.loading }].each do |condition|
+      assert_equal 1, start(spinner(condition)).press("s").advance(1).state.frame
+    end
+    assert_equal 1, start(by_method).press("s").advance(1).state.frame
+    assert_equal 1, start(Class.new(by_method) { every(1, if: :busy?.to_proc) { state.frame += 0 } }).press("s").advance(1).state.frame
+  end
+
+  test "a condition true from the start needs no event" do
+    ui = start(Kudamono.app do
+      state n: 0
+      every(1, if: -> { true }) { state.n += 1 }
+      view { label state.n }
+    end)
+    assert_equal 2, ui.advance(2).state.n
+  end
+
+  test "a nil condition is none, and other things are refused" do
+    assert_equal 1, start(spinner(nil)).advance(1).state.frame
+    [true, false, "loading", 1].each do |condition|
+      assert_raise(ArgumentError, condition.inspect) { Kudamono.app { every(1, if: condition) { nil } } }
+    end
+  end
+
+  test "a conditional timer is inherited" do
+    assert_equal 1, start(Class.new(spinner)).press("s").advance(1).state.frame
+  end
+
+  test "a timer does not fire after an earlier one of the same tick turned its condition off" do
+    ui = start(Kudamono.app do
+      state on: true, log: []
+      every(1) { state.on = false }
+      every(1, if: :on) { state.log << :fired }
+      view { label "" }
+    end)
+    assert_equal [], ui.advance(3).state.log
+  end
+
+  test "an idle conditional timer does not shorten the wait for input" do
+    runtime = Kudamono::Runtime.new(spinner.new, clock: -> { 0.0 })
+    runtime.resize(10, 2)
+    assert_nil runtime.next_due
+    runtime.press("s")
+    assert_equal 1.0, runtime.next_due
+  end
+end

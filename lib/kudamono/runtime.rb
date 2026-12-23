@@ -25,8 +25,9 @@ module Kudamono
     # A view can move the focus on every build, so there has to be an end.
     MAX_BUILDS = 5
     # What `every` declares, and a run's schedule for it.
-    Timer = Data.define(:interval, :block)
-    Schedule = Struct.new(:interval, :block, :due)
+    Timer = Data.define(:interval, :block, :condition)
+    # Not due at all while its condition is false.
+    Schedule = Struct.new(:interval, :block, :condition, :due)
 
     attr_reader :app
 
@@ -42,7 +43,11 @@ module Kudamono
       @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
       @clock = clock
-      @timers = app.class.kudamono(:timers).map { |t| Schedule.new(t.interval, t.block, clock.call + t.interval) }
+      @context.start_clock(clock)
+      @states = app.class.kudamono(:defaults)
+      @timers = app.class.kudamono(:timers).map do |t|
+        Schedule.new(t.interval, t.block, t.condition, (clock.call + t.interval unless t.condition))
+      end
     end
 
     def running? = !@context.quit
@@ -73,18 +78,18 @@ module Kudamono
       @context.redraw = true
     end
 
-    def next_due = @timers.map(&:due).min
+    def next_due = scheduled.filter_map(&:due).min
 
-    # Fires each timer that is due, once even if it is late.
+    # Fires each timer and delay that is due, once even if it is late, the earliest
+    # first and otherwise in the order declared or asked for.
     def tick
       now = @clock.call
-      due = @timers.select { |timer| timer.due <= now + EPSILON }
-      due.each do |timer|
+      due = scheduled.select { |timer| timer.due && timer.due <= now + EPSILON }
+      # Rounded, so that the error of adding up intervals doesn't decide the order.
+      due.sort_by.with_index { |timer, index| [timer.due.round(6), index] }.each do |timer|
         break unless running?
 
-        timer.due += timer.interval
-        timer.due = now + timer.interval if timer.due <= now + EPSILON
-        @context.run_block(app, timer.block)
+        timer.is_a?(Delay) ? run_delayed(timer) : fire(timer, now)
       end
       refresh if !due.empty? && running?
       !due.empty?
@@ -135,6 +140,39 @@ module Kudamono
     def mouse? = @modes.key?(:mouse)
 
     private
+
+    def scheduled = @timers + @context.delays
+
+    # One that an earlier block of this tick cancelled is no longer there.
+    def run_delayed(delay)
+      @context.run_block(app, delay.block) if @context.delays.delete(delay)
+    end
+
+    def fire(timer, now)
+      # An earlier timer of this tick may have turned the condition off.
+      return timer.due = nil unless holds?(timer.condition)
+
+      timer.due += timer.interval
+      timer.due = now + timer.interval if timer.due <= now + EPSILON
+      @context.run_block(app, timer.block)
+    end
+
+    def holds?(condition)
+      return true unless condition
+      return @context.state[condition] if @states.key?(condition)
+
+      @context.run_block(app, condition.to_proc)
+    end
+
+    # Starts the conditional timers whose condition has become true, and stops those
+    # whose condition no longer is.
+    def arm
+      @timers.each do |timer|
+        next unless timer.condition
+
+        timer.due = holds?(timer.condition) ? timer.due || (@clock.call + timer.interval) : nil
+      end
+    end
 
     # Inline, as high as the view is, within the screen.
     def canvas_height
@@ -285,6 +323,7 @@ module Kudamono
       # with a focus that turned out not to be usable.
       @context.forget_unused
       @focusables.find { |widget| widget.key == focus }&.focused = true
+      arm
     end
 
     # Builds again while the focus turns out to be another than the build was
