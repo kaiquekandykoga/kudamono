@@ -149,7 +149,7 @@ module Kudamono
 
     # One run on the terminal, from opening to restoring it.
     def serve(terminal)
-      parser = Keys.new
+      parser = Keys.new(kitty: terminal.keyboard?)
       @context.restart
       # A copy made when nothing ran was made for nothing.
       @context.take_unsent
@@ -243,7 +243,7 @@ module Kudamono
       end
       # The mode goes with a paint of everything, as the screen may then be anything,
       # even out of the mode: a program run from a block leaves it on exit.
-      output = @painter.paint(canvas, @screen, Terminal.mode(**@modes))
+      output = @painter.paint(canvas, @screen, terminal.mode)
       terminal.write(output) unless output.empty?
       @context.redraw = false
     end

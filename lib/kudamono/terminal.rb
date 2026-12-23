@@ -10,18 +10,25 @@ module Kudamono
     # Button presses and the wheel, reported in the SGR form.
     MOUSE_ON = "\e[?1000h\e[?1006h"
     MOUSE_OFF = "\e[?1006l\e[?1000l"
+    # The kitty keyboard protocol, only to tell keys apart (flag 1). Each screen has a
+    # stack of flags: entering pushes, and writing the mode again must only set them.
+    KEYBOARD_PUSH = "\e[>1u"
+    KEYBOARD_SET = "\e[=1u"
+    KEYBOARD_POP = "\e[<u"
 
     # What a run turns on: the alternate screen unless it is inline, a hidden cursor,
-    # bracketed paste and, if asked for, the mouse.
-    def self.mode(inline: false, mouse: false)
-      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{MOUSE_ON if mouse}"
+    # bracketed paste and, if asked for, the mouse and the keyboard protocol. `push:`
+    # is for entering the mode, once; `unmode` undoes that.
+    def self.mode(inline: false, mouse: false, keyboard: false, push: false)
+      keys = push ? KEYBOARD_PUSH : KEYBOARD_SET if keyboard
+      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{MOUSE_ON if mouse}#{keys}"
     end
 
     # And what undoes it, with any paint that was cut off. Without an alternate
     # screen, such as on the Linux console, the shell goes on from the cursor, so
     # it is left on a clear bottom row. An inline app's region is erased instead.
-    def self.unmode(inline: false, mouse: false)
-      off = "#{MOUSE_OFF if mouse}\e[?2004l\e[?25h"
+    def self.unmode(inline: false, mouse: false, keyboard: false)
+      off = "#{KEYBOARD_POP if keyboard}#{MOUSE_OFF if mouse}\e[?2004l\e[?25h"
       return "\e[?2026l\e[0m\r\e[J#{off}" if inline
 
       "\e[?2026l\e[0m#{off}\e[999;1H\e[K\e[?1049l"
@@ -31,6 +38,10 @@ module Kudamono
     MODE = mode.freeze
     # What names a terminal that shows 24 bit colours.
     TRUE_COLOUR_TERMS = /direct|truecolor|kitty|ghostty|alacritty|wezterm/
+    # What names a terminal known to have the keyboard protocol. Others may print the
+    # request, or take it for "restore cursor".
+    KEYBOARD_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|alacritty|wezterm|rio)(?:-|\z)/
+    KEYBOARD_PROGRAMS = %w[ghostty wezterm iterm.app warpterminal].freeze
     # How long `stop_job` waits to be stopped and to go on again.
     NAP = 0.01
     STOP_NAPS = 50
@@ -45,6 +56,7 @@ module Kudamono
       @given_output = @output = output
       @env = env
       @modes = {}
+      @away = false
     end
 
     # The colours to paint with: :full, 256, or :none if the user asked for none.
@@ -56,9 +68,22 @@ module Kudamono
       256
     end
 
-    # `modes` are those of `Terminal.mode`.
+    # Whether to ask for the keyboard protocol. A multiplexer is itself the terminal,
+    # though the variables of the one around it are still set inside.
+    def keyboard?
+      term = @env["TERM"].to_s
+      return false if set?("TMUX") || set?("STY") || term.start_with?("tmux", "screen")
+
+      KEYBOARD_TERMS.match?(term) || set?("KITTY_WINDOW_ID") ||
+        KEYBOARD_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
+    end
+
+    # What a run turned on, to be written again.
+    def mode = Terminal.mode(**@modes)
+
+    # `modes` are those of `Terminal.mode`, without the keyboard's, which is decided here.
     def open(**modes)
-      @modes = modes
+      @modes = keyboard? ? modes.merge(keyboard: true) : modes
       @input = @given_input || terminal_for($stdin)
       @output = @given_output || terminal_for($stdout)
       unless @input&.tty? && @output&.tty?
@@ -107,12 +132,18 @@ module Kudamono
 
     # Back to the mode `open` set, after another run has left it.
     def resume
-      write(Terminal.mode(**@modes)) unless @suspended
+      return if @suspended
+
+      @away = false
+      write(mode)
     end
 
     # Back to the main screen until `resume`, for an inline app run from a full-screen one.
     def leave_screen
-      write("\e[?1049l") unless @suspended
+      return if @suspended
+
+      @away = true
+      write("\e[?1049l")
     end
 
     # Until `resume`, for a run inside this one that has no use for the mouse.
@@ -198,14 +229,22 @@ module Kudamono
     end
 
     def take_again
+      @away = false
       reclaim
       write(enter)
       @suspended = false
     end
 
+    def set?(name) = !@env[name].to_s.empty?
+
     # Saves the title and enters the mode; and the reverse.
-    def enter = "\e[22;0t#{Terminal.mode(**@modes)}"
-    def leave = "#{Terminal.unmode(**@modes)}\e[23;0t"
+    def enter = "\e[22;0t#{Terminal.mode(**@modes, push: true)}"
+
+    def leave
+      # A run that ends after `leave_screen` pushed on the screen it left.
+      back = "\e[?1049h" if @away && @modes[:keyboard]
+      "#{back}#{Terminal.unmode(**@modes)}\e[23;0t"
+    end
 
     # Terminals get the text's own UTF-8 bytes. An output with an encoding would
     # convert them, so its descriptor is written to without one.

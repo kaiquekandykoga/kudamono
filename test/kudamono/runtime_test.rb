@@ -6,7 +6,7 @@ class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
     attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes, :reclaims, :modes
-    attr_accessor :colours
+    attr_accessor :colours, :keyboard
 
     def initialize(*steps)
       @steps = steps
@@ -29,6 +29,8 @@ class RuntimeTest < AppTestCase
     end
 
     def write(data) = @output << data
+    def keyboard? = @keyboard
+    def mode = Kudamono::Terminal.mode(**@modes, keyboard: keyboard?)
     def resume = @output << :resume
     def leave_screen = @output << :left
     def mouse_off = @output << :mouse_off
@@ -1173,5 +1175,18 @@ class RuntimeTest < AppTestCase
     end.new
     Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: true).run(terminal)
     assert_equal ["ab\e[<0;1;1Mcd"], app.state.got
+  end
+
+  test "a terminal with the keyboard protocol has its mode painted and its keys read so" do
+    terminal = FakeTerminal.new([0, "\e[P"])
+    terminal.keyboard = true
+    app = Kudamono.app do
+      state got: []
+      on { |key| state.got << key }
+      view { label "x" }
+    end.new
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal [:f1], app.state.got
+    assert_include terminal.output.first, "#{Kudamono::Terminal::MODE}\e[=1u"
   end
 end

@@ -158,7 +158,9 @@ module Kudamono
       base.grapheme_clusters.size == 1 || ALT_NAMES.include?(base.to_sym)
     end
 
-    def initialize
+    # `kitty:` says that the terminal was asked for the kitty keyboard protocol.
+    def initialize(kitty: false)
+      @kitty = kitty
       @buffer = +"".b
       # While pasting, where the end marker could start; nil otherwise.
       @searched = nil
@@ -333,8 +335,8 @@ module Kudamono
       when "~" then tilde(params)
       when "u" then csi_u(params)
       when "$", "^", "@" then rxvt_modified(params, RXVT_FINALS[final])
-      # st sends Delete as a bare CSI P, which others never send for F1.
-      when "P" then params.empty? ? :delete : csi_final(params, final)
+      # st sends Delete as a bare CSI P, which is F1 only under the kitty protocol.
+      when "P" then params.empty? && !@kitty ? :delete : csi_final(params, final)
       when "h" then :insert if params == "4" # st again
       # Two numbers that do not start with 1 report where the cursor is.
       when "R" then csi_final(params, final) unless params.match?(/\A(?!1;)\d+;\d+\z/)

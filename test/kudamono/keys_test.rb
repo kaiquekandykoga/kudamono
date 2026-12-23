@@ -772,4 +772,48 @@ class KeysTest < Test::Unit::TestCase
     assert_equal %i[alt_esc alt_esc alt_esc], feed("\e[91;7u\e[27;7;91~\e[51;7u")
     assert_equal %i[esc esc esc], feed("\e[91;5u\e[27;5;91~\e[51;5u")
   end
+
+  # What a terminal sends with flag 1 of the kitty protocol, and the bytes without it.
+  KITTY_AND_LEGACY = [
+    ["\e[27u", "\e"],
+    *("a".."z").map { |letter| ["\e[#{letter.ord};5u", (letter.ord - 96).chr] },
+    *("a".."z").map { |letter| ["\e[#{letter.ord};3u", "\e#{letter}"] },
+    *("a".."z").map { |letter| ["\e[#{letter.ord};7u", "\e#{(letter.ord - 96).chr}"] },
+    ["\e[97;4u", "\eA"], ["\e[99;6u", "\x03"],
+    ["\e[32;5u", "\x00"], ["\e[47;5u", "\x1F"], ["\e[92;5u", "\x1C"], ["\e[93;5u", "\x1D"], ["\e[91;5u", "\e"],
+    ["\e[32;3u", "\e "], ["\e[13;3u", "\e\r"], ["\e[127;3u", "\e\x7F"], ["\e[9;3u", "\e\t"],
+    ["\e[9;2u", "\e[Z"], ["\e[9;4u", "\e\e[Z"], ["\e[13u", "\r"], ["\e[9u", "\t"], ["\e[127u", "\x7F"],
+    ["\e[A", "\e[A"], ["\e[1;2B", "\e[1;2B"], ["\e[1;5C", "\e[1;5C"], ["\e[1;3D", "\e[1;3D"],
+    ["\e[H", "\eOH"], ["\e[F", "\eOF"], ["\e[5~", "\e[5~"], ["\e[3;5~", "\e[3;5~"],
+    ["\e[P", "\eOP"], ["\e[Q", "\eOQ"], ["\e[13~", "\eOR"], ["\e[S", "\eOS"], ["\e[15~", "\e[15~"],
+    ["\e[24~", "\e[24~"], ["\e[1;5P", "\e[1;5P"], ["\e[13;2~", "\e[1;2R"], ["\e[1;3S", "\e[1;3S"]
+  ].freeze
+
+  # Caps Lock and Num Lock add 64 and 128 to the modifiers, which are sent as one more.
+  def with_locks(sequence)
+    found = /\A\e\[(\d*)(?:;(\d+))?([u~A-HP-S])\z/.match(sequence) or return []
+    number, held, final = found.captures
+    number = "1" if number.empty?
+    [64, 128, 192].map { |lock| "\e[#{number};#{(held || 1).to_i + lock}#{final}" }
+  end
+
+  def kitty_keys(bytes)
+    parser = Kudamono::Keys.new(kitty: true)
+    parser.feed(bytes) + parser.flush
+  end
+
+  test "keys under the kitty protocol have the names of their legacy bytes, lock keys or not" do
+    KITTY_AND_LEGACY.each do |kitty, legacy|
+      parser = Kudamono::Keys.new
+      expected = parser.feed(legacy) + parser.flush
+      assert_equal 1, expected.size, legacy.inspect
+      [kitty, *with_locks(kitty)].each { |sent| assert_equal expected, kitty_keys(sent), sent.inspect }
+    end
+  end
+
+  # st, which sends this for Delete, is never asked for the protocol.
+  test "a bare CSI P is F1 under the kitty protocol and Delete otherwise" do
+    assert_equal [:f1], kitty_keys("\e[P")
+    assert_equal [:delete], feed("\e[P")
+  end
 end

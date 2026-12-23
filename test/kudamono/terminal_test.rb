@@ -11,7 +11,8 @@ class TerminalTest < Test::Unit::TestCase
   def setup
     @master, @slave = PTY.open
     @slave.winsize = [10, 40]
-    @terminal = Kudamono::Terminal.new(input: @slave, output: @slave)
+    # Without the developer's own TERM, which would change what is written.
+    @terminal = Kudamono::Terminal.new(input: @slave, output: @slave, env: {})
   end
 
   def teardown
@@ -404,5 +405,76 @@ class TerminalTest < Test::Unit::TestCase
   test "a run without a mouse says nothing about it" do
     @terminal.open { nil }
     assert_not_match(/\?100[06]/, received)
+  end
+
+  def keyboard_terminal(env = { "TERM" => "xterm-kitty" })
+    Kudamono::Terminal.new(input: @slave, output: @slave, env: env)
+  end
+
+  test "the keyboard protocol is asked for only of terminals known to have it" do
+    known = [
+      *%w[xterm-kitty xterm-ghostty foot foot-extra alacritty wezterm rio].map { |term| { "TERM" => term } },
+      *%w[ghostty WezTerm iTerm.app WarpTerminal wezterm].map { |name| { "TERM_PROGRAM" => name } },
+      { "TERM" => "xterm-256color", "KITTY_WINDOW_ID" => "1" }
+    ]
+    known.each { |env| assert_true keyboard_terminal(env).keyboard?, env.inspect }
+
+    others = [{}, { "TERM" => "xterm-256color" }, { "TERM" => "st-256color" }, { "TERM" => "linux" },
+              { "TERM" => "footnote" }, { "TERM_PROGRAM" => "Apple_Terminal" }, { "KITTY_WINDOW_ID" => "" }]
+    others.each { |env| assert_false keyboard_terminal(env).keyboard?, env.inspect }
+  end
+
+  # A multiplexer is then the terminal, whatever it has from the one around it.
+  test "the keyboard protocol is not asked for inside tmux or screen" do
+    [{ "TMUX" => "/tmp/tmux" }, { "STY" => "1.pts" }, { "TERM" => "tmux-256color" },
+     { "TERM" => "screen" }].each do |inside|
+      env = { "TERM_PROGRAM" => "ghostty", "KITTY_WINDOW_ID" => "1" }.merge(inside)
+      assert_false keyboard_terminal(env).keyboard?, inside.inspect
+    end
+    assert_true keyboard_terminal({ "TERM" => "foot", "TMUX" => "" }).keyboard?
+  end
+
+  test "the protocol is pushed on the alternate screen, and popped before leaving it" do
+    terminal = keyboard_terminal
+    terminal.open do
+      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[>1u", received
+    end
+    assert_equal "\e[?2026l\e[0m\e[<u\e[?2004l\e[?25h\e[999;1H\e[K\e[?1049l\e[23;0t", received
+  end
+
+  test "writing the mode again sets the protocol rather than pushing it" do
+    terminal = keyboard_terminal
+    terminal.open do
+      received
+      assert_equal "#{Kudamono::Terminal::MODE}\e[=1u", terminal.mode
+      terminal.resume
+      assert_equal terminal.mode, received
+    end
+  end
+
+  test "suspend pops the protocol and pushes it again" do
+    terminal = keyboard_terminal
+    terminal.open(inline: true) do
+      received
+      terminal.suspend { assert_include received, "\e[<u" }
+      assert_equal "\e[22;0t\e[?25l\e[?2004h\e[>1u", received
+    end
+    assert_include received, "\e[<u"
+  end
+
+  test "a run that ends off the alternate screen pops the protocol from that one" do
+    terminal = keyboard_terminal
+    terminal.open do
+      terminal.leave_screen
+      received
+    end
+    assert_match(/\A\e\[\?1049h.*\e\[<u.*\e\[\?1049l/m, received)
+
+    terminal.open do
+      terminal.leave_screen
+      terminal.resume
+      received
+    end
+    assert_not_include received, "\e[?1049h"
   end
 end
