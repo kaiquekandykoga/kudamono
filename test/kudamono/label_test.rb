@@ -221,4 +221,74 @@ class LabelTest < WidgetTestCase
       assert_equal [!!options[:reverse]] * 8, cells.map { |cell| cell.style.reverse }, options.inspect
     end
   end
+
+  test "ellipsis cuts a line that is too wide at its end" do
+    node = label("a very long line\nshort", wrap: :ellipsis)
+    assert_equal ["a very lon\u2026", "short"], lines(node, 11, 2).map(&:rstrip)
+  end
+
+  test "ellipsis leaves a line that fits exactly, and no space before the dots" do
+    assert_equal ["a very"], lines(label("a very", wrap: :ellipsis), 6, 1)
+    assert_equal ["a very\u2026"], lines(label("a very long", wrap: :ellipsis), 8, 1).map(&:rstrip)
+    assert_equal ["\u2026"], lines(label("ab", wrap: :ellipsis), 1, 1)
+  end
+
+  test "ellipsis never halves a wide character, and its natural size is the whole text's" do
+    node = label("\u6F22\u5B57\u6F22\u5B57\nab", wrap: :ellipsis)
+    assert_equal "\u6F22\u5B57\u2026", lines(node, 6, 1).first.rstrip
+    assert_equal "a\u2026", lines(label("a\u{1F600}b", wrap: :ellipsis), 3, 1).first.rstrip
+    assert_equal [8, 2], [node.natural_width(20), node.natural_height(20)]
+    assert_equal 2, node.natural_height(3)
+  end
+
+  test "middle cuts a line that is too wide in its middle, the start getting the odd column" do
+    assert_equal ["lib/ku\u2026el.rb"], lines(label("lib/kudamono/widgets/label.rb", wrap: :middle), 12, 1)
+    assert_equal ["ab\u2026gh"], lines(label("abcdefgh", wrap: :middle), 5, 1)
+    assert_equal ["abc\u2026gh"], lines(label("abcdefgh", wrap: :middle), 6, 1)
+    assert_equal ["\u2026"], lines(label("abc", wrap: :middle), 1, 1)
+    assert_equal ["a\u2026"], lines(label("abc", wrap: :middle), 2, 1)
+    assert_equal ["abc"], lines(label("abc", wrap: :middle), 3, 1)
+  end
+
+  test "middle never halves wide characters and gives the end what the start could not use" do
+    assert_equal ["\u6F22\u2026\u5B57"], lines(label("\u6F22\u5B57\u6F22\u5B57", wrap: :middle), 5, 1)
+    assert_equal ["a\u2026def"], lines(label("a\u6F22bcdef", wrap: :middle), 5, 1)
+    assert_equal ["e\u0301\u2026\u{1F600}"], lines(label("e\u0301\u{1F600}x\u{1F600}", wrap: :middle), 4, 1)
+  end
+
+  test "cut lines are aligned as cut" do
+    assert_equal [" \u6F22\u2026"], lines(label("\u6F22\u5B57\u6F22", wrap: :ellipsis, align: :right), 4, 1)
+    assert_equal ["  ab\u2026"], lines(label("ab \u6F22\u5B57", wrap: :ellipsis, align: :right), 5, 1)
+  end
+
+  test "a wrap that is not known is refused, and other true values wrap" do
+    [:foo, "ellipsis"].each do |wrap|
+      error = assert_raise(ArgumentError) { label("a", wrap: wrap) }
+      assert_equal "unknown wrap #{wrap.inspect}", error.message
+    end
+    assert_equal %w[ab cd], lines(label("ab cd", wrap: 1), 3, 2)
+  end
+
+  test "a cut keeps the colours, the dots taking the look before them" do
+    text = "ab\e[31mcd\e[32mefgh\e[34mij"
+    assert_equal [["ab", style], ["cd\u2026", style(fg: :red)]], runs(label(text, wrap: :ellipsis), 5)
+    assert_equal [["ab", style], ["c\u2026", style(fg: :red)], ["ij", style(fg: :blue)]],
+                 runs(label(text, wrap: :middle), 6)
+    assert_equal [["\u2026", style]], runs(label(text, wrap: :ellipsis), 1)
+    assert_equal [["\u2026", style(fg: :red)]], runs(label("\e[31mabc", wrap: :middle), 1)
+  end
+
+  test "a cut coloured line keeps its looks past clusters and on every line" do
+    node = label("\e[31me\u0301\u6F22\e[32mx\u6F22\nab", wrap: :middle)
+    assert_equal [["e\u0301\u2026", style(fg: :red)], ["\u6F22", style(fg: :green)]], runs(node, 4, 2, 0)
+    assert_equal [["ab", style(fg: :green)], ["  ", style]], runs(node, 4, 2, 1)
+  end
+
+  test "a very long line is cut quickly" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["a" * 100_000, "\u6F22" * 100_000, "\e[31m#{"ab " * 33_000}"].each do |text|
+      %i[ellipsis middle].each { |wrap| 3.times { paint(label(text, wrap: wrap), 20, 1) } }
+    end
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
 end

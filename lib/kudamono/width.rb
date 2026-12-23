@@ -216,12 +216,44 @@ module Kudamono
       text.tr("\t\v\f\u0085\u2028\u2029", " \n\n\n\n\n").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/, "")
     end
 
-    def truncate(string, columns)
-      text = clean(string)
+    def truncate(string, columns) = leading(clean(string), columns)
+
+    # What to keep of a clean line, before and after a "\u2026", to fit it in `columns`;
+    # nil if it fits as it is. With `middle:` the end is kept too, and has what the
+    # start could not use of its half.
+    def elide(line, columns, middle: false)
+      return if fits?(line, columns)
+
+      room = columns - 1
+      return [leading(line, room).sub(TRAILING, ""), ""] unless middle
+
+      head = leading(line, room - (room / 2))
+      [head, trailing(line, room - of(head))]
+    end
+
+    # Stops as soon as the answer is known, however long the line.
+    def fits?(line, columns)
+      return line.size <= columns if narrow?(line)
+
+      used = 0
+      clusters(line) { |cluster| return false if (used += of_cluster(cluster)) > columns }
+      true
+    end
+
+    # The whole clusters at the start of clean text that fit.
+    def leading(text, columns)
       return text[0, columns.clamp(0, text.size)] if narrow?(text)
 
       used = 0
       clusters(text).take_while { |c| (used += of_cluster(c)) <= columns }.join
+    end
+
+    # The whole clusters at the end of clean text that fit.
+    def trailing(text, columns)
+      return text[text.size - columns.clamp(0, text.size)..] if narrow?(text)
+
+      used = 0
+      clusters(text).to_a.reverse_each.take_while { |c| (used += of_cluster(c)) <= columns }.reverse.join
     end
 
     def wrap(string, columns)
