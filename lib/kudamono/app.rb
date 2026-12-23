@@ -179,6 +179,13 @@ module Kudamono
     # whether it is over nothing named.
     def hovered?(name, index = nil) = kudamono.hovered?(name, index)
 
+    # Scrolls the `vertical` with `scroll:` called `name` by :up, :down, :page_up,
+    # :page_down, :home, :end or a number of rows, negative ones going up.
+    def scroll(name, by)
+      kudamono.scroll(name, by)
+      nil
+    end
+
     # Takes over the terminal until the app quits, then returns the app. With
     # `inline:` it draws below the prompt, as high as the view needs. With `mouse:`
     # the terminal reports clicks and drags, and with `mouse: :hover` every move of

@@ -330,6 +330,15 @@ module Kudamono
 
     def previously_blurred? = @previous&.last
 
+    # Leaves the move for the next draw; a name without a scrolling list is ignored.
+    def scroll(name, by)
+      unless by.is_a?(Integer) || Widgets::ScrollState::KEYS.include?(by)
+        raise ArgumentError, "can't scroll by #{by.inspect}"
+      end
+
+      @positions[key_for(name)]&.[](:scroll)&.push(by)
+    end
+
     def settle_focus
       @previous = nil
       @asked.clear

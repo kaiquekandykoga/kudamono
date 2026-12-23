@@ -42,7 +42,7 @@ module Kudamono
     # Offers `key`, for a turn of the wheel, to the focused widget and to the
     # layouts under the pointer, focused or not; true if one took it.
     def scroll(key)
-      @path.reverse_each.any? { |widget| (widget.focused || widget.is_a?(Widgets::Layout)) && widget.handle(key) }
+      @path.reverse_each.any? { |widget| (widget.focused || widget.is_a?(Widgets::Layout)) && widget.wheel(key) }
     end
 
     # Lets the widget that was clicked react, or else the layouts around it, the

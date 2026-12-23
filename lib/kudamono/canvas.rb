@@ -107,6 +107,12 @@ module Kudamono
     # Where `node` was drawn, with what was clipped off; nil if it wasn't.
     def rect_of(node) = @marks&.find { |marked, _| marked.equal?(node) }&.last
 
+    # The cells that `node` was seen in; nil if none.
+    def area_of(node)
+      area = @marks&.find { |marked, _| marked.equal?(node) }&.at(1)
+      area if area && area.width.positive? && area.height.positive?
+    end
+
     def style_at(x, y) = @rows[y][x].style
 
     # The column and row where `text` first is, from the top; nil if it is nowhere.

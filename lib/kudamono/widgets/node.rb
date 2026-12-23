@@ -67,6 +67,9 @@ module Kudamono
       # Takes a key pressed on it or inside it; false lets it go further out.
       def handle(_key) = false
 
+      # Takes a turn of the wheel over it, as the :up or :down that it counts as.
+      def wheel(key) = handle(key)
+
       # Whether `handle` has a use for the key of that name, for `help`.
       def takes?(_key) = false
 

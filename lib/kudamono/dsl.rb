@@ -11,9 +11,13 @@ module Kudamono
     end
 
     # With `count:`, the block is called with an index, once for each child that can
-    # be in sight, and adds that one child.
-    def vertical(count: nil, name: nil, keys: nil, **options, &block)
-      list = Widgets::Vertical.new(**kudamono.themed(options))
+    # be in sight, and adds that one child. With `scroll:`, true or :end, the user
+    # scrolls it, and it needs a name.
+    def vertical(count: nil, name: nil, keys: nil, scroll: nil, **options, &block)
+      options = kudamono.themed(options)
+      list = scroll ? Widgets::ScrollingVertical.new(scroll: scroll, **options) : Widgets::Vertical.new(**options)
+      raise ArgumentError, "scroll needs a name" if scroll && name.nil?
+
       return kudamono.nest(self, list, name: name, keys: keys, &block) if count.nil?
 
       kudamono.repeat(self, list, count, name: name, keys: keys, &block)

@@ -15,7 +15,7 @@ require_relative "kudamono/terminal"
 require_relative "kudamono/state"
 require_relative "kudamono/field"
 %w[
-  node label layout vertical horizontal grid overlay focusable
+  node label layout vertical scroll_state scrolling_vertical horizontal grid overlay focusable
   input_history input_selection input input_rows multiline_input button drawing
 ].each do |widget|
   require_relative "kudamono/widgets/#{widget}"
