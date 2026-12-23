@@ -16,9 +16,9 @@ module Kudamono
         @placeholder = Width.clean(placeholder || "").tr("\n", " ")
         @mask = mask && mask_glyph(mask)
         @value = Width.clean(@state[@key])
-        @chars = Width.clusters(@value).to_a
+        split_value(@value)
         # The cursor belongs to the text it was left in: the app has changed it.
-        @memory.delete(:cursor) unless @memory[:value] == @value
+        forget_cursor unless @memory[:value] == @value
         move(cursor)
       end
 
@@ -26,14 +26,16 @@ module Kudamono
         take_over_changes
         case key
         when String then insert_cleaned(Width.clean(key))
-        # The break copied along with a line is not part of it.
-        when Keys::Paste then insert_cleaned(Width.clean(key.text).sub(/(?<!\n)\n+\z/, ""))
+        when Keys::Paste then paste(Width.clean(key.text))
         when :backspace then cursor.zero? || edit(@chars[0...(cursor - 1)].join, @chars.drop(cursor).join)
         when :delete then edit(@chars.take(cursor).join, @chars.drop(cursor + 1).join)
         when :ctrl_u then edit("", @chars.drop(cursor).join)
-        when :ctrl_w then edit(@chars.take(previous_word_start).join, @chars.drop(cursor).join)
+        when :ctrl_w, :alt_backspace, :ctrl_backspace
+          edit(@chars.take(previous_word_start).join, @chars.drop(cursor).join)
         when :left then move(cursor - 1)
         when :right then move(cursor + 1)
+        when :ctrl_left, :alt_left, :alt_b then move(previous_word_start)
+        when :ctrl_right, :alt_right, :alt_f then move(next_word_end)
         when :home, :ctrl_a then move(0)
         when :end, :ctrl_e then move(@chars.size)
         when :enter then submit
@@ -42,6 +44,10 @@ module Kudamono
       end
 
       private
+
+      def split_value(text) = @chars = Width.clusters(text).to_a
+
+      def forget_cursor = @memory.delete(:cursor)
 
       def cursor = @memory.fetch(:cursor, @chars.size).clamp(0, @chars.size)
 
@@ -56,13 +62,17 @@ module Kudamono
 
       def insert_cleaned(text) = insert(text.tr("\n", " "))
 
+      # The break copied along with a line is not part of it.
+      def paste(text) = insert_cleaned(text.sub(/(?<!\n)\n+\z/, ""))
+
       # The app may have changed the state since this widget was made.
       def take_over_changes
         value = Width.clean(@state[@key])
         return if value == @value
 
         @value = value
-        @chars = Width.clusters(value).to_a
+        split_value(value)
+        forget_cursor
         move(@chars.size)
       end
 
@@ -70,6 +80,13 @@ module Kudamono
         position = cursor
         position -= 1 while position.positive? && space?(@chars[position - 1])
         position -= 1 while position.positive? && !space?(@chars[position - 1])
+        position
+      end
+
+      def next_word_end
+        position = cursor
+        position += 1 while position < @chars.size && space?(@chars[position])
+        position += 1 while position < @chars.size && !space?(@chars[position])
         position
       end
 
@@ -86,7 +103,7 @@ module Kudamono
         # The app may change the string it is given in place.
         @value = text.dup
         @state[@key] = text
-        @chars = Width.clusters(text).to_a
+        split_value(text)
       end
 
       def submit

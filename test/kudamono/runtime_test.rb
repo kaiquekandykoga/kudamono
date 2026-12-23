@@ -153,6 +153,11 @@ class RuntimeTest < AppTestCase
     end
   end
 
+  test "a modified enter counts as text inside a paste, like enter" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [0.5, "\e[27;2;13~"], [0.1, "\e[201~"])
+    assert_equal [["ab\e[27;2;13~", 0.6]], pastes_and_keys(terminal)
+  end
+
   test "a second escape ends a paste that lost its end marker and is then a key" do
     terminal = FakeTerminal.new([0, "\e[200~ab"], [5, "\e"], [0.1, "\e"], [0.1, nil])
     assert_equal [["ab", 5.1], [:esc, 5.2]], pastes_and_keys(terminal)

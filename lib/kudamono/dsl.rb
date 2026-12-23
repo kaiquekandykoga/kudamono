@@ -41,10 +41,11 @@ module Kudamono
       kudamono.add(Widgets::Button.new(label, key: key, on_press: on_press, **options))
     end
 
-    # The block runs on Enter with the value.
-    def input(key, **options, &block)
+    # The block runs on Enter with the value. A multiline one takes several lines.
+    def input(key, multiline: false, **options, &block)
       Widgets::Node.refuse(options.keys & %i[state memory on_enter])
-      kudamono.add(Widgets::Input.new(key, **kudamono.binding_for(self, key, block), **options))
+      widget = multiline ? Widgets::MultilineInput : Widgets::Input
+      kudamono.add(widget.new(key, **kudamono.binding_for(self, key, block), **options))
     end
   end
 end

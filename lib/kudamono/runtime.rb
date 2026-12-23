@@ -177,7 +177,7 @@ module Kudamono
       return false if pause < KEY_GAP - EPSILON || parser.continues_paste_end?(data)
 
       key = lone_key(data)
-      !key.nil? && (!text?(key) || pause >= PASTE_WAIT - EPSILON)
+      !key.nil? && (!text?(Keys.plain(key) || key) || pause >= PASTE_WAIT - EPSILON)
     end
 
     # The key, if `data` is exactly one whole key; a longer read can't be.
@@ -333,9 +333,22 @@ module Kudamono
       end
     end
 
+    # A modified key that nothing takes is tried again without the modifier. The
+    # catch-all gets what is left, as it was.
     def dispatch(key)
-      return if taken?(key)
+      return if take(key)
       return dispatch_paste(key.text) if key.is_a?(Keys::Paste)
+
+      plain = Keys.plain(key)
+      return if plain && take(plain)
+
+      @context.run_block(app, @catch_all, key) if @catch_all
+    end
+
+    # Offers the key to the widgets, the bindings and the defaults; true if
+    # one of them took it.
+    def take(key)
+      return true if widgets_take?(key)
 
       if (binding = @bindings[key])
         @context.run_block(app, binding, key)
@@ -344,14 +357,15 @@ module Kudamono
         cycle_focus(key == :tab ? 1 : -1)
       elsif key == :ctrl_c
         app.quit
-      elsif @catch_all
-        @context.run_block(app, @catch_all, key)
+      else
+        return false
       end
+      true
     end
 
     # Offers the key to the focused widget, then to the layouts around it, the
     # innermost first.
-    def taken?(key)
+    def widgets_take?(key)
       focused = @focusables.find(&:focused) or return false
       @root.path_to(focused).reverse_each.any? { |widget| widget.handle(key) }
     end

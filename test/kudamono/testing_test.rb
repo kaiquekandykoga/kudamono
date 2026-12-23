@@ -263,7 +263,13 @@ class TestingTest < AppTestCase
     assert_equal %i[enter esc f1 f12 ctrl_x ctrl_a alt_x alt_é alt_enter alt_ctrl_a ctrl_space page_up shift_tab],
                  pressed(*names)
     assert_equal [" ", :tab], pressed("space", "ctrl_i")
-    assert_equal ["paste", "alt_up", "ctrl_1", "nope"], pressed("paste", "alt_up", "ctrl_1", "nope")
+    assert_equal ["paste", "shift_alt_up", "ctrl_1", "nope"], pressed("paste", "shift_alt_up", "ctrl_1", "nope")
+  end
+
+  test "press takes the names of modified keys" do
+    names = %w[shift_up alt_up ctrl_shift_end alt_ctrl_shift_delete shift_enter ctrl_tab alt_shift_f3]
+    assert_equal names.map(&:to_sym), pressed(*names)
+    assert_equal %i[shift_f1 shift_f2 shift_f9 shift_f10 shift_f11], pressed(:shift_f1..:shift_f2, :shift_f9..:shift_f11)
   end
 
   test "press takes ranges, arrays and sets of keys" do
