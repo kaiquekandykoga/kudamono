@@ -8,7 +8,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Layouts take `name:`, with which they can have the focus, and `keys:`, bindings that work
-  while the focus is on the layout or inside it.
+  while the focus is on the layout or inside it. A `vertical` with a name also remembers
+  where it is scrolled to.
 - `vertical(count: 10_000) { |index| }` for long lists: only the children that can be in sight
   are made.
 - `run(inline: true)` draws the app below the prompt instead of filling the screen.

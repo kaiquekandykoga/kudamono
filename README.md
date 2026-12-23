@@ -267,6 +267,9 @@ end
 
 - The keys are those that `on` takes, also in arrays and ranges, and `:paste`. The values
   are blocks, or symbols that name a method of the app. The block gets the key.
+- A `vertical` with a `name:` and `scroll_to:` remembers where it is scrolled to, and moves only
+  as far as it must to show that child. Without a name, a child further down is always the
+  last one in sight.
 - `keys:` without `name:` suits a dialog, whose buttons have the focus:
   `keys: { esc: -> { state.confirming = false } }`.
 - `:click` runs when the mouse is clicked on the layout. Its block gets the index of the
