@@ -486,4 +486,36 @@ class IntegrationTest < Test::Unit::TestCase
       assert_restored(status: 0)
     end
   end
+
+  test "the picker example picks a line of a pipe for the shell" do
+    picker = [RbConfig.ruby, "-w", "examples/picker.rb"].shelljoin
+    command = "choice=$(printf 'apple\\nbanana\\n' | #{picker}); echo \"got=[$choice]\""
+    session("sh", "-c", command) do |writer|
+      expect(/2\/2/)
+      writer.write("ba")
+      expect(/1\/2/)
+      writer.write("\r")
+      expect(/got=\[banana\]/)
+      assert_restored(status: 0)
+    end
+  end
+
+  test "the picker example fails when nothing is picked" do
+    command = "printf '' | #{[RbConfig.ruby, "-w", "examples/picker.rb"].shelljoin}"
+    session("sh", "-c", command) do |writer|
+      expect(/0\/0/)
+      writer.write("\e")
+      assert_restored(status: 1)
+    end
+  end
+
+  test "the files example runs with a mouse and turns it off again" do
+    session(RbConfig.ruby, "-w", "examples/files.rb", "examples") do |writer|
+      expect(/\e\[\?1000h\e\[\?1006h/)
+      expect(/counter\.rb/)
+      writer.write("q")
+      expect(/\e\[\?1006l\e\[\?1000l/)
+      assert_restored(status: 0)
+    end
+  end
 end

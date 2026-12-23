@@ -31,6 +31,7 @@ class RuntimeTest < AppTestCase
     def write(data) = @output << data
     def resume = @output << :resume
     def leave_screen = @output << :left
+    def mouse_off = @output << :mouse_off
     def stop_job = @output << :stopped
 
     def suspend
@@ -1106,5 +1107,30 @@ class RuntimeTest < AppTestCase
     app.run(terminal: terminal, clock: -> { 0.0 })
     assert_equal 1, terminal.output.size
     assert_not_include terminal.output.first, "\e]52"
+  end
+
+  def run_with(**options)
+    terminal = FakeTerminal.new
+    Kudamono.app { view { label "x" } }.new.run(terminal: terminal, clock: -> { 0.0 }, **options)
+    terminal
+  end
+
+  test "mouse: true opens the terminal with the mouse on, but not inline" do
+    assert_equal({ mouse: true }, run_with(mouse: true).modes)
+    assert_include run_with(mouse: true).output.first, "\e[?1000h\e[?1006h"
+    assert_equal({ inline: true }, run_with(mouse: true, inline: true).modes)
+    assert_equal({}, run_with(mouse: false).modes)
+  end
+
+  test "an app without a mouse run from one with it has it off" do
+    [[true, false, true], [true, true, false], [false, true, false], [false, false, false]].each do |outer, inner, off|
+      app = Kudamono.app { view { label "inner" } }
+      terminal = FakeTerminal.new([0, "e"])
+      Kudamono.app do
+        on("e") { app.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }, mouse: inner) }
+        view { label "outer" }
+      end.new.run(terminal: terminal, clock: -> { terminal.now }, mouse: outer)
+      assert_equal off, terminal.output.include?(:mouse_off), [outer, inner].inspect
+    end
   end
 end

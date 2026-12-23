@@ -1,0 +1,148 @@
+# frozen_string_literal: true
+
+# A file browser with two panes: `ruby examples/files.rb [folder]`.
+require_relative "../lib/kudamono"
+require "shellwords"
+
+Files = Kudamono.app do
+  title "Files"
+  # `kind` says what `lines` are: :text, :folder or :note.
+  state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0, status: nil
+
+  on(change: %i[folder selected]) do
+    state.line = 0
+    state.status = nil
+    show
+  end
+  on("q", :esc) { quit }
+  on("e") { edit }
+  on("y") do
+    copy path
+    state.status = "copied #{path}"
+  end
+
+  def browse(folder, from: nil)
+    state.folder = File.expand_path(folder).dup.force_encoding(Encoding::UTF_8)
+    parent = state.folder == "/" ? [] : ["../"]
+    state.entries = parent + (entries(state.folder) || [])
+    state.selected = state.entries.index(from) || 0
+    state.line = 0
+    show
+  end
+
+  # The folders and then the files in a folder; nil if it can't be read.
+  def entries(folder)
+    names = Dir.children(folder, encoding: Encoding::UTF_8).reject { |name| name.start_with?(".") }
+    folders, files = names.partition { |name| File.directory?(File.join(folder, name)) }
+    folders.sort.map { |name| "#{name}/" } + files.sort
+  rescue SystemCallError
+    nil
+  end
+
+  def path = File.expand_path(File.join(state.folder, state.entries[state.selected].to_s))
+
+  def show
+    state.kind, state.lines = read(path)
+  end
+
+  def read(path)
+    stat = File.stat(path)
+    if stat.directory?
+      names = entries(path)
+      return names ? [:folder, names] : [:note, ["cannot be read"]]
+    end
+    # A FIFO or a device may never end.
+    return [:note, ["not a regular file"]] unless stat.file?
+
+    data = File.binread(path, 256 * 1024).to_s
+    return [:note, ["empty file"]] if data.empty?
+    return [:note, ["binary file"]] if data.byteslice(0, 1024).include?("\0")
+
+    [:text, data.force_encoding(Encoding::UTF_8).scrub.lines(chomp: true)]
+  rescue SystemCallError
+    [:note, ["cannot be read"]]
+  end
+
+  def open_entry
+    case state.entries[state.selected]
+    when "../" then leave
+    when %r{/\z} then browse(path)
+    else focus :text
+    end
+  end
+
+  def leave
+    browse(File.dirname(state.folder), from: "#{File.basename(state.folder)}/") unless state.folder == "/"
+  end
+
+  def edit
+    return unless File.file?(path)
+
+    editor = ENV["EDITOR"].to_s.strip.empty? ? "vi" : ENV["EDITOR"]
+    ran = suspend { system(*Shellwords.split(editor), path) }
+    show
+    state.line = state.line.clamp(0, [state.lines.size - 1, 0].max)
+    state.status = "cannot run #{editor}" if ran.nil?
+  end
+
+  # The rows of a pane, inside its border and above the status line.
+  def page = [screen.height - 3, 1].max
+
+  # The keys that move through `count` rows from `at`, giving the block the new row.
+  def list_keys(at, count, &move)
+    last = [count - 1, 0].max
+    to = { up: at - 1, down: at + 1, page_up: at - page, page_down: at + page, home: 0, end: last }
+    keys = to.transform_values { |row| -> { move.call(row.clamp(0, last)) } }
+    keys.merge(click: ->(row) { move.call(row) if row })
+  end
+
+  def frame(pane) = { border: :round, fg: focused?(pane) ? :cyan : :bright_black }
+
+  # The selected row is reversed, and dimmer in a pane without the focus.
+  def marked(chosen, pane) = { reverse: chosen, dim: chosen && !focused?(pane) }
+
+  def name_label(name, **look)
+    folder = name.end_with?("/")
+    label " #{name}", wrap: false, fg: (:blue if folder), bold: folder, **look
+  end
+
+  def text_row(index)
+    line = state.lines[index]
+    look = marked(index == state.line && state.kind != :note, :text)
+    case state.kind
+    when :folder then name_label(line, **look)
+    when :note then label " #{line}", wrap: false, dim: true
+    else
+      horizontal gap: 1 do
+        label index + 1, width: state.lines.size.to_s.size + 1, align: :right, dim: true
+        label line.gsub("\t", "    "), wrap: false, grow: 1, **look
+      end
+    end
+  end
+
+  view do
+    horizontal grow: 1 do
+      moves = list_keys(state.selected, state.entries.size) { |row| state.selected = row }
+      vertical name: :files, width: [screen.width / 3, 30].min, title: File.basename(state.folder), **frame(:files),
+               count: state.entries.size, scroll_to: state.selected,
+               keys: moves.merge(enter: -> { open_entry }, left: -> { leave }) do |index|
+        name_label(state.entries[index], **marked(index == state.selected, :files))
+      end
+      vertical name: :text, grow: 1, title: File.basename(path), **frame(:text),
+               count: state.lines.size, scroll_to: state.line,
+               keys: list_keys(state.line, state.lines.size) { |row| state.line = row } do |index|
+        text_row(index)
+      end
+    end
+    horizontal gap: 2 do
+      label state.status || path, wrap: false, grow: 1
+      label "tab: pane  enter: open  e: edit  y: copy  q: quit", wrap: false, dim: true
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  app = Files.new
+  app.browse(ARGV.fetch(0, "."))
+  app.run(mouse: true)
+end

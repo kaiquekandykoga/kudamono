@@ -123,9 +123,10 @@ module Kudamono
     def focused?(name) = kudamono.focus == kudamono.key_for(name)
 
     # Takes over the terminal until the app quits, then returns the app. With
-    # `inline:` it draws below the prompt, as high as the view needs.
-    def run(terminal: Terminal.new, clock: Runtime::MONOTONIC, inline: false)
-      Runtime.new(self, clock: clock, inline: inline).run(terminal)
+    # `inline:` it draws below the prompt, as high as the view needs. With `mouse:`
+    # the terminal reports clicks, except to an inline app.
+    def run(terminal: Terminal.new, clock: Runtime::MONOTONIC, inline: false, mouse: false)
+      Runtime.new(self, clock: clock, inline: inline, mouse: mouse).run(terminal)
       self
     end
 

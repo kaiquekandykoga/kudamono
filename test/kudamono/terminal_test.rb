@@ -387,4 +387,22 @@ class TerminalTest < Test::Unit::TestCase
   ensure
     reader&.close
   end
+
+  test "a run with a mouse reports clicks until it ends" do
+    @terminal.open(mouse: true) do
+      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[?1000h\e[?1006h", received
+      @terminal.resume
+      assert_include received, "\e[?1000h\e[?1006h"
+      @terminal.suspend { assert_include received, "\e[?1006l\e[?1000l" }
+      assert_include received, "\e[?1000h\e[?1006h"
+      @terminal.mouse_off
+      assert_equal "\e[?1006l\e[?1000l", received
+    end
+    assert_include received, "\e[?1006l\e[?1000l"
+  end
+
+  test "a run without a mouse says nothing about it" do
+    @terminal.open { nil }
+    assert_not_match(/\?100[06]/, received)
+  end
 end

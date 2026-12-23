@@ -29,10 +29,11 @@ module Kudamono
 
     attr_reader :app
 
-    def initialize(app, clock: nil, inline: false)
+    def initialize(app, clock: nil, inline: false, mouse: false)
       @app = app
       # What the terminal is opened with.
       @modes = inline ? { inline: true } : {}
+      @modes[:mouse] = true if mouse && !inline
       @context = app.kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
       @bindings = app.class.kudamono(:bindings)
@@ -56,9 +57,10 @@ module Kudamono
       outer&.resume
     end
 
-    # For a run that begins inside this one. An inline one belongs below the prompt,
-    # not on an alternate screen.
+    # For a run that begins inside this one: the mouse goes off if it has none, and
+    # an inline one belongs below the prompt, not on an alternate screen.
     def make_way(inner)
+      @terminal.mouse_off if mouse? && !inner.mouse?
       @terminal.leave_screen if running? && inner.inline? && !inline?
     end
 
@@ -128,6 +130,8 @@ module Kudamono
     end
 
     def inline? = @modes.key?(:inline)
+
+    def mouse? = @modes.key?(:mouse)
 
     private
 
