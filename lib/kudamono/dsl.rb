@@ -29,6 +29,13 @@ module Kudamono
       kudamono.nest(self, Widgets::Overlay.new(**options), name: name, keys: keys, &block)
     end
 
+    # Cells of the app's own: the block writes them on the area it is given, when the
+    # widget is painted.
+    def draw(**options, &block)
+      on_draw = block && ->(area) { kudamono.run_block(self, block, area) }
+      kudamono.add(Widgets::Drawing.new(on_draw, **options))
+    end
+
     # The block runs on Enter or Space. Without a name the button is told apart by
     # where its block is written, the line that calls `button` (symbol blocks are
     # written nowhere) and how many came from there before it.

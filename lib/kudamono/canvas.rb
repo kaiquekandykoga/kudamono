@@ -90,6 +90,12 @@ module Kudamono
       @clip = previous
     end
 
+    # Whether any cell of `rect` can be written to.
+    def shows?(rect)
+      area = @clip.intersect(rect)
+      area.width.positive? && area.height.positive?
+    end
+
     # Says that `node` is what is being drawn in `rect`.
     def mark(node, rect)
       return unless @marks
