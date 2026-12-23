@@ -1,12 +1,13 @@
 # frozen_string_literal: true
 
 require "app_helper"
+require "screen_emulator"
 
 class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
     attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes, :reclaims, :modes
-    attr_accessor :colours
+    attr_accessor :colours, :keyboard
 
     def initialize(*steps)
       @steps = steps
@@ -29,6 +30,12 @@ class RuntimeTest < AppTestCase
     end
 
     def write(data) = @output << data
+    attr_accessor :background
+
+    def ask_background = @output << :asked
+    def background_answered = @output << :answered
+    def keyboard? = @keyboard
+    def mode = Kudamono::Terminal.mode(**@modes, keyboard: keyboard?)
     def resume = @output << :resume
     def leave_screen = @output << :left
     def mouse_off = @output << :mouse_off
@@ -1173,5 +1180,310 @@ class RuntimeTest < AppTestCase
     end.new
     Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: true).run(terminal)
     assert_equal ["ab\e[<0;1;1Mcd"], app.state.got
+  end
+
+  test "a terminal with the keyboard protocol has its mode painted and its keys read so" do
+    terminal = FakeTerminal.new([0, "\e[P"])
+    terminal.keyboard = true
+    app = Kudamono.app do
+      state got: []
+      on { |key| state.got << key }
+      view { label "x" }
+    end.new
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal [:f1], app.state.got
+    assert_include terminal.output.first, "#{Kudamono::Terminal::MODE}\e[=1u"
+  end
+
+  LIGHT = "\e]11;rgb:ffff/ffff/ffff\a"
+  DARK = "\e]11;rgb:0000/0000/0000\a"
+
+  # An app whose label "a" is white on a light background and black on a dark one.
+  def shaded(builds: [], keys: [], &extra)
+    Kudamono.app do
+      theme :light, shade: :white
+      theme :dark, shade: :black
+      on { |key| keys << key }
+      on(:paste) { |text| keys << text }
+      class_exec(&extra) if extra
+      view do
+        builds << 1
+        label "a", fg: :shade
+      end
+    end
+  end
+
+  def shades(terminal) = terminal.output.grep(String).join.scan(/\e\[0;(3[07])ma/).flatten
+
+  def run_shaded(*steps, background: :dark, **options, &extra)
+    terminal = FakeTerminal.new(*steps)
+    terminal.background = background
+    run_instance(shaded(**options, &extra).new, terminal)
+    terminal
+  end
+
+  test "an app with colours for a background asks, and starts with what the terminal guesses" do
+    terminal = run_shaded(background: :light)
+    assert_equal 1, terminal.output.count(:asked)
+    assert_equal ["37"], shades(terminal)
+  end
+
+  test "an app without colours for a background does not ask" do
+    terminal = FakeTerminal.new([0, LIGHT])
+    builds = []
+    run_app(terminal) do
+      theme accent: :cyan
+      view { label((builds << 1) && "a") }
+    end
+    assert_not_include terminal.output, :asked
+    assert_equal 1, builds.size
+  end
+
+  test "the answer rebuilds the view only when the background changed" do
+    builds = []
+    keys = []
+    terminal = run_shaded([0, DARK], [0, LIGHT], [0, LIGHT], builds: builds, keys: keys)
+    assert_equal 2, builds.size
+    assert_equal %w[30 37], shades(terminal)
+    assert_equal 3, terminal.output.count(:answered)
+    assert_empty keys
+  end
+
+  test "the terminal hears of an answer that comes after the app has quit" do
+    terminal = run_shaded([0, "q#{LIGHT}"]) { on("q") { quit } }
+    assert_include terminal.output, :answered
+  end
+
+  test "an answer does not end a paste or become part of it" do
+    keys = []
+    terminal = run_shaded([0, "\e[200~ab"], [5, LIGHT], [5, "cd\e[201~"], keys: keys)
+    assert_equal ["abcd"], keys
+    assert_equal "37", shades(terminal).last
+  end
+
+  test "an app run from another has its own theme and learns the background itself" do
+    inner = shaded
+    terminal = FakeTerminal.new([0, LIGHT], [0, "e"])
+    terminal.background = :dark
+    second = FakeTerminal.new
+    second.background = :light
+    outer = shaded { on("e") { inner.new.run(terminal: second, clock: -> { 0.0 }) } }
+    run_instance(outer.new, terminal)
+    assert_equal ["37"], shades(second)
+  end
+
+  test "mouse: :hover opens the terminal with all motion, and other values are refused" do
+    assert_equal({ mouse: :hover }, run_with(mouse: :hover).modes)
+    assert_include run_with(mouse: :hover).output.first, "\e[?1003h"
+    assert_equal({ inline: true }, run_with(mouse: :hover, inline: true).modes)
+    assert_equal({}, run_with(mouse: nil).modes)
+    [:all, 1, "hover"].each do |mouse|
+      error = assert_raise(ArgumentError) { run_with(mouse: mouse, inline: true) }
+      assert_equal "mouse needs true, false or :hover, not #{mouse.inspect}", error.message
+    end
+  end
+
+  test "a run inside another with another mouse mode has the outer one's off" do
+    [[:hover, true, true], [true, :hover, true], [:hover, :hover, false], [false, :hover, false]].each do |outer, inner, off|
+      app = Kudamono.app { view { label "inner" } }
+      terminal = FakeTerminal.new([0, "e"])
+      Kudamono.app do
+        on("e") { app.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }, mouse: inner) }
+        view { label "outer" }
+      end.new.run(terminal: terminal, clock: -> { terminal.now }, mouse: outer)
+      assert_equal off, terminal.output.include?(:mouse_off), [outer, inner].inspect
+    end
+  end
+
+  # An app that counts its builds and notes what reaches it.
+  def watched
+    Kudamono.app do
+      state got: []
+      on { |key| state.got << key }
+      view do
+        state.got << :built
+        horizontal(keys: { drag: ->(x, y) { state.got << [:drag, x, y] } }) { label "Go", width: 10 }
+      end
+    end.new
+  end
+
+  def follow(app, mouse, *reads)
+    terminal = FakeTerminal.new(*reads.map { |bytes| [0, bytes] })
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: mouse).run(terminal)
+    terminal
+  end
+
+  def move(x, y = 0) = "\e[<35;#{x + 1};#{y + 1}M"
+  def drag_to(x) = "\e[<32;#{x + 1};1M"
+
+  # A named button takes the focus, so the view of this one is built twice to begin with.
+  def hovering(mouse, *reads)
+    app = Kudamono.app do
+      state seen: []
+      view do
+        state.seen << hovered?(:go)
+        button("Go", name: :go) { nil }
+      end
+    end.new
+    follow(app, mouse, *reads)
+    app.state.seen
+  end
+
+  test "a move builds the view again only when what is hovered changes" do
+    app = watched
+    terminal = follow(app, :hover, move(8), move(9), move(9))
+    assert_equal [:built], app.state.got
+    assert_equal 1, terminal.output.size
+
+    assert_equal [false, false, true, false], hovering(:hover, move(0), move(1), move(2), move(3), move(0, 1))
+  end
+
+  test "moves are ignored unless the mouse follows them" do
+    assert_equal [false, false], hovering(true, move(0))
+  end
+
+  test "of the moves or drags read together only the last one counts" do
+    app = watched
+    follow(app, :hover, "\e[<0;1;1M", drag_to(2) + drag_to(3) + drag_to(5), drag_to(6))
+    assert_equal [[:drag, 5, 0], [:drag, 6, 0]], app.state.got.grep(Array)
+
+    assert_equal [false, false, true], hovering(:hover, move(0) + move(0, 1), move(1))
+  end
+
+  test "drags and moves never reach the bindings or the catch-all" do
+    app = watched
+    follow(app, :hover, move(0), "\e[<0;9;2M", drag_to(2))
+    assert_empty app.state.got - [:built]
+    app = watched
+    follow(app, false, move(0), drag_to(2))
+    assert_equal [:built], app.state.got
+  end
+
+  test "motion reports during a paste don't end it" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [2, move(0)], [2, drag_to(0)], [0, "cd\e[201~"])
+    app = Kudamono.app do
+      state got: []
+      on(:paste) { |text| state.got << text }
+      view { label "x" }
+    end.new
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: :hover).run(terminal)
+    assert_equal ["ab#{move(0)}#{drag_to(0)}cd"], app.state.got
+  end
+
+  test "nothing is hovered when an app is run again" do
+    app = Kudamono.app { view { button("Go", name: :go) { quit } } }.new
+    follow(app, :hover, move(0), "\e[<0;1;1M")
+    assert_true app.hovered?(:go)
+    follow(app, :hover)
+    assert_false app.hovered?(:go)
+  end
+
+  test "delayed blocks pending when a run ends are dropped, and after works in the next" do
+    app = Kudamono.app do
+      state log: []
+      on("a") { after(0.05) { state.log += [:first] } }
+      on("b") do
+        after(0) do
+          state.log += [:second]
+          quit
+        end
+      end
+      on("q") { quit }
+      view { label "" }
+    end.new
+    terminal = FakeTerminal.new([0, "aq"])
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    terminal = FakeTerminal.new([1, "b"], [0, nil])
+    app.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal [:second], app.state.log
+  end
+end
+
+class RuntimeSayTest < AppTestCase
+  def inline_app(&extra)
+    app = Kudamono.app do
+      on("s") { say "one", fg: :red }
+      on("q") do
+        say "bye"
+        quit
+      end
+      view { label "live" }
+    end
+    app.class_eval(&extra) if extra
+    app.new
+  end
+
+  # What the screen is left with, as Terminal would erase the region on leaving.
+  def run_inline(app, *steps)
+    terminal = RuntimeTest::FakeTerminal.new(*steps)
+    app.run(terminal: terminal, clock: -> { terminal.now }, inline: true)
+    [terminal, ScreenEmulator.new(10, 6).feed(terminal.output.grep(String).join)]
+  end
+
+  test "what is said goes above the region, before the quit that follows too" do
+    terminal, shown = run_inline(inline_app, [0, "s"], [0, "s"], [0, "q"])
+    assert_equal %w[one one bye], shown.history
+    assert_include terminal.output.join, "\e[0;31mone\e[0m\r\n"
+  end
+
+  test "colours are what the terminal shows" do
+    terminal = RuntimeTest::FakeTerminal.new([0, "sq"])
+    terminal.colours = :none
+    inline_app.run(terminal: terminal, inline: true)
+    assert_not_include terminal.output.join, "31m"
+  end
+
+  test "said before the run is printed with the first paint, also when quit at once" do
+    app = inline_app
+    app.say "early"
+    assert_equal ["early", "live"], run_inline(app)[1].history
+
+    app = inline_app
+    app.say "early"
+    app.quit
+    assert_equal ["early"], run_inline(app)[1].history
+  end
+
+  test "said during suspend waits for the next paint" do
+    app = inline_app do
+      on("v") do
+        suspend { say "given" }
+      end
+    end
+    terminal, shown = run_inline(app, [0, "v"], [0, "q"])
+    taken = terminal.output.index(:taken)
+    assert_not_include terminal.output[0...taken].grep(String).join, "given"
+    assert_equal %w[given bye], shown.history
+  end
+
+  test "said before quit after a suspend starts on a fresh row" do
+    app = inline_app do
+      on("v") do
+        suspend { nil }
+        say "done"
+        quit
+      end
+    end
+    terminal, = run_inline(app, [0, "v"])
+    assert_include terminal.output.grep(String).last, "#{" " * 10}\r\e[J"
+  end
+
+  test "an app that isn't inline says so when it starts, without opening the terminal" do
+    app = inline_app
+    app.say "early"
+    terminal = RuntimeTest::FakeTerminal.new
+    assert_raise_message("say needs an inline app: run(inline: true)") { app.run(terminal: terminal) }
+    assert_nil terminal.state
+  end
+
+  test "an app run from inside another keeps what it says to itself" do
+    inner = inline_app
+    outer = inline_app do
+      on("e") do
+        say "outer"
+        inner.run(terminal: RuntimeTest::FakeTerminal.new([0, "q"]), inline: true)
+      end
+    end
+    assert_equal %w[outer bye], run_inline(outer, [0, "e"], [0, "q"])[1].history
   end
 end

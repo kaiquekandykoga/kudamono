@@ -187,9 +187,9 @@ class MultilineInputTest < AppTestCase
     end
     ui.press(:down, :up, :up, :down, :down)
     assert_equal %i[down up down], ui.state.got
-    # Shift+Up moves up a row like Up, and on the first one reaches the binding as Up.
+    # Shift+Up selects, so with text it stays in the input even on the first row.
     ui.press(:shift_up, :shift_up)
-    assert_equal %i[down up down up], ui.state.got
+    assert_equal %i[down up down], ui.state.got
   end
 
   test "rows are the lines of the text when it was never drawn" do
@@ -260,5 +260,110 @@ class MultilineInputTest < AppTestCase
     end
     ui.press(:up, :enter).type("z")
     assert_equal "a\nb", ui.state.body
+  end
+end
+
+class MultilineSelectionTest < WidgetTestCase
+  def setup
+    @state = Kudamono::State.new(body: "abc\ndef\nghi")
+    @memory = {}
+    @copied = []
+  end
+
+  def input
+    node = W::MultilineInput.new(:body, state: @state, memory: @memory, copy: ->(text) { @copied << text })
+    node.tap { node.focused = true }
+  end
+
+  # Drawn in between, as the rows come from the last draw.
+  def press(*keys, width: 8, height: 4)
+    keys.map { |key| input.tap { |node| paint(node, width, height) }.handle(key) }.last
+  end
+
+  def copied(*keys, **size)
+    press(*keys, :ctrl_c, **size)
+    @copied.last
+  end
+
+  # Reversed cells in brackets; underlined as well, in braces.
+  def shown(width = 8, height = 4)
+    marks = { [false, false] => "%s", [true, false] => "[%s]", [true, true] => "{%s}" }
+    paint(input, width, height).send(:rows).map do |cells|
+      runs = cells.chunk { |cell| [cell.style.reverse, cell.style.reverse && cell.style.underline] }
+      runs.map { |mark, run| format(marks.fetch(mark), run.map(&:char).join) }.join.rstrip
+    end
+  end
+
+  test "shift_up and shift_down select by rows, keeping the column" do
+    assert_equal "f\ngh", copied(:left, :shift_up)
+    press(:down, :end, :left)
+    assert_equal "c\ndef\ngh", copied(:shift_up, :shift_up)
+  end
+
+  test "shift_up on the first row selects to the start, shift_down on the last to the end" do
+    assert_equal "abc\ndef\nghi", copied(:shift_up, :shift_up, :shift_up)
+    press(:up, :up, :home, :right)
+    assert_equal "bc\ndef\nghi", copied(:shift_down, :shift_down, :shift_down)
+    assert_true press(:shift_up, :shift_up)
+  end
+
+  test "an empty one leaves shift_up and shift_down" do
+    @state.body = ""
+    assert_false press(:shift_up)
+    assert_false press(:shift_down)
+  end
+
+  test "home, end and ctrl_u go by the line, and up ends the selection on the first row too" do
+    assert_equal "def", copied(:up, :home, :shift_end)
+    assert_equal "de", copied(:left, :shift_home)
+    press(:up, :home, :shift_right, :up)
+    assert_false press(:ctrl_c)
+    press(:down, :end, :shift_home, :ctrl_u)
+    assert_equal "abc\n\nghi", @state.body
+  end
+
+  test "enter and shift_enter replace the selection with a line break" do
+    press(:shift_left, :shift_left, :enter)
+    assert_equal "abc\ndef\ng\n", @state.body
+    press(:shift_left, :shift_enter)
+    assert_equal "abc\ndef\ng\n", @state.body
+  end
+
+  test "draws the selection over the rows, a line break as a cell" do
+    press(:up, :home, :right, :shift_down)
+    assert_equal ["abc", "d[ef ]", "[g]{h}i", ""], shown
+  end
+
+  test "shows a selected break on an empty row after a full one, and scrolls" do
+    @state.body = "abc\nd"
+    press(:shift_home, :shift_up, :shift_up, width: 3)
+    assert_equal ["{a}[bc]", "[ ]", "[d]", ""], shown(3)
+    assert_equal ["{a}[bc]", "[ ]"], shown(3, 2)
+    press(:right, :up, :up, :home, :shift_down, :shift_down, :shift_right, width: 3)
+    assert_equal ["[ ]", "[d]{ }"], shown(3, 2)
+  end
+
+  test "drag selects across rows, coordinates outside being clamped" do
+    node = input
+    paint(node, 8, 4)
+    node.click(1, 0)
+    node.drag(2, 1)
+    assert_equal ["a[bc ]", "[de]{f}", "ghi", ""], shown
+    node.drag(99, 99)
+    assert_equal ["a[bc ]", "[def ]", "[ghi]{ }", ""], shown
+    node.click(0, 0)
+    assert_equal ["[a]bc", "def", "ghi", ""], shown
+  end
+
+  test "a drag does not move the view while the cursor stays in it" do
+    @state.body = "1\n2\n3\n4\n5"
+    node = input
+    paint(node, 4, 3)
+    node.click(0, 0)
+    assert_equal ["[3]", "4", "5"], shown(4, 3)
+    node = input
+    paint(node, 4, 3)
+    node.drag(1, 1)
+    assert_equal ["[3 ]", "[4]{ }", "5"], shown(4, 3)
   end
 end

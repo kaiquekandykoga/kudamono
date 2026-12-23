@@ -7,17 +7,24 @@ module Kudamono
   module Widgets
     # A text field of several lines, soft wrapped, which scrolls to the cursor's row.
     class MultilineInput < Input
+      # Up and down, which only a text of several lines has, and the step of each.
+      ROWS = { up: -1, down: 1, shift_up: -1, shift_down: 1 }.freeze
+
+      # Up and down count, though on the first and last rows they go on further.
+      def takes?(key)
+        return !@chars.empty? if ROWS.key?(key)
+
+        %i[enter alt_enter shift_enter].include?(key) || super
+      end
+
       def handle(key)
         take_over_changes
-        return move_by_rows(-1) if key == :up
-        return move_by_rows(1) if key == :down
+        @memory.delete(:first)
+        return move_by_rows(ROWS[key], selecting: key.start_with?("shift_")) if ROWS.key?(key)
 
         handled = case key
                   when :alt_enter, :shift_enter then insert("\n")
                   when :enter then @on_enter ? submit : insert("\n")
-                  when :home, :ctrl_a then move(line_start)
-                  when :end, :ctrl_e then move(line_end)
-                  when :ctrl_u then edit(@chars.take(line_start).join, @chars.drop(cursor).join)
                   else super
                   end
         # Only going up and down keeps the column it started from.
@@ -29,17 +36,29 @@ module Kudamono
         super.tap { @memory.delete(:column) }
       end
 
+      def drag(x, y)
+        super.tap { @memory.delete(:column) }
+      end
+
       private
 
-      # False on the first and last rows, so that the key goes on to the bindings.
-      def move_by_rows(step)
+      # False on the first and last rows, so that the key goes on to the bindings,
+      # unless selecting, which then goes to the start or the end of the text.
+      def move_by_rows(step, selecting:)
+        return false if selecting && @chars.empty?
+
         # Before the first draw, the rows are the lines of the text.
         layout = rows(@memory.fetch(:width, Float::INFINITY))
         row = layout.row_of(cursor) + step
-        return false unless row.between?(0, layout.count - 1)
+        inside = row.between?(0, layout.count - 1)
+        selection.clear unless selecting
+        return false unless inside || selecting
 
         column = @memory[:column] || layout.column(cursor)
-        move(layout.position(row, column))
+        position = if inside then layout.position(row, column)
+                   else step.negative? ? 0 : @chars.size
+                   end
+        selecting ? extend_to(position) : go(position)
         @memory[:column] = column
         true
       end
@@ -51,7 +70,7 @@ module Kudamono
 
       def line_end = (cursor...@chars.size).find { |index| @chars[index] == "\n" } || @chars.size
 
-      def insert_cleaned(text) = insert(text)
+      def insert_cleaned(text, kind = nil) = insert(text, kind)
 
       def paste(text) = insert(text)
 
@@ -98,11 +117,37 @@ module Kudamono
         draw_rows(canvas, rect, layout, top)
         return unless focused
 
+        draw_selection(canvas, rect, layout, top) if selected
         rest = glyphs[cursor...layout.drawn(cursor_row).end]
         draw_cursor(canvas, rect.x + layout.column(cursor), rect.y + cursor_row - top, rest)
       end
 
-      def first_row(layout, height) = focused ? [layout.row_of(cursor) - height + 1, 0].max : 0
+      def first_row(layout, height)
+        return 0 unless focused
+
+        row = layout.row_of(cursor)
+        held([row - height + 1, 0].max, row)
+      end
+
+      def shown_first = first_row(rows(@drawn.width), @drawn.height)
+
+      def draw_selection(canvas, rect, layout, top)
+        visible_rows(canvas, rect.y, rect.y + [rect.height, layout.count - top].min).each do |y|
+          draw_selected_row(canvas, rect, y, layout.drawn(top + y - rect.y))
+        end
+      end
+
+      def draw_selected_row(canvas, rect, y, row)
+        from = [selected.begin, row.begin].max
+        to = [selected.end, row.end].min
+        return if from > to
+
+        column = glyphs[row.begin...from].sum { |glyph| Width.of_cluster(glyph) }
+        text = glyphs[from...to].join
+        # A selected line break shows as a cell, if there is room for one.
+        text += " " if to == row.end && selected.cover?(to) && glyphs[to] == "\n"
+        canvas.write(rect.x + column, y, Width.truncate(text, rect.width - column), inverse)
+      end
 
       def position_at(column, row)
         layout = rows(@drawn.width)

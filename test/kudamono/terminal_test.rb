@@ -11,7 +11,8 @@ class TerminalTest < Test::Unit::TestCase
   def setup
     @master, @slave = PTY.open
     @slave.winsize = [10, 40]
-    @terminal = Kudamono::Terminal.new(input: @slave, output: @slave)
+    # Without the developer's own TERM, which would change what is written.
+    @terminal = Kudamono::Terminal.new(input: @slave, output: @slave, env: {})
   end
 
   def teardown
@@ -390,19 +391,190 @@ class TerminalTest < Test::Unit::TestCase
 
   test "a run with a mouse reports clicks until it ends" do
     @terminal.open(mouse: true) do
-      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[?1000h\e[?1006h", received
+      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[?1000h\e[?1006h\e[?1002h", received
       @terminal.resume
       assert_include received, "\e[?1000h\e[?1006h"
       @terminal.suspend { assert_include received, "\e[?1006l\e[?1000l" }
       assert_include received, "\e[?1000h\e[?1006h"
       @terminal.mouse_off
-      assert_equal "\e[?1006l\e[?1000l", received
+      assert_equal "\e[?1002l\e[?1006l\e[?1000l", received
     end
-    assert_include received, "\e[?1006l\e[?1000l"
+    assert_include received, "\e[?1002l\e[?1006l\e[?1000l"
+  end
+
+  test "a run that follows the mouse has all motion reported until it ends" do
+    @terminal.open(mouse: :hover) do
+      assert_include received, "\e[?1000h\e[?1006h\e[?1002h\e[?1003h"
+      @terminal.mouse_off
+      assert_equal "\e[?1003l\e[?1002l\e[?1006l\e[?1000l", received
+      @terminal.resume
+      assert_include received, "\e[?1003h"
+    end
+    assert_include received, "\e[?1003l\e[?1002l"
+  end
+
+  test "a run with a mouse does not ask for all motion" do
+    @terminal.open(mouse: true) { nil }
+    assert_not_include received, "1003"
   end
 
   test "a run without a mouse says nothing about it" do
     @terminal.open { nil }
-    assert_not_match(/\?100[06]/, received)
+    assert_not_match(/\?100[0236]/, received)
+  end
+
+  def keyboard_terminal(env = { "TERM" => "xterm-kitty" })
+    Kudamono::Terminal.new(input: @slave, output: @slave, env: env)
+  end
+
+  test "the keyboard protocol is asked for only of terminals known to have it" do
+    known = [
+      *%w[xterm-kitty xterm-ghostty foot foot-extra alacritty wezterm rio].map { |term| { "TERM" => term } },
+      *%w[ghostty WezTerm iTerm.app WarpTerminal wezterm].map { |name| { "TERM_PROGRAM" => name } },
+      { "TERM" => "xterm-256color", "KITTY_WINDOW_ID" => "1" }
+    ]
+    known.each { |env| assert_true keyboard_terminal(env).keyboard?, env.inspect }
+
+    others = [{}, { "TERM" => "xterm-256color" }, { "TERM" => "st-256color" }, { "TERM" => "linux" },
+              { "TERM" => "footnote" }, { "TERM_PROGRAM" => "Apple_Terminal" }, { "KITTY_WINDOW_ID" => "" }]
+    others.each { |env| assert_false keyboard_terminal(env).keyboard?, env.inspect }
+  end
+
+  # A multiplexer is then the terminal, whatever it has from the one around it.
+  test "the keyboard protocol is not asked for inside tmux or screen" do
+    [{ "TMUX" => "/tmp/tmux" }, { "STY" => "1.pts" }, { "TERM" => "tmux-256color" },
+     { "TERM" => "screen" }].each do |inside|
+      env = { "TERM_PROGRAM" => "ghostty", "KITTY_WINDOW_ID" => "1" }.merge(inside)
+      assert_false keyboard_terminal(env).keyboard?, inside.inspect
+    end
+    assert_true keyboard_terminal({ "TERM" => "foot", "TMUX" => "" }).keyboard?
+  end
+
+  test "the protocol is pushed on the alternate screen, and popped before leaving it" do
+    terminal = keyboard_terminal
+    terminal.open do
+      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[>1u", received
+    end
+    assert_equal "\e[?2026l\e[0m\e[<u\e[?2004l\e[?25h\e[999;1H\e[K\e[?1049l\e[23;0t", received
+  end
+
+  test "writing the mode again sets the protocol rather than pushing it" do
+    terminal = keyboard_terminal
+    terminal.open do
+      received
+      assert_equal "#{Kudamono::Terminal::MODE}\e[=1u", terminal.mode
+      terminal.resume
+      assert_equal terminal.mode, received
+    end
+  end
+
+  test "suspend pops the protocol and pushes it again" do
+    terminal = keyboard_terminal
+    terminal.open(inline: true) do
+      received
+      terminal.suspend { assert_include received, "\e[<u" }
+      assert_equal "\e[22;0t\e[?25l\e[?2004h\e[>1u", received
+    end
+    assert_include received, "\e[<u"
+  end
+
+  test "a run that ends off the alternate screen pops the protocol from that one" do
+    terminal = keyboard_terminal
+    terminal.open do
+      terminal.leave_screen
+      received
+    end
+    assert_match(/\A\e\[\?1049h.*\e\[<u.*\e\[\?1049l/m, received)
+
+    terminal.open do
+      terminal.leave_screen
+      terminal.resume
+      received
+    end
+    assert_not_include received, "\e[?1049h"
+  end
+
+  QUESTION = "\e]11;?\e\\"
+  ANSWER = "\e]11;rgb:ffff/ffff/ffff\e\\"
+
+  def terminal_with(env) = Kudamono::Terminal.new(input: @slave, output: @slave, env: env)
+
+  # What a later program would find typed into it.
+  def left_in_input = @slave.wait_readable(0.1) ? @slave.raw { @slave.readpartial(4096) } : ""
+
+  def seconds
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    yield
+    Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+  end
+
+  test "the background is asked for, but not of the Linux console or a dumb terminal" do
+    @terminal.open { @terminal.ask_background }
+    assert_include received, QUESTION
+    %w[linux dumb].each do |term|
+      terminal = terminal_with({ "TERM" => term })
+      terminal.open { terminal.ask_background }
+      assert_not_include received, QUESTION, term
+    end
+  end
+
+  test "COLORFGBG says whether the background is light, and without it it is dark" do
+    { nil => :dark, "" => :dark, "15;0" => :dark, "0;default;15" => :light, "0;7" => :light, "0;8" => :dark,
+      "0;9" => :light, "0;6" => :dark, "0;16" => :dark, "0;default" => :dark }.each do |value, background|
+      assert_equal background, terminal_with({ "COLORFGBG" => value }.compact).background, value.inspect
+    end
+  end
+
+  test "leaving waits for an answer that is outstanding and discards it" do
+    answer = nil
+    @terminal.open do
+      @terminal.ask_background
+      answer = Thread.new do
+        sleep 0.03
+        @master.write(ANSWER)
+      end
+    end
+    answer.join
+    assert_equal "", left_in_input
+  end
+
+  test "so does lending the terminal to another program" do
+    @terminal.open do
+      @terminal.ask_background
+      answer = Thread.new do
+        sleep 0.03
+        @master.write(ANSWER)
+      end
+      @terminal.suspend do
+        answer.join
+        assert_equal "", left_in_input
+      end
+      assert_operator seconds { @terminal.suspend { nil } }, :<, 0.05
+    end
+  end
+
+  test "leaving does not wait without a question, after the answer, or long after asking" do
+    assert_operator seconds { @terminal.open { nil } }, :<, 0.08
+    answered = seconds do
+      @terminal.open do
+        @terminal.ask_background
+        @terminal.background_answered
+      end
+    end
+    assert_operator answered, :<, 0.08
+    @terminal.open do
+      @terminal.ask_background
+      sleep 1
+      assert_operator seconds { @terminal.suspend { nil } }, :<, 0.05
+    end
+  end
+
+  test "leaving does not wait for a terminal that is gone" do
+    assert_operator(seconds do
+      @terminal.open do
+        @terminal.ask_background
+        @master.close
+      end
+    end, :<, 0.08)
   end
 end

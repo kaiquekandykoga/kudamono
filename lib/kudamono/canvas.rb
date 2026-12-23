@@ -90,16 +90,28 @@ module Kudamono
       @clip = previous
     end
 
+    # Whether any cell of `rect` can be written to.
+    def shows?(rect)
+      area = @clip.intersect(rect)
+      area.width.positive? && area.height.positive?
+    end
+
     # Says that `node` is what is being drawn in `rect`.
     def mark(node, rect)
-      return unless @marks
-
-      area = @clip.intersect(rect)
-      @marks << [node, area] unless area.width.zero? || area.height.zero?
+      @marks << [node, @clip.intersect(rect), rect] if @marks
     end
 
     # The last node marked over a cell, which is the one seen there.
     def at(x, y) = @marks&.reverse_each&.find { |_, area| area.cover?(x, y) }&.first
+
+    # Where `node` was drawn, with what was clipped off; nil if it wasn't.
+    def rect_of(node) = @marks&.find { |marked, _| marked.equal?(node) }&.last
+
+    # The cells that `node` was seen in; nil if none.
+    def area_of(node)
+      area = @marks&.find { |marked, _| marked.equal?(node) }&.at(1)
+      area if area && area.width.positive? && area.height.positive?
+    end
 
     def style_at(x, y) = @rows[y][x].style
 
@@ -115,8 +127,22 @@ module Kudamono
       nil
     end
 
-    def to_s
-      @rows.map { |row| row.map(&:char).join.rstrip }.join("\n")
+    def to_s = text_rows.join("\n")
+
+    # The text of each row, without trailing spaces.
+    def text_rows = @rows.map { |row| row.map(&:char).join.rstrip }
+
+    # The bytes of each row, to be printed on a line of its own from column 0, with
+    # nothing at its end that wouldn't show and no look left on.
+    def printed(colours: :full)
+      @rows.each_with_index.map do |row, y|
+        out = +""
+        pen = LinePen.new(out, colours)
+        last = row.rindex { |cell| seen?(cell) }
+        row.first(last + 1).each_with_index { |cell, x| pen.draw(x, y, cell) unless cell.char.empty? } if last
+        pen.finish if last
+        out
+      end
     end
 
     # Escape sequences that turn a screen showing `previous` into this canvas.
@@ -212,13 +238,30 @@ module Kudamono
         @row = y
       end
     end
-    private_constant :Pen, :RelativePen
+    # A pen for one row on a line of its own, which only ever moves along it.
+    class LinePen < Pen
+      private
+
+      def move(x, _y)
+        @out << "\r"
+        @out << "\e[#{x}C" if x.positive?
+      end
+    end
+    private_constant :Pen, :RelativePen, :LinePen
 
     protected
 
     attr_reader :rows
 
     private
+
+    # Whether printing the cell would be seen.
+    def seen?(cell)
+      return true unless cell.char == " "
+
+      style = cell.style
+      !!(style.bg || style.reverse || style.underline)
+    end
 
     # The row as one string, and the column of each cell by where it starts in it.
     def searchable(row)

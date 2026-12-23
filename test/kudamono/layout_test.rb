@@ -649,6 +649,155 @@ class LayoutTest < WidgetTestCase
     horizontal = tree(W::Horizontal.new, label("x", height: 0, grow: 3), label("a", grow: 1))
     assert_equal 1, horizontal.natural_width(20)
   end
+
+  test "min and max bound the natural and the fixed size" do
+    text = label("abcdef", max_width: 3, min_height: 4)
+    assert_equal [3, 4], [text.natural_width(20), text.natural_height(3)]
+    assert_equal 5, label("a", min_width: 5).natural_width(20)
+    fixed = label("a", width: 9, max_width: 4.9, height: 1, min_height: 2)
+    assert_equal [4, 2], [fixed.width, fixed.height]
+    assert_equal 6, label("a", min_width: 6, max_width: 2).natural_width(20)
+    assert_equal 0, label("a", max_width: -3).natural_width(20)
+    assert_equal ["abc", "def"], lines(tree(W::Vertical.new, label("abcdef", max_width: 3)), 9, 2)
+  end
+
+  test "min and max of a wrong type are refused at once" do
+    %i[min_width max_width min_height max_height].each do |option|
+      error = assert_raise(ArgumentError) { label("x", option => "3") }
+      assert_match(/#{option}/, error.message)
+      assert_raise(ArgumentError) { W::Vertical.new(option => :wide) }
+    end
+  end
+
+  test "across a layout a child fills its cell up to its maximum, and never goes beyond it" do
+    narrow = tree(W::Vertical.new, label("abcdefgh", max_width: 3), label("z", min_width: 9, align: :right))
+    assert_equal ["abc", "def", "gh", "    z"], lines(narrow, 5, 4)
+    assert_equal 4, narrow.natural_height(5)
+    row = tree(W::Horizontal.new, label("a\nb\nc", max_height: 2, width: 1), label("d\ne\nf", min_height: 9))
+    assert_equal ["ad", "be", " f"], lines(row, 2, 3)
+    grid = tree(W::Grid.new(columns: [6], rows: [3]), label("abcdef", max_width: 4, max_height: 1))
+    assert_equal ["abcd", "", ""], lines(grid, 6, 3)
+  end
+
+  test "a layer of an overlay is bounded, the one that fills too, within the overlay" do
+    under = tree(W::Overlay.new, label("x" * 20, max_width: 4, max_height: 2))
+    assert_equal ["", " xxxx", " xxxx", ""], lines(under, 6, 4)
+    floating = tree(W::Overlay.new(align: :left, valign: :top), label(""), label("ab", min_width: 9, max_height: 0, min_height: 2))
+    assert_equal ["ab", ""], lines(floating, 4, 3).take(2)
+    assert_equal 4, floating.children.last.width_in(4)
+  end
+
+  test "auto tracks of a grid take the bounded sizes of their cells" do
+    grid = tree(W::Grid.new(columns: %i[auto auto]), label("abcdef", max_width: 3), label("z", min_height: 2))
+    assert_equal ["abcz", "def", ""], lines(grid, 8, 3)
+    assert_equal [4, 2], [grid.natural_width(8), grid.natural_height(8)]
+  end
+
+  test "a maximum of 0 hides a widget, unless its minimum is above 0" do
+    %i[max_width max_height].each do |option|
+      assert_predicate label("x", option => 0), :hidden?
+      assert_not_predicate label("x", option => 0, option.to_s.sub("max", "min").to_sym => 1), :hidden?
+    end
+    column = tree(W::Vertical.new(gap: 1), label("a"), label("h", max_width: 0), label("g", max_height: 0), label("b"))
+    assert_equal ["a", "", "b"], lines(column, 1, 3)
+    assert_equal 3, column.natural_height(1)
+    spaced = tree(W::Vertical.new, label("a"), label("h", max_width: 0, height: 2), label("b"))
+    assert_equal ["a", "", "", "b"], lines(spaced, 1, 4)
+  end
+
+  def widths_in(total, *options, **layout)
+    probes = options.map { |each| probe(**each) }
+    paint(tree(W::Horizontal.new(**layout), *probes), total, 1)
+    probes.map { |probe| probe.area&.width || 0 }
+  end
+
+  test "what a growing child can't take for its maximum goes to the others" do
+    assert_equal [30, 70], widths_in(100, { grow: 1, max_width: 30 }, { grow: 2 })
+    assert_equal [20, 40], widths_in(60, { grow: 1, max_width: 30 }, { grow: 2 })
+    assert_equal [2, 4, 4], widths_in(10, { grow: 1, max_width: 2 }, { grow: 1, max_width: 4 }, { grow: 1 })
+    assert_equal [3, 3, 3], widths_in(10, *[{ grow: 1, max_width: 3 }] * 3)
+    assert_equal [5, 5], widths_in(10, { grow: Float::INFINITY, max_width: 5 }, { grow: 1 })
+  end
+
+  test "a growing child gets its minimum and the others share the rest" do
+    assert_equal [6, 2, 2], widths_in(10, { grow: 1, min_width: 6 }, { grow: 1 }, { grow: 1 })
+    assert_equal [4, 3], widths_in(7, { grow: 1, min_width: 4 }, { grow: 1 })
+    assert_equal [8, 1, 1], widths_in(10, { grow: 1, min_width: 8 }, { grow: 1, min_width: 1 }, { grow: 1, max_width: 3 })
+  end
+
+  test "a minimum is kept as a fixed size is when space is short" do
+    assert_equal [4, 6], widths_in(10, { natural_width: 20 }, { min_width: 6 })
+    assert_equal [3, 4, 3], widths_in(10, { natural_width: 20 }, { grow: 1, min_width: 4 }, { width: 3 })
+    assert_equal [2, 7], widths_in(10, { natural_width: 20, min_width: 2 }, { natural_width: 2, min_width: 7 }, gap: 1)
+    # Not all of them fit, so the children get the room in order.
+    assert_equal [8, 2], widths_in(10, { min_width: 8 }, { min_width: 8 })
+    column = tree(W::Vertical.new, label("a\nb\nc\nd"), label("z", min_height: 1))
+    assert_equal %w[a b z], lines(column, 1, 3)
+    bar = tree(W::Vertical.new, label("a\nb\nc\nd", grow: 1), label("z", grow: 1, min_height: 2))
+    assert_equal ["a", "z", ""], lines(bar, 1, 3)
+  end
+
+  test "a parent's natural size allows for the bounds of its children" do
+    row = ->(*options) { tree(W::Horizontal.new, *options.map { |each| probe(**each) }).natural_width(200) }
+    assert_equal 33, row.({ grow: 1, min_width: 30, natural_width: 3 }, { grow: 1, natural_width: 3 })
+    assert_equal 25, row.({ grow: 1, max_width: 5, natural_width: 9 }, { grow: 1, natural_width: 20 })
+    assert_equal 30, row.({ min_width: 30, natural_width: 3 })
+    assert_equal 10, row.({ grow: 1, max_width: 5, natural_width: 9 }, { grow: 3, max_width: 5, natural_width: 9 })
+    boxed = tree(W::Vertical.new(border: :single, max_width: 6), label("abcdefgh"))
+    assert_equal [6, 4], [boxed.natural_width(20), boxed.natural_height(boxed.width_in(20))]
+    assert_equal 8, tree(W::Vertical.new, label("abcdefgh", max_width: 4), label("a", min_width: 8)).natural_width(20)
+    assert_equal 5, tree(W::Vertical.new, label("a", min_height: 3), label("b\nc\nd", max_height: 2)).natural_height(9)
+  end
+
+  def random_bounds(random, axis)
+    options = { grow: [0, 0, 1, 2, 0.3].sample(random: random), "natural_#{axis}": random.rand(0..10) }
+    { "min_#{axis}": 0..8, "max_#{axis}": 0..12, "#{axis}": 0..8 }.each do |name, range|
+      options[name] = random.rand(range) if random.rand(4).zero?
+    end
+    options.transform_keys(&:to_sym)
+  end
+
+  test "random bounds are kept and no cell is lost, across and down" do
+    random = Random.new(9)
+    { width: W::Horizontal, height: W::Vertical }.each do |axis, layout|
+      1500.times do
+        total = random.rand(0..40)
+        gap = random.rand(3) == 0 ? 1 : 0
+        children = Array.new(random.rand(1..5)) { probe(**random_bounds(random, axis)) }
+        paint(tree(layout.new(gap: gap), *children), *(axis == :width ? [total, 1] : [1, total]))
+        assert_bounded(children, axis, total, gap)
+      end
+    end
+  end
+
+  def assert_bounded(children, axis, total, gap)
+    parts = children.reject(&:hidden?)
+    sizes = parts.map { |child| child.area&.public_send(axis) || 0 }
+    mins = parts.map { |child| child.public_send(:"min_#{axis}") }
+    fixed = parts.map { |child| child.public_send(axis) }
+    message = -> { "#{axis} #{total} gap #{gap}: #{children.map(&:inspect)} gave #{sizes}" }
+    areas = parts.filter_map(&:area)
+    start = axis == :width ? :x : :y
+    areas.each_cons(2) { |a, b| assert_operator a.public_send(start) + a.public_send(axis), :<=, b.public_send(start), message }
+    assert_operator sizes.sum, :<=, total, message
+    parts.zip(sizes) do |child, size|
+      max = child.public_send(:"max_#{axis}")
+      assert_operator size, :<=, [max, child.public_send(:"min_#{axis}").to_i].max, message if max
+    end
+    gaps = gap * [parts.size - 1, 0].max
+    return unless parts.zip(mins, fixed).sum { |_, min, own| own || min || 0 } + gaps <= total
+
+    parts.zip(sizes, mins, fixed) do |_, size, min, own|
+      assert_equal own, size, message if own
+      assert_operator size, :>=, min, message if min
+    end
+    hungry = parts.zip(sizes).any? do |child, size|
+      max = child.public_send(:"max_#{axis}")
+      child.grow.positive? && !child.public_send(axis) && (!max || size < [max, child.public_send(:"min_#{axis}").to_i].max)
+    end
+    # The gaps of children squeezed to nothing can reach past the end.
+    assert_operator sizes.sum + gaps, :>=, total, message if hungry
+  end
 end
 
 class LayoutFocusTest < AppTestCase

@@ -143,8 +143,14 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [mouse(:click, 0, 0)] * 3, feed("\e[<4;1;1M\e[<8;1;1M\e[<16;1;1M")
   end
 
-  test "releases, other buttons, motion and a sideways wheel give no key" do
-    reports = %w[<0;1;1m <64;1;1m <1;1;1M <2;1;1M <3;1;1M <32;1;1M <35;1;1M
+  test "motion with the left button is a drag and without a button a move, whatever is held" do
+    assert_equal [mouse(:drag, 4, 1), mouse(:move, 0, 0)], feed("\e[<32;5;2M\e[<35;1;1M")
+    assert_equal [mouse(:drag, 0, 0)] * 3, feed("\e[<36;1;1M\e[<40;1;1M\e[<48;1;1M")
+    assert_equal [mouse(:move, 0, 0)] * 3, feed("\e[<39;1;1M\e[<43;1;1M\e[<51;1;1M")
+  end
+
+  test "releases, other buttons and their motion, and a sideways wheel give no key" do
+    reports = %w[<0;1;1m <64;1;1m <1;1;1M <2;1;1M <3;1;1M <32;1;1m <35;1;1m <33;1;1M <34;1;1M
                  <66;1;1M <67;1;1M <96;1;1M <128;1;1M]
     assert_equal ["a"], feed("#{reports.map { |report| "\e[#{report}" }.join}a")
   end
@@ -382,8 +388,33 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "a whole OSC, DCS, SOS, PM or APC string from the terminal is dropped" do
-    ["\e]11;rgb:1e1e/1e1e/1e1e\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eXa\e\\", "\e^a\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
+    ["\e]10;rgb:1e1e/1e1e/1e1e\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eXa\e\\", "\e^a\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
       assert_equal ["a"], feed("#{reply}a"), reply.inspect
+    end
+  end
+
+  def background(light) = Kudamono::Keys::Background.new(light: light)
+
+  test "an answer about the background colour says whether it is light" do
+    { "\e]11;rgb:ffff/ffff/ffff\e\\" => true, "\e]11;rgb:0000/0000/0000\a" => false,
+      "\e]11;rgb:f/f/f\a" => true, "\e]11;rgb:1e/1e/1e\a" => false, "\e]11;rgba:fff/fff/fff/000\a" => true,
+      "\x9D11;rgb:ffff/ffff/ffff\x9C".b => true, "\u009D11;rgb:0000/0000/0000\a" => false }.each do |reply, light|
+      assert_equal [background(light), "a"], feed(reply.b + "a"), reply.inspect
+    end
+  end
+
+  test "light is more than half of the perceived luminance" do
+    { "0000/ffff/0000" => true, "ffff/0000/ffff" => false, "8000/8000/8000" => true,
+      "7fff/7fff/7fff" => false }.each do |rgb, light|
+      assert_equal [background(light)], feed("\e]11;rgb:#{rgb}\a"), rgb
+    end
+  end
+
+  test "an answer split over reads is one event, and a garbled one is dropped" do
+    assert_equal [], feed("\e]11;rgb:ffff/ff")
+    assert_equal [background(true)], feed("ff/ffff\e\\")
+    ["rgb:zz/00/00", "rgb:00/00", "rgb:00000/0/0", "#ffffff", "?"].each do |colour|
+      assert_equal ["a"], feed("\e]11;#{colour}\aa"), colour
     end
   end
 
@@ -542,7 +573,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "a late reply split over two reads is dropped whole" do
-    ["\e]11;rgb:0000/0000/0000\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eP>|kitty 0.3\e\\", "\eP1$r0m\e\\",
+    ["\e]10;rgb:0000/0000/0000\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eP>|kitty 0.3\e\\", "\eP1$r0m\e\\",
      "\eP!|00\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
       bytes = reply.b
       from = reply.start_with?("\e]") ? reply.index(";") + 1 : reply.index(/[+$>!|G]/) + 1
@@ -679,7 +710,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   def eight_bit_replies
-    [["\x9D", "11;rgb:00/00/00"], ["\x9D", "0;title"], ["\x90", "1+r544e"], ["\x98", "a"], ["\x9E", "a"],
+    [["\x9D", "10;rgb:00/00/00"], ["\x9D", "0;title"], ["\x90", "1+r544e"], ["\x98", "a"], ["\x9E", "a"],
      ["\x9F", "Gi=1;OK"]].flat_map do |byte, body|
       [byte.b, "\xC2".b + byte.b].product(["\x9C".b, "\xC2\x9C".b, "\e\\".b]).map do |introducer, terminator|
         [introducer, body, terminator]
@@ -771,5 +802,49 @@ class KeysTest < Test::Unit::TestCase
   test "alt stays with Ctrl and a character whose control byte is that of escape" do
     assert_equal %i[alt_esc alt_esc alt_esc], feed("\e[91;7u\e[27;7;91~\e[51;7u")
     assert_equal %i[esc esc esc], feed("\e[91;5u\e[27;5;91~\e[51;5u")
+  end
+
+  # What a terminal sends with flag 1 of the kitty protocol, and the bytes without it.
+  KITTY_AND_LEGACY = [
+    ["\e[27u", "\e"],
+    *("a".."z").map { |letter| ["\e[#{letter.ord};5u", (letter.ord - 96).chr] },
+    *("a".."z").map { |letter| ["\e[#{letter.ord};3u", "\e#{letter}"] },
+    *("a".."z").map { |letter| ["\e[#{letter.ord};7u", "\e#{(letter.ord - 96).chr}"] },
+    ["\e[97;4u", "\eA"], ["\e[99;6u", "\x03"],
+    ["\e[32;5u", "\x00"], ["\e[47;5u", "\x1F"], ["\e[92;5u", "\x1C"], ["\e[93;5u", "\x1D"], ["\e[91;5u", "\e"],
+    ["\e[32;3u", "\e "], ["\e[13;3u", "\e\r"], ["\e[127;3u", "\e\x7F"], ["\e[9;3u", "\e\t"],
+    ["\e[9;2u", "\e[Z"], ["\e[9;4u", "\e\e[Z"], ["\e[13u", "\r"], ["\e[9u", "\t"], ["\e[127u", "\x7F"],
+    ["\e[A", "\e[A"], ["\e[1;2B", "\e[1;2B"], ["\e[1;5C", "\e[1;5C"], ["\e[1;3D", "\e[1;3D"],
+    ["\e[H", "\eOH"], ["\e[F", "\eOF"], ["\e[5~", "\e[5~"], ["\e[3;5~", "\e[3;5~"],
+    ["\e[P", "\eOP"], ["\e[Q", "\eOQ"], ["\e[13~", "\eOR"], ["\e[S", "\eOS"], ["\e[15~", "\e[15~"],
+    ["\e[24~", "\e[24~"], ["\e[1;5P", "\e[1;5P"], ["\e[13;2~", "\e[1;2R"], ["\e[1;3S", "\e[1;3S"]
+  ].freeze
+
+  # Caps Lock and Num Lock add 64 and 128 to the modifiers, which are sent as one more.
+  def with_locks(sequence)
+    found = /\A\e\[(\d*)(?:;(\d+))?([u~A-HP-S])\z/.match(sequence) or return []
+    number, held, final = found.captures
+    number = "1" if number.empty?
+    [64, 128, 192].map { |lock| "\e[#{number};#{(held || 1).to_i + lock}#{final}" }
+  end
+
+  def kitty_keys(bytes)
+    parser = Kudamono::Keys.new(kitty: true)
+    parser.feed(bytes) + parser.flush
+  end
+
+  test "keys under the kitty protocol have the names of their legacy bytes, lock keys or not" do
+    KITTY_AND_LEGACY.each do |kitty, legacy|
+      parser = Kudamono::Keys.new
+      expected = parser.feed(legacy) + parser.flush
+      assert_equal 1, expected.size, legacy.inspect
+      [kitty, *with_locks(kitty)].each { |sent| assert_equal expected, kitty_keys(sent), sent.inspect }
+    end
+  end
+
+  # st, which sends this for Delete, is never asked for the protocol.
+  test "a bare CSI P is F1 under the kitty protocol and Delete otherwise" do
+    assert_equal [:f1], kitty_keys("\e[P")
+    assert_equal [:delete], feed("\e[P")
   end
 end

@@ -5,6 +5,38 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `input :title, in: todo` edits a value of a hash, an item of an array or an attribute of any
+  object, not only the state. Every `input` takes a `name:` for `focus`.
+- An `input` undoes with Ctrl+/ (`:ctrl_underscore`) and redoes with Ctrl+Y. Text is selected with
+  Shift and the moving keys or by dragging, and copied and cut with Ctrl+C and Ctrl+X.
+- `vertical(name: :log, scroll: true)` is scrolled by the user, row by row, and `scroll: :end` also stays at the
+  end as content is added. `scroll(:log, :page_up)` scrolls it from anywhere.
+- `say` prints above an inline app, into the scrollback of the terminal.
+- `label` cuts long lines with a "…" with `wrap: :ellipsis` or `wrap: :middle`.
+- `label` takes an array of texts with styles of their own: `label ["Press ", ["q", bold: true]]`.
+- `help:` describes keys, for `on` and for layouts, and `help` returns those that work now.
+- `theme` names colours, also apart for light and dark terminals.
+- `min_width:`, `max_width:`, `min_height:` and `max_height:` for every widget.
+- `every(seconds, if: condition)` runs only while the condition holds, and `after(seconds) { }` runs
+  once and can be cancelled.
+- `keys:` of a layout take `:drag`, and `run(mouse: :hover)` with `hovered?` tells what the pointer is over.
+- The kitty keyboard protocol is turned on in terminals known to support it, so that keys such as `:shift_enter`
+  arrive.
+- `draw { |area| }`, a widget to write cells on, for charts.
+- `Kudamono::Testing` has `drag`, `hover`, `said` and `start(background: :light)`.
+- The examples `chart.rb`, `chat.rb`, `table.rb` and `steps.rb`.
+
+### Changed
+
+- `label` with an array shows its items joined, no longer the array as `to_s` writes it.
+- With something selected in an `input`, Ctrl+C copies it instead of quitting. The next one quits.
+- An `input` takes the moving keys with Shift, which select. Before, they counted as the ones without it, so that
+  Shift+Up on the first row of a multiline one went on to `on(:up)`.
+- `mouse:` of `run` only takes `true`, `false` and `:hover`.
+- `wrap:` of a `label` no longer takes other symbols and strings as `true`.
+
 ## [0.4.0]
 
 ### Added

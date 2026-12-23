@@ -1,0 +1,56 @@
+# frozen_string_literal: true
+
+# A chat with a made-up companion: `ruby examples/chat.rb`. Alt+Enter breaks a line.
+require_relative "../lib/kudamono"
+
+Chat = Kudamono.app do
+  title "Chat"
+  theme you: :cyan, mika: :magenta, muted: :bright_black
+  # `waiting` counts the messages that Mika has yet to answer.
+  state messages: [["Mika", "Hi! What are you working on?"]], draft: "", waiting: 0
+
+  on(:esc, help: "quit") { quit }
+  on(:page_up, :page_down, help: "scroll") { |key| scroll :messages, key }
+
+  def send_message(text)
+    message = text.strip
+    return if message.empty?
+
+    state.messages << ["You", message]
+    state.draft = ""
+    state.waiting += 1
+    after(1.5) { answer(message) }
+  end
+
+  def answer(message)
+    state.waiting -= 1
+    state.messages << ["Mika", reply_to(message)]
+  end
+
+  def reply_to(message)
+    return "Good question. What would you try first?" if message.end_with?("?")
+
+    replies = ["Nice. How is it going?", "Tell me more.", "I would love to see that.", "And then?"]
+    replies[state.messages.size / 2 % replies.size]
+  end
+
+  def footer = help.map { |keys, text| "#{keys.join("/")}: #{text}" }.join("  ")
+
+  view do
+    # To type at once: the messages can have the focus too, and come first.
+    focus(:draft) if focused?(nil)
+
+    vertical name: :messages, scroll: :end, grow: 1, title: "Mika", border: :round, fg: :muted do
+      state.messages.each do |who, text|
+        label [[who, { bold: true, fg: who.downcase.to_sym }], "  #{text}"]
+      end
+    end
+    label state.waiting.positive? ? "Mika is typing…" : "", dim: true
+    vertical border: :round, fg: :you do
+      input(:draft, multiline: true, height: 2, placeholder: "Say something") { |text| send_message(text) }
+    end
+    label footer, wrap: :ellipsis, dim: true
+  end
+end
+
+Chat.run(mouse: true) if $PROGRAM_NAME == __FILE__

@@ -12,6 +12,13 @@ module Kudamono
       super(fg:, bg:, bold:, dim:, italic:, underline:, reverse:, link:)
     end
 
+    # What a hash of styles given by an app changes: checked, copied and cleaned, with
+    # only the members it names. A nil one is not named, and false turns off.
+    def self.overrides(styles)
+      styles = styles.compact
+      new(**styles).to_h.slice(*styles.keys)
+    end
+
     # A link as it can be sent to a terminal: ASCII without spaces or control
     # characters, or nil if nothing is left of it.
     def self.url(link)

@@ -88,6 +88,11 @@ module Kudamono
     C1_REPLY = /\A(\xC2?\x9D)(?:(?!\1)[^\x00-\x1F\x7F])*?(?:\a|\e\\|\xC2?\x9C)|
                 \A(\xC2?[\x90\x98\x9E\x9F])(?:(?!\2)[^\x00-\x1F\x7F])*?(?:\e\\|\xC2?\x9C)/xn
     UNFINISHED_C1 = /\A(\xC2?(?:\x9D(?=\d+;)|\x90(?=[\d;]*[+$>!|])|\x9F(?=G)))(?:(?!\1)[^\x00-\x1F\x7F])*\e?\z/n
+    # The answer to OSC 11, the one reply that is not dropped, with its red, green and
+    # blue in hex.
+    BACKGROUND_REPLY = %r{\A(?:\e\]|\xC2?\x9D)11;rgba?:(\h{1,4})/(\h{1,4})/(\h{1,4})(?:/\h{1,4})?
+                          (?:\a|\e\\|\xC2?\x9C)\z}xn
+    private_constant :BACKGROUND_REPLY
     # So that a reply or a sequence that never ends is not held for ever.
     LONGEST_REPLY = 4096
     # In bytes, far more than any emoji takes; endless accents are not joined for ever.
@@ -99,13 +104,17 @@ module Kudamono
     # Text pasted into the terminal.
     Paste = Data.define(:text)
 
-    # A click or a turn of the wheel at a cell, counted from 0.
+    # What the terminal says about its background colour, when it was asked.
+    Background = Data.define(:light)
+
+    # A click, a drag, a move or a turn of the wheel at a cell, counted from 0.
     Mouse = Data.define(:action, :x, :y)
 
     # ESC [ < button ; column ; row, then M for a press and m for a release.
     SGR_MOUSE = /\A<(\d{1,3});(\d{1,5});(\d{1,5})\z/
-    # The left button and the wheel; motion, other buttons and a sideways wheel are none.
-    MOUSE_BUTTONS = { 0 => :click, 64 => :up, 65 => :down }.freeze
+    # The left button and the wheel, and motion with that button (32) or none (35);
+    # other buttons and a sideways wheel are none.
+    MOUSE_BUTTONS = { 0 => :click, 32 => :drag, 35 => :move, 64 => :up, 65 => :down }.freeze
     # The bits of the button that say which modifiers are held.
     MOUSE_HELD = 4 | 8 | 16
     # Further out than any screen, so a report there is garbled.
@@ -158,7 +167,9 @@ module Kudamono
       base.grapheme_clusters.size == 1 || ALT_NAMES.include?(base.to_sym)
     end
 
-    def initialize
+    # `kitty:` says that the terminal was asked for the kitty keyboard protocol.
+    def initialize(kitty: false)
+      @kitty = kitty
       @buffer = +"".b
       # While pasting, where the end marker could start; nil otherwise.
       @searched = nil
@@ -333,8 +344,8 @@ module Kudamono
       when "~" then tilde(params)
       when "u" then csi_u(params)
       when "$", "^", "@" then rxvt_modified(params, RXVT_FINALS[final])
-      # st sends Delete as a bare CSI P, which others never send for F1.
-      when "P" then params.empty? ? :delete : csi_final(params, final)
+      # st sends Delete as a bare CSI P, which is F1 only under the kitty protocol.
+      when "P" then params.empty? && !@kitty ? :delete : csi_final(params, final)
       when "h" then :insert if params == "4" # st again
       # Two numbers that do not start with 1 report where the cursor is.
       when "R" then csi_final(params, final) unless params.match?(/\A(?!1;)\d+;\d+\z/)
@@ -536,7 +547,14 @@ module Kudamono
 
     def string_reply(pattern)
       found = pattern.match(@buffer) or return
-      [found[0].bytesize, nil]
+      [found[0].bytesize, background(found[0])]
+    end
+
+    # Light is over half of the perceived luminance.
+    def background(reply)
+      found = BACKGROUND_REPLY.match(reply) or return
+      red, green, blue = found.captures.map { |hex| hex.to_i(16).fdiv((16**hex.size) - 1) }
+      Background.new((0.299 * red) + (0.587 * green) + (0.114 * blue) > 0.5)
     end
 
     def unfinished_reply?(pattern)

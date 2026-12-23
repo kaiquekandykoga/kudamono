@@ -17,8 +17,11 @@ module Kudamono
       # By key, as `on` has them: what to call with the key or the pasted text.
       attr_writer :keys
 
-      def initialize(gap: 0, border: nil, title: nil, padding: 0, **options)
+      attr_reader :descriptions
+
+      def initialize(gap: 0, border: nil, title: nil, padding: 0, help: nil, **options)
         super(**options)
+        @descriptions = described(help)
         @gap = spacing(:gap, gap)
         border ||= :single if title
         text = Width.clean(title || "").tr("\n", " ")
@@ -36,6 +39,8 @@ module Kudamono
       # Whether it has a place to be kept from one build to the next.
       def remembers_position? = false
 
+      def takes?(key) = !!@keys&.[](key)
+
       def handle(key)
         return false unless @keys
 
@@ -50,6 +55,16 @@ module Kudamono
         action.call(child && index_of(child))
         true
       end
+
+      def drags? = !!@keys&.[](:drag)
+
+      # The pointer's column and row, counted from the top left cell of the layout.
+      def dragged(x, y) = @keys[:drag].call(x, y)
+
+      # A child's place, among all of a counted list; and the child at one.
+      def index_of(child) = children.index(child)
+
+      def child_at(index) = children[index]
 
       def path_to(node)
         return super if equal?(node)
@@ -75,7 +90,17 @@ module Kudamono
 
       private
 
-      def index_of(child) = children.index(child)
+      # `help:` names keys as `keys:` does.
+      def described(help)
+        return {} if help.nil?
+        raise ArgumentError, "help needs a hash, not #{help.inspect}" unless help.is_a?(Hash)
+
+        help.each_with_object({}) do |(names, text), table|
+          keys = []
+          Context.each_of(names, "help") { |name| keys << Context.binding_key(name) }
+          Help.describe(table, keys, text)
+        end
+      end
 
       def shown_focusables = children.flat_map(&:focusables)
 
@@ -85,16 +110,13 @@ module Kudamono
       def frame = @inset * 2
 
       # What a child adds to the natural width: none if it is hidden with a height of 0.
-      def shown_width(child, max) = child.height == 0 ? 0 : child.natural_width(max)
+      def shown_width(child, max) = child.flat_height? ? 0 : child.natural_width(max)
 
       # And to the natural height: none if it is hidden with a width of 0.
-      def shown_height(child, width) = child.width == 0 ? 0 : child.natural_height(width)
+      def shown_height(child, width) = child.flat_width? ? 0 : child.natural_height(width)
 
       # A child that grows, unless it is hidden or has its own size (`own`).
       def weight(child, own) = child.public_send(own) || child.hidden? ? 0 : child.grow
-
-      # A child's own size limits it, but never takes it out of its cell.
-      def within(own, cell) = own ? [own, cell].min : cell
 
       # The children that take part along the axis `own`, :height or :width: all but
       # the hidden ones that have no size of their own there to keep as a spacer.
@@ -109,9 +131,9 @@ module Kudamono
       def between(count, gap) = count > 1 ? gap * (count - 1) : 0
 
       # Cuts each size to what is left of `total` after the ones before it, keeping room
-      # for the later ones marked in `fixed`.
-      def limit(sizes, total, gap, fixed)
-        later = reserved(sizes, total, gap, fixed)
+      # for the later ones marked in `fixed` and for the minimums of the others, `mins`.
+      def limit(sizes, total, gap, fixed, mins = [])
+        later = reserved(sizes.each_with_index.map { |size, index| fixed[index] ? size : mins[index] }, total, gap)
         used = 0
         sizes.each_with_index.map do |size, index|
           room = total - used - (fixed[index] ? 0 : later[index])
@@ -121,31 +143,31 @@ module Kudamono
         end
       end
 
-      # The room to leave after each position for the fixed sizes there, gaps
-      # included: none if they cannot all fit anyway.
-      def reserved(sizes, total, gap, fixed)
-        kept = sizes.zip(fixed).filter_map { |size, is_fixed| size if is_fixed }
+      # The room to leave after each position for the sizes to keep there, nil where
+      # there is none, gaps included: none if they cannot all fit anyway.
+      def reserved(keep, total, gap)
+        kept = keep.compact
         # Even a child squeezed to nothing has its gaps, if there is room for them all.
-        return reserved_with_all_gaps(sizes, gap, fixed) if kept.sum + between(sizes.size, gap) <= total
+        return reserved_with_all_gaps(keep, gap) if kept.sum + between(keep.size, gap) <= total
 
         needed = kept.sum + between(kept.size, gap)
-        return Array.new(sizes.size, 0) unless needed.finite? && needed <= total && (kept.empty? || gap.finite?)
+        return Array.new(keep.size, 0) unless needed.finite? && needed <= total && (kept.empty? || gap.finite?)
 
         after = 0
-        sizes.zip(fixed).reverse.map do |size, is_fixed|
+        keep.reverse.map do |size|
           here = after
-          after += size + gap if is_fixed
+          after += size + gap if size
           here
         end.reverse
       end
 
-      def reserved_with_all_gaps(sizes, gap, fixed)
+      def reserved_with_all_gaps(keep, gap)
         after = 0
         seen = false
-        (sizes.size - 1).downto(0).map do |index|
-          here = seen ? after + between(sizes.size - index, gap) : 0
-          if fixed[index]
-            after += sizes[index]
+        (keep.size - 1).downto(0).map do |index|
+          here = seen ? after + between(keep.size - index, gap) : 0
+          if keep[index]
+            after += keep[index]
             seen = true
           end
           here
@@ -160,7 +182,27 @@ module Kudamono
         sizes = parts.zip(growing).map do |child, weight|
           child.public_send(fixed) || (weight.positive? ? 0 : yield(child))
         end
-        distribute(sizes, growing, total - gaps(parts))
+        flex(parts, sizes, growing, total - gaps(parts), fixed)
+      end
+
+      # Shares what is left of `total` among the growing children. Those whose share
+      # breaks a bound are set to it and the others share again, as in CSS flexbox:
+      # only the side that is off by more at a time, as that can mend the other one.
+      def flex(parts, sizes, weights, total, own)
+        return distribute(sizes, weights, total) unless parts.any?(&:bounded?)
+
+        open = weights.each_index.select { |index| weights[index].positive? }
+        until open.empty?
+          shares = distribute(sizes, weights.each_with_index.map { |weight, i| open.include?(i) ? weight : 0 }, total)
+          bounded = open.to_h { |index| [index, parts[index].public_send(:"bound_#{own}", shares[index])] }
+          excess = bounded.values.sum - shares.values_at(*open).sum
+          settled = open.select do |index|
+            excess.zero? || (excess.positive? ? bounded[index] > shares[index] : bounded[index] < shares[index])
+          end
+          settled.each { |index| sizes[index] = bounded[index] }
+          open -= settled
+        end
+        sizes
       end
 
       # Weights as exact numbers, so that float ones never lose a cell. Endless
@@ -180,11 +222,24 @@ module Kudamono
       # The size at which each growing child's share holds all of its content, or
       # what the children take side by side if that is more.
       def shared_size(naturals, own)
-        weights = exact(placed(own).map { |child| weight(child, own) })
-        sum = weights.sum
-        growing, rigid = naturals.zip(weights).partition { |_, weight| weight.positive? }
-        needed = growing.map { |natural, weight| natural.finite? ? (natural * sum / weight).ceil : natural }
-        [rigid.sum(&:first) + (needed.max || 0), naturals.sum].max
+        parts = placed(own)
+        weights = exact(parts.map { |child| weight(child, own) })
+        total = naturals.sum
+        return total unless weights.any?(&:positive?)
+
+        growing, rigid = parts.zip(naturals, weights).partition { |_, _, weight| weight.positive? }
+        [rigid.sum { |_, natural, _| natural } + grown_size(growing, own), total].max
+      end
+
+      # What the growing children take together when each has room for its content.
+      # A share is the weight times one common unit, kept within the child's bounds, and
+      # a child that its minimum already holds asks nothing of the unit.
+      def grown_size(growing, own)
+        unit = growing.filter_map do |child, natural, weight|
+          natural.quo(weight) if natural > (child.public_send(:"min_#{own}") || 0)
+        end.max || 0
+        total = growing.sum { |child, _, weight| child.public_send(:"bound_#{own}", unit * weight) }
+        total.finite? ? total.ceil : total
       end
 
       # Adds what is left of `total` to the sizes in proportion to their weights.

@@ -14,8 +14,10 @@ module Kudamono
         @on_press = on_press
       end
 
+      def takes?(key) = [:enter, " "].include?(key)
+
       def handle(key)
-        return false unless [:enter, " "].include?(key)
+        return false unless takes?(key)
 
         @on_press.call
         true

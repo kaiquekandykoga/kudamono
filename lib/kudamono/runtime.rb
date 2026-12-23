@@ -22,27 +22,41 @@ module Kudamono
     PASTE_WAIT = 1
     # Forgives floating point error when comparing times.
     EPSILON = 1e-9
+    # What the mouse may be asked for.
+    MOUSE_MODES = [true, false, nil, :hover].freeze
     # A view can move the focus on every build, so there has to be an end.
     MAX_BUILDS = 5
     # What `every` declares, and a run's schedule for it.
-    Timer = Data.define(:interval, :block)
-    Schedule = Struct.new(:interval, :block, :due)
+    Timer = Data.define(:interval, :block, :condition)
+    # Not due at all while its condition is false.
+    Schedule = Struct.new(:interval, :block, :condition, :due)
 
     attr_reader :app
 
     def initialize(app, clock: nil, inline: false, mouse: false)
+      unless MOUSE_MODES.include?(mouse)
+        raise ArgumentError, "mouse needs true, false or :hover, not #{mouse.inspect}"
+      end
+
       @app = app
       # What the terminal is opened with.
       @modes = inline ? { inline: true } : {}
-      @modes[:mouse] = true if mouse && !inline
+      @modes[:mouse] = mouse if mouse && !inline
       @context = app.kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
       @bindings = app.class.kudamono(:bindings)
       @catch_all = app.class.kudamono(:catch_all)
+      @helps = app.class.kudamono(:helps)
+      # Right for the first build too, unless a layout describes something.
+      @context.help = Help.usable([], @helps)
       @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
       @clock = clock
-      @timers = app.class.kudamono(:timers).map { |t| Schedule.new(t.interval, t.block, clock.call + t.interval) }
+      @context.begin_run(clock, inline?)
+      @states = app.class.kudamono(:defaults)
+      @timers = app.class.kudamono(:timers).map do |t|
+        Schedule.new(t.interval, t.block, t.condition, (clock.call + t.interval unless t.condition))
+      end
     end
 
     def running? = !@context.quit
@@ -58,10 +72,10 @@ module Kudamono
       outer&.resume
     end
 
-    # For a run that begins inside this one: the mouse goes off if it has none, and
-    # an inline one belongs below the prompt, not on an alternate screen.
+    # For a run that begins inside this one: the mouse goes off if its own is another,
+    # and an inline one belongs below the prompt, not on an alternate screen.
     def make_way(inner)
-      @terminal.mouse_off if mouse? && !inner.mouse?
+      @terminal.mouse_off if mouse? && inner.mouse != mouse
       @terminal.leave_screen if running? && inner.inline? && !inline?
     end
 
@@ -73,18 +87,18 @@ module Kudamono
       @context.redraw = true
     end
 
-    def next_due = @timers.map(&:due).min
+    def next_due = scheduled.filter_map(&:due).min
 
-    # Fires each timer that is due, once even if it is late.
+    # Fires each timer and delay that is due, once even if it is late, the earliest
+    # first and otherwise in the order declared or asked for.
     def tick
       now = @clock.call
-      due = @timers.select { |timer| timer.due <= now + EPSILON }
-      due.each do |timer|
+      due = scheduled.select { |timer| timer.due && timer.due <= now + EPSILON }
+      # Rounded, so that the error of adding up intervals doesn't decide the order.
+      due.sort_by.with_index { |timer, index| [timer.due.round(6), index] }.each do |timer|
         break unless running?
 
-        timer.due += timer.interval
-        timer.due = now + timer.interval if timer.due <= now + EPSILON
-        @context.run_block(app, timer.block)
+        timer.is_a?(Delay) ? run_delayed(timer) : fire(timer, now)
       end
       refresh if !due.empty? && running?
       !due.empty?
@@ -102,11 +116,14 @@ module Kudamono
       waiting.positive?
     end
 
+    # Returns true if the view was to be built again for it.
     def press(key)
-      return unless running? && usable?(key)
+      return learn_background(key.light ? :light : :dark) if key.is_a?(Keys::Background)
+      return false unless running? && usable?(key)
 
-      key.is_a?(Keys::Mouse) ? point(key) : dispatch(key)
-      refresh if running?
+      changed = key.is_a?(Keys::Mouse) ? point(key) : (dispatch(key) || true)
+      refresh if changed && running?
+      changed
     end
 
     # Draws the view again for what changed outside of an event.
@@ -130,11 +147,67 @@ module Kudamono
       Canvas.new(area.width, area.height, marking: marking).tap { |canvas| @root.render(canvas, area) }
     end
 
+    # What has been said since the last call, each drawn as high as it is.
+    def take_said
+      @context.take_said.map do |root|
+        height = root.natural_height(@screen.width)
+        height = @screen.height unless height.finite?
+        area = Rect.new(0, 0, @screen.width, height)
+        Canvas.new(area.width, area.height).tap { |canvas| root.render(canvas, area) }
+      end
+    end
+
     def inline? = @modes.key?(:inline)
+
+    def mouse = @modes[:mouse]
 
     def mouse? = @modes.key?(:mouse)
 
     private
+
+    def scheduled = @timers + @context.delays
+
+    # One that an earlier block of this tick cancelled is no longer there.
+    def run_delayed(delay)
+      @context.run_block(app, delay.block) if @context.delays.delete(delay)
+    end
+
+    def fire(timer, now)
+      # An earlier timer of this tick may have turned the condition off.
+      return timer.due = nil unless holds?(timer.condition)
+
+      timer.due += timer.interval
+      timer.due = now + timer.interval if timer.due <= now + EPSILON
+      @context.run_block(app, timer.block)
+    end
+
+    def holds?(condition)
+      return true unless condition
+      return @context.state[condition] if @states.key?(condition)
+
+      @context.run_block(app, condition.to_proc)
+    end
+
+    # Starts the conditional timers whose condition has become true, and stops those
+    # whose condition no longer is.
+    def arm
+      @timers.each do |timer|
+        next unless timer.condition
+
+        timer.due = holds?(timer.condition) ? timer.due || (@clock.call + timer.interval) : nil
+      end
+    end
+
+    # The terminal's answer is no key: it only ever changes the colours.
+    def learn_background(background)
+      # Also once the app has quit, so that leaving doesn't wait for it.
+      @terminal&.background_answered
+      return false unless running? && @context.asks_background? && background != @context.background
+
+      @context.background = background
+      refresh
+      true
+    end
 
     # Inline, as high as the view is, within the screen.
     def canvas_height
@@ -143,13 +216,13 @@ module Kudamono
       [@root.natural_height(@screen.width).clamp(1, nil), @screen.height].min
     end
 
-    # :click only names a click in `keys:`, which only the mouse makes. Another
-    # program may have left the mouse on, so its reports may come unasked.
-    def usable?(key) = key != :click && (mouse? || !key.is_a?(Keys::Mouse))
+    # :click and the like only name what the mouse does, in `keys:`. Another program
+    # may have left the mouse on, so its reports may come unasked.
+    def usable?(key) = !%i[click drag move].include?(key) && (mouse? || !key.is_a?(Keys::Mouse))
 
     # One run on the terminal, from opening to restoring it.
     def serve(terminal)
-      parser = Keys.new
+      parser = Keys.new(kitty: terminal.keyboard?)
       @context.restart
       # A copy made when nothing ran was made for nothing.
       @context.take_unsent
@@ -157,6 +230,7 @@ module Kudamono
         @context.wake = terminal.method(:wake)
         @context.suspender = method(:suspend)
         set_title(terminal)
+        ask_background(terminal) if @context.asks_background?
         @painter = Painter.new(inline: inline?, colours: terminal.colours)
         resize(*terminal.size)
         paint(terminal)
@@ -166,6 +240,12 @@ module Kudamono
       # Around `open` too: a terminal that can't be opened ends the run as well.
       @context.wake = @context.suspender = nil
       @context.finish_run
+    end
+
+    # Before the first build, which goes by the guess until the answer comes.
+    def ask_background(terminal)
+      @context.background = terminal.background
+      terminal.ask_background
     end
 
     def set_title(terminal)
@@ -178,12 +258,22 @@ module Kudamono
       return false if data == :eof
 
       resized = resize(*terminal.size)
-      keys = read_keys((data unless data == :wake), parser)
-      keys.each { |key| press(key) }
+      keys = latest(read_keys((data unless data == :wake), parser))
+      pressed = keys.count { |key| press(key) }
       posted = deliver
       fired = tick
-      paint(terminal) if resized || posted || fired || !keys.empty?
+      paint(terminal) if resized || posted || fired || pressed.positive?
       true
+    end
+
+    # Of the moves, or the drags, that arrived together only the last one counts.
+    def latest(keys)
+      keys.reject.with_index { |key, index| motion(key) && motion(keys[index + 1]) == motion(key) }
+    end
+
+    # :drag or :move for a report of the pointer's motion, else nil.
+    def motion(key)
+      key.action if key.is_a?(Keys::Mouse) && %i[drag move].include?(key.action)
     end
 
     # What the parser holds unfinished is flushed at a deadline, not on an empty
@@ -197,6 +287,10 @@ module Kudamono
     end
 
     def feed(data, parser)
+      # An answer read on its own during a paste is no part of what was pasted.
+      answer = lone_key(data) if parser.pasting?
+      return [answer] if answer.is_a?(Keys::Background)
+
       keys = parser.pasting? && typed?(data, parser) ? parser.flush : []
       @heard = @clock.call
       keys.concat(parser.feed(data))
@@ -235,7 +329,7 @@ module Kudamono
     def paint(terminal)
       # Also when the app has just quit.
       send_copy(terminal)
-      return unless running?
+      return print_said(terminal) unless running?
 
       if @context.redraw
         take_back(terminal) if @painter.painted?
@@ -243,10 +337,19 @@ module Kudamono
       end
       # The mode goes with a paint of everything, as the screen may then be anything,
       # even out of the mode: a program run from a block leaves it on exit.
-      output = @painter.paint(canvas, @screen, Terminal.mode(**@modes))
+      output = @painter.paint(canvas, @screen, terminal.mode, said_rows(terminal))
       terminal.write(output) unless output.empty?
       @context.redraw = false
     end
+
+    # What was said just before the app quit, which has no region any more.
+    def print_said(terminal)
+      @painter.forget if @context.redraw
+      output = @painter.print_above(said_rows(terminal), @screen)
+      terminal.write(output) unless output.empty?
+    end
+
+    def said_rows(terminal) = take_said.flat_map { |canvas| canvas.printed(colours: terminal.colours) }
 
     # The screen may be anything after the block, so all of it is painted again.
     def suspend(&block)
@@ -285,10 +388,11 @@ module Kudamono
       # with a focus that turned out not to be usable.
       @context.forget_unused
       @focusables.find { |widget| widget.key == focus }&.focused = true
+      arm
     end
 
-    # Builds again while the focus turns out to be another than the build was
-    # told, so that `focused?` was right while building, and while the view changes
+    # Builds again while the focus, or `help`, turns out to be another than the
+    # build was told, so that they were right while building, and while the view changes
     # watched state, so that its blocks have run. Returns the focus.
     def build_focused
       started = nil
@@ -299,6 +403,7 @@ module Kudamono
         # A request for what can't be had is made again by every build.
         done = focus == (started ? started.first : @context.focus)
         @context.focus = focus
+        outdated = @context.outdated_help?(Help.usable(path_to_focus(focus), @helps))
         return focus if count == MAX_BUILDS || !running?
 
         if @watcher.pending?
@@ -307,7 +412,7 @@ module Kudamono
 
           # The blocks may have asked for another focus, as before a first build.
           started = nil
-        elsif done
+        elsif done && !outdated
           return focus
         else
           started = [focus]
@@ -315,7 +420,13 @@ module Kudamono
       end
     end
 
+    def path_to_focus(focus)
+      focused = @focusables.find { |widget| widget.key == focus }
+      focused ? @root.path_to(focused) : []
+    end
+
     def build
+      @marked = nil
       @root = @context.build(Widgets::Vertical.new) { @context.run_block(app, @view) }
       @focusables = @root.focusables
     end
@@ -387,14 +498,65 @@ module Kudamono
       end
     end
 
-    # A click or a turn of the wheel, by what is under the pointer now.
-    def point(mouse)
-      pointer = Pointer.at(@root, canvas(marking: true), mouse.x, mouse.y) or return
-      return wheel(pointer, mouse.action) unless mouse.action == :click
+    # The tree drawn once for the mouse, until it is built again.
+    def marked = @marked ||= canvas(marking: true)
+
+    # A press, a drag, a move or a turn of the wheel, by what is under the pointer
+    # now; false if nothing came of it.
+    def point(event)
+      return false if event.action == :move && mouse != :hover
+
+      pointer = Pointer.at(@root, marked, event.x, event.y)
+      case event.action
+      when :move then hover(pointer)
+      when :drag then [hover(pointer), drag(event.x, event.y)].any?
+      when :click
+        click(pointer)
+        true
+      else
+        wheel(pointer, event.action) if pointer
+        true
+      end
+    end
+
+    # True if the pointer is over other things than before.
+    def hover(pointer)
+      over = pointer ? pointer.hovered : Set[]
+      return false if over == @context.hover
+
+      @context.hover = over
+      true
+    end
+
+    def click(pointer)
+      hover(pointer)
+      # Taken from the tree that was pressed, before the click changes anything.
+      @grab = pointer&.grab
+      return unless pointer
 
       target = pointer.innermost(@focusables)
       @context.focus_on(target.key) if target
       pointer.click
+    end
+
+    # To the widget that was pressed, or else to the layout around it with a :drag.
+    def drag(x, y)
+      return false unless @grab
+
+      widget = reached(@grab.widget(@root))
+      return true if widget&.drag(x, y)
+
+      layout = reached(@grab.layout(@root))
+      return false unless layout&.drags?
+
+      rect = marked.rect_of(layout)
+      layout.dragged(x - rect.x, y - rect.y)
+      true
+    end
+
+    # The node if it is drawn and not covered by now; else nil.
+    def reached(node)
+      node if node && marked.rect_of(node) && !Pointer.covered?(@root.path_to(node))
     end
 
     # The wheel is :up or :down for what is under it, and then for the bindings.

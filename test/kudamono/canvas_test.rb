@@ -349,4 +349,50 @@ class CanvasTest < Test::Unit::TestCase
     plain.mark(:node, Kudamono::Rect.new(0, 0, 10, 3))
     assert_nil plain.at(0, 0)
   end
+
+  test "a marking canvas knows where a node was drawn, clipped or not" do
+    canvas = Kudamono::Canvas.new(10, 3, marking: true)
+    node = Object.new
+    rect = Kudamono::Rect.new(2, -1, 20, 3)
+    canvas.mark(node, rect)
+    assert_equal rect, canvas.rect_of(node)
+    assert_nil canvas.rect_of(Object.new)
+    assert_nil Kudamono::Canvas.new(1, 1).rect_of(node)
+  end
+end
+
+class CanvasLinesTest < Test::Unit::TestCase
+  def canvas(rows = 1, width: 8)
+    Kudamono::Canvas.new(width, rows).tap { |c| yield c if block_given? }
+  end
+
+  def style(**looks) = Kudamono::Style.new(**looks)
+
+  test "each row is printed on its own, without trailing spaces" do
+    lines = canvas(3) { |c| c.write(1, 0, "a b  ") }.printed
+    assert_equal ["\r\e[0m a b\e[0m", "", ""], lines
+  end
+
+  test "looks and links are closed in every row, and colours reduced" do
+    painted = canvas(2) do |c|
+      c.write(0, 0, "a", style(fg: "#ff0000", link: "http://x"))
+      c.write(0, 1, "b", style(bold: true))
+    end
+    assert_equal ["\r\e]8;;http://x\e\\\e[0;38;5;196ma\e]8;;\e\\\e[0m", "\r\e[0;1mb\e[0m"],
+                 painted.printed(colours: 256)
+  end
+
+  test "spaces that show are kept" do
+    lines = canvas { |c| c.write(0, 0, "a  ", style(bg: :red)) }.printed
+    assert_equal ["\r\e[0;41ma  \e[0m"], lines
+  end
+
+  test "after a wide character the column is named again" do
+    lines = canvas { |c| c.write(0, 0, "日x") }.printed
+    assert_equal ["\r\e[0m日\r\e[2Cx\e[0m"], lines
+  end
+
+  test "text_rows keeps empty rows" do
+    assert_equal ["", "a", ""], canvas(3) { |c| c.write(0, 1, "a ") }.text_rows
+  end
 end

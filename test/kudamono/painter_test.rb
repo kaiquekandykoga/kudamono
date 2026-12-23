@@ -142,3 +142,89 @@ class InlinePainterTest < Test::Unit::TestCase
     assert_operator out.index("\e[?7h"), :>, out.index("a")
   end
 end
+
+class SaidPainterTest < Test::Unit::TestCase
+  def setup
+    @painter = Kudamono::Painter.new(inline: true, colours: :full)
+    @terminal = ScreenEmulator.new(10, 6)
+  end
+
+  def canvas(*rows, **style)
+    Kudamono::Canvas.new(10, rows.size).tap do |c|
+      rows.each_with_index { |text, y| c.write(0, y, text, Kudamono::Style.new(**style)) }
+    end
+  end
+
+  def screen = Kudamono::Rect.new(0, 0, 10, 6)
+
+  def paint(region, said = [])
+    out = @painter.paint(region, screen, "", said)
+    @terminal.feed(out)
+    out
+  end
+
+  def said(*rows) = canvas(*rows).printed
+
+  def assert_region(history, first_row)
+    assert_equal history, @terminal.history
+    assert_equal [first_row, 0], [@terminal.row, @terminal.column], "parked at the start of the region"
+  end
+
+  test "rows said go above a region at the top, in one synchronized write" do
+    paint(canvas("ab", "cd"))
+    out = paint(canvas("ab", "cd"), said("one", "", "two"))
+    assert_region ["one", "", "two", "ab", "cd"], 3
+    assert_equal 1, out.scan("\e[?2026h").size
+    assert_true out.start_with?("\e[?2026h") && out.end_with?("\e[?2026l")
+  end
+
+  test "rows said scroll a region at the bottom into the scrollback" do
+    @terminal.feed("1\r\n2\r\n3\r\n4\r\n5\r\n")
+    paint(canvas("ab", "cd"))
+    paint(canvas("ab", "cd"), said("one", "two"))
+    assert_region %w[1 2 3 4 5 one two ab cd], 4
+    paint(canvas("xy", "cd"))
+    assert_region %w[1 2 3 4 5 one two xy cd], 4
+  end
+
+  test "more rows than the screen has all stay" do
+    rows = (1..15).map(&:to_s)
+    paint(canvas("ab"))
+    paint(canvas("ab"), said(*rows))
+    assert_region [*rows, "ab"], 5
+  end
+
+  test "the region may grow or shrink along with it" do
+    paint(canvas("ab"))
+    paint(canvas("ab", "cd", "ef"), said("one"))
+    assert_region %w[one ab cd ef], 1
+    paint(canvas("gh"), said("two"))
+    assert_region %w[one two gh], 2
+    paint(canvas("gh", "ij"))
+    assert_region %w[one two gh ij], 2
+  end
+
+  test "before the first paint, unfinished text stays above" do
+    @terminal.feed("Choose: ")
+    paint(canvas("ab"), said("one"))
+    assert_region ["Choose:", "one", "ab"], 2
+  end
+
+  test "after the app has quit only the rows are printed, where the region was" do
+    paint(canvas("ab", "cd"))
+    @terminal.feed(@painter.print_above(said("bye"), screen))
+    assert_equal ["bye"], @terminal.history
+    assert_equal [1, 0], [@terminal.row, @terminal.column]
+  end
+
+  test "nothing said prints nothing" do
+    paint(canvas("ab"))
+    assert_equal "", @painter.print_above([], screen)
+  end
+
+  test "looks are closed before what follows" do
+    paint(canvas("ab"))
+    out = paint(canvas("ab"), canvas("red", fg: :red, bg: :blue).printed)
+    assert_include out, "\e[0;31;44mred\e[0m\r\n"
+  end
+end

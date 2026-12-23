@@ -32,9 +32,11 @@ module Kudamono
 
       def remembers_position? = !!(key && @scroll_to)
 
-      private
-
       def index_of(child) = @first + super
+
+      def child_at(index) = (super(index - @first) if index >= @first)
+
+      private
 
       def child_index(value)
         index = number(:scroll_to, value)
@@ -50,7 +52,7 @@ module Kudamono
       end
 
       # Its own height, which a hidden child keeps as a spacer.
-      def height_of(child, width) = child.height || shown_height(child, within(child.width, width))
+      def height_of(child, width) = child.height || shown_height(child, child.width_in(width))
 
       def draw_children(canvas, rect)
         heights = heights_within(rect)
@@ -59,7 +61,7 @@ module Kudamono
         gap = @scroll_to ? [@gap, rect.height].min : @gap
         top = rect.y - scroll(heights, rect.height, gap)
         placed(:height).zip(heights) do |child, height|
-          child.render(canvas, Rect.new(rect.x, top, within(child.width, rect.width), height))
+          child.render(canvas, Rect.new(rect.x, top, child.width_in(rect.width), height))
           top += height + gap
         end
       end
@@ -68,15 +70,18 @@ module Kudamono
       # so that it can scroll or close its border itself.
       def heights_within(rect)
         heights = share(rect.height, :height) { |child| height_of(child, rect.width) }
-        return limit(heights, rect.height, @gap, fixed_heights) unless @scroll_to
+        return limit_heights(heights, rect.height) unless @scroll_to
 
         # An endless height, the child's own or from inside it, means the visible area.
         heights.map { |height| height.finite? ? height : rect.height }
       end
 
-      # The heights to keep room for. Children that were not built can't be, and a
-      # list too long for its area keeps room for none, so neither does part of one.
-      def fixed_heights = @partial ? [] : placed(:height).map(&:height)
+      # Room is kept for fixed and minimum heights. Children that were not built can't
+      # have it, and a list too long for its area keeps none, so neither does part of one.
+      def limit_heights(heights, total)
+        parts = @partial ? [] : placed(:height)
+        limit(heights, total, @gap, parts.map(&:height), parts.map(&:min_height))
+      end
 
       # How far to move the children up to show the one asked for, from its start
       # if it is taller than the area.

@@ -221,4 +221,156 @@ class LabelTest < WidgetTestCase
       assert_equal [!!options[:reverse]] * 8, cells.map { |cell| cell.style.reverse }, options.inspect
     end
   end
+
+  test "ellipsis cuts a line that is too wide at its end" do
+    node = label("a very long line\nshort", wrap: :ellipsis)
+    assert_equal ["a very lon\u2026", "short"], lines(node, 11, 2).map(&:rstrip)
+  end
+
+  test "ellipsis leaves a line that fits exactly, and no space before the dots" do
+    assert_equal ["a very"], lines(label("a very", wrap: :ellipsis), 6, 1)
+    assert_equal ["a very\u2026"], lines(label("a very long", wrap: :ellipsis), 8, 1).map(&:rstrip)
+    assert_equal ["\u2026"], lines(label("ab", wrap: :ellipsis), 1, 1)
+  end
+
+  test "ellipsis never halves a wide character, and its natural size is the whole text's" do
+    node = label("\u6F22\u5B57\u6F22\u5B57\nab", wrap: :ellipsis)
+    assert_equal "\u6F22\u5B57\u2026", lines(node, 6, 1).first.rstrip
+    assert_equal "a\u2026", lines(label("a\u{1F600}b", wrap: :ellipsis), 3, 1).first.rstrip
+    assert_equal [8, 2], [node.natural_width(20), node.natural_height(20)]
+    assert_equal 2, node.natural_height(3)
+  end
+
+  test "middle cuts a line that is too wide in its middle, the start getting the odd column" do
+    assert_equal ["lib/ku\u2026el.rb"], lines(label("lib/kudamono/widgets/label.rb", wrap: :middle), 12, 1)
+    assert_equal ["ab\u2026gh"], lines(label("abcdefgh", wrap: :middle), 5, 1)
+    assert_equal ["abc\u2026gh"], lines(label("abcdefgh", wrap: :middle), 6, 1)
+    assert_equal ["\u2026"], lines(label("abc", wrap: :middle), 1, 1)
+    assert_equal ["a\u2026"], lines(label("abc", wrap: :middle), 2, 1)
+    assert_equal ["abc"], lines(label("abc", wrap: :middle), 3, 1)
+  end
+
+  test "middle never halves wide characters and gives the end what the start could not use" do
+    assert_equal ["\u6F22\u2026\u5B57"], lines(label("\u6F22\u5B57\u6F22\u5B57", wrap: :middle), 5, 1)
+    assert_equal ["a\u2026def"], lines(label("a\u6F22bcdef", wrap: :middle), 5, 1)
+    assert_equal ["e\u0301\u2026\u{1F600}"], lines(label("e\u0301\u{1F600}x\u{1F600}", wrap: :middle), 4, 1)
+  end
+
+  test "cut lines are aligned as cut" do
+    assert_equal [" \u6F22\u2026"], lines(label("\u6F22\u5B57\u6F22", wrap: :ellipsis, align: :right), 4, 1)
+    assert_equal ["  ab\u2026"], lines(label("ab \u6F22\u5B57", wrap: :ellipsis, align: :right), 5, 1)
+  end
+
+  test "a wrap that is not known is refused, and other true values wrap" do
+    [:foo, "ellipsis"].each do |wrap|
+      error = assert_raise(ArgumentError) { label("a", wrap: wrap) }
+      assert_equal "unknown wrap #{wrap.inspect}", error.message
+    end
+    assert_equal %w[ab cd], lines(label("ab cd", wrap: 1), 3, 2)
+  end
+
+  test "a cut keeps the colours, the dots taking the look before them" do
+    text = "ab\e[31mcd\e[32mefgh\e[34mij"
+    assert_equal [["ab", style], ["cd\u2026", style(fg: :red)]], runs(label(text, wrap: :ellipsis), 5)
+    assert_equal [["ab", style], ["c\u2026", style(fg: :red)], ["ij", style(fg: :blue)]],
+                 runs(label(text, wrap: :middle), 6)
+    assert_equal [["\u2026", style]], runs(label(text, wrap: :ellipsis), 1)
+    assert_equal [["\u2026", style(fg: :red)]], runs(label("\e[31mabc", wrap: :middle), 1)
+  end
+
+  test "a cut coloured line keeps its looks past clusters and on every line" do
+    node = label("\e[31me\u0301\u6F22\e[32mx\u6F22\nab", wrap: :middle)
+    assert_equal [["e\u0301\u2026", style(fg: :red)], ["\u6F22", style(fg: :green)]], runs(node, 4, 2, 0)
+    assert_equal [["ab", style(fg: :green)], ["  ", style]], runs(node, 4, 2, 1)
+  end
+
+  test "a very long line is cut quickly" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["a" * 100_000, "\u6F22" * 100_000, "\e[31m#{"ab " * 33_000}"].each do |text|
+      %i[ellipsis middle].each { |wrap| 3.times { paint(label(text, wrap: wrap), 20, 1) } }
+    end
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
+  end
+
+  test "an array is spans joined as one text, each with its style" do
+    node = label(["Press ", ["q", { bold: true }], " to ", :quit, ["!"]])
+    assert_equal ["Press q to quit!"], lines(node, 16, 1)
+    assert_equal [["Press ", style], ["q", style(bold: true)], [" to quit!", style]], runs(node, 16)
+    assert_equal [["ab", style]], runs(label([["a"], "b"]), 2)
+    assert_equal 16, node.natural_width(40)
+  end
+
+  test "span styles go on top of the label's, false turning off" do
+    node = label(["a", ["b", { bold: false, fg: :red }], ["c", { fg: false, reverse: false }]],
+                 bold: true, fg: :blue, reverse: true)
+    own = { bold: true, fg: :blue, reverse: true }
+    assert_equal [["a", style(**own)], ["b", style(**own, bold: false, fg: :red)],
+                  ["c", style(bold: true)]], runs(node, 3)
+  end
+
+  test "spans of another shape and unknown styles are refused when the label is made" do
+    { [[]] => "a span is a text or [text, style hash], not []",
+      [["a", :red]] => "a span is a text or [text, style hash], not [\"a\", :red]",
+      [["a", {}, 1]] => "a span is a text or [text, style hash], not [\"a\", {}, 1]",
+      [[["a"], {}]] => "a span is a text or [text, style hash], not [[\"a\"], {}]",
+      [["a", { colour: :red }]] => "unknown style :colour",
+      [["a", { fg: :mauve }]] => "unknown colour :mauve" }.each do |content, message|
+      error = assert_raise(ArgumentError, content.inspect) { label(content) }
+      assert_equal message, error.message
+    end
+  end
+
+  test "an empty array is an empty label" do
+    assert_equal lines(label(""), 4, 1), lines(label([]), 4, 1)
+    assert_equal [0, 1], [label([]).natural_width(9), label([]).natural_height(9)]
+  end
+
+  test "colours in a span's text go on top of its style and end with it" do
+    node = label([["a\e[31mb\e[1mc", { fg: :blue, underline: true }], "d"])
+    assert_equal [["a", style(fg: :blue, underline: true)], ["b", style(fg: :red, underline: true)],
+                  ["c", style(fg: :red, underline: true, bold: true)], ["d", style]], runs(node, 4)
+  end
+
+  test "span text is cleaned, and its newlines break the line" do
+    node = label([["a\e]52;c;eA==\a\a\nb", { fg: :red }], "c\td\e"])
+    assert_equal ["a", "bc d"], lines(node, 5, 2)
+    assert_equal [["bc", style(fg: :red)]], runs(label(["x\n", ["bc", { fg: :red }]]), 2, 2, 1)
+  end
+
+  test "spans wrap, align and are cut as one text" do
+    spans = ["ab c", ["d ef", { fg: :red }]]
+    assert_equal [["ab ", style]], runs(label(spans), 3, 3, 0)
+    assert_equal [["c", style], ["d", style(fg: :red)], [" ", style]], runs(label(spans), 3, 3, 1)
+    assert_equal [[" ab c", style], ["d ef", style(fg: :red)]], runs(label(spans, align: :right), 9)
+    assert_equal [["ab c", style], ["d\u2026", style(fg: :red)]], runs(label(spans, wrap: :ellipsis), 6)
+    assert_equal [["ab\u2026", style], ["ef", style(fg: :red)]], runs(label(spans, wrap: :middle), 5)
+    assert_equal [["ab c", style], ["d", style(fg: :red)]], runs(label(spans, wrap: false), 5)
+  end
+
+  test "a cluster made of two spans looks as it starts" do
+    node = label([["e", { fg: :red }], ["\u0301x", { fg: :blue }]])
+    assert_equal [["e\u0301", style(fg: :red)], ["x", style(fg: :blue)]], runs(node, 2)
+  end
+
+  test "a label keeps the spans it was made with, and leaves the array alone" do
+    colour = +"#ff0000"
+    text = +"ab"
+    look = { fg: colour }
+    spans = [[text, look].freeze, "c"].freeze
+    node = label(spans)
+    colour.replace("#00ff00")
+    text << "z"
+    look[:bold] = true
+    assert_equal [["ab", style(fg: "#ff0000")], ["c", style]], runs(node, 3)
+
+    mine = ["a"]
+    node = label(mine)
+    mine << "b"
+    assert_equal ["a"], lines(node, 2, 1)
+  end
+
+  test "nil in a span's style is not given, and a link is cleaned" do
+    assert_equal [["a", style(fg: :red)]], runs(label([["a", { fg: nil }]], fg: :red), 1)
+    assert_equal [["a", style(link: "http://x")]], runs(label([["a", { link: "http://\ex" }]]), 1)
+  end
 end

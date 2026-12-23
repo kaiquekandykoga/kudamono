@@ -1,8 +1,12 @@
 # frozen_string_literal: true
 
+require_relative "delay"
 require_relative "error"
+require_relative "field"
+require_relative "help"
 require_relative "keys"
 require_relative "state"
+require_relative "theme"
 
 module Kudamono
   # Everything an app instance has to remember. Kept in one object so that
@@ -33,10 +37,12 @@ module Kudamono
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
+    NEEDS_INLINE = "say needs an inline app: run(inline: true)"
+
     # What one app class declares, in one object so that the class's own instance
     # variables can't clash with it.
-    Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :watchers, :timers) do
-      def self.blank = new(nil, nil, nil, {}, {}, {}, [])
+    Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :helps, :watchers, :timers, :themes) do
+      def self.blank = new(nil, nil, nil, {}, {}, {}, {}, [], {})
     end
 
     # Keys that the terminal sends as the same byte as another one.
@@ -127,17 +133,30 @@ module Kudamono
     # `covered` holds what had focus before a layer covered it, newest last: keys
     # or a Blur. `reachable` is what could be focused when focus was last settled.
     attr_reader :state, :posts, :covered
-    attr_accessor :focus, :blurred, :reachable, :quit, :redraw
+    attr_accessor :focus, :blurred, :reachable, :redraw
+    attr_reader :quit
+    # What `after` was asked for and has not yet run, in the order asked.
+    attr_reader :delays
+    # What the pointer is over, as `Pointer#hovered` gives it.
+    attr_accessor :hover
     # The text last copied, as UTF-8.
     attr_reader :copied
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
+    # :light or :dark.
+    attr_reader :background
     # Gives the terminal back around a block; nil without a terminal.
     attr_writer :suspender
+    # What `help` says until the next view is built.
+    attr_writer :help
 
-    def initialize(defaults)
+    def initialize(defaults, themes = {})
+      @themes = themes
+      @background = :dark
+      @theme = nil
       @state = State.new(defaults)
       @focus = nil
+      @hover = Set[]
       @blurred = false
       @covered = []
       @reachable = nil
@@ -146,7 +165,15 @@ module Kudamono
       @redraw = false
       @posts = Queue.new
       @wake = nil
+      @delays = []
+      # What `say` has built, waiting to be painted.
+      @said = []
+      # Both nil outside of a run.
+      @clock = @inline = nil
+      @aside = false
       @suspender = nil
+      @help = [].freeze
+      @help_asked = false
       @copied = @unsent = nil
       @memory = {}
       @used = Set.new
@@ -170,6 +197,80 @@ module Kudamono
       nil
     end
 
+    def help
+      @help_asked = true
+      @help
+    end
+
+    # Takes what `help` says for the view just built; true if the build asked and
+    # was told otherwise, so has to be done again.
+    def outdated_help?(help)
+      outdated = @help_asked && help != @help
+      @help = help
+      outdated
+    end
+
+    def quit=(value)
+      @quit = value
+      @delays.clear if value
+    end
+
+    def after(seconds, block)
+      unless seconds.is_a?(Numeric) && seconds.real? && seconds.finite? && !seconds.negative?
+        raise ArgumentError, "after needs a number of seconds of 0 or more, not #{seconds.inspect}"
+      end
+      raise ArgumentError, "after needs a block" unless block
+      # Each build would add one.
+      raise Error, "after can't be used inside view" if building?
+
+      delay = Delay.new(@delays, seconds, block)
+      # Nothing would run it after the end, so it is not kept.
+      return delay if @quit || @over
+
+      delay.start(@clock.call) if @clock
+      @delays << delay
+      delay
+    end
+
+    # Builds what the block adds apart from the view, to be printed.
+    def say(&block)
+      raise Error, "say can't be used inside view" if building?
+      # Nothing would print it after the end.
+      return if @quit || @over
+      raise Error, NEEDS_INLINE if @inline == false
+
+      root = Widgets::Vertical.new
+      aside(root, &block)
+      @said << root
+      nil
+    end
+
+    def take_said = @said.shift(@said.size)
+
+    # Delays asked for before the run count from here.
+    def begin_run(clock, inline)
+      raise Error, NEEDS_INLINE unless inline || @said.empty?
+
+      @inline = inline
+      @clock = clock
+      @delays.each { |delay| delay.start(clock.call) }
+    end
+
+    # nil for an app without one, which then pays nothing for it.
+    def theme = (@theme ||= Theme.new(@themes, @background) unless @themes.empty?)
+
+    # Whether any colour depends on the background, which is then worth asking about.
+    def asks_background? = @themes.key?(:light) || @themes.key?(:dark)
+
+    def background=(background)
+      @background = background
+      @theme = nil
+    end
+
+    def themed(options) = theme ? theme.resolve(options) : options
+
+    def themed_spans(content) = theme ? theme.spans(content) : content
+
     def suspend(&block) = @suspender ? @suspender.call(&block) : yield
 
     def copy(text)
@@ -187,10 +288,14 @@ module Kudamono
 
     def finish_run
       @over = true
+      @clock = @inline = nil
+      @delays.clear
+      @said.clear
     end
 
     # Undoes the quit that ended an earlier run; one made before the first run holds.
     def restart
+      @hover = Set[]
       if @over && @quit
         @posts.clear
         @quit = false
@@ -215,6 +320,13 @@ module Kudamono
       name.to_s.to_sym unless name.nil?
     end
 
+    def hovered?(name, index)
+      key = key_for(name)
+      return @hover.none?(Symbol) if key.nil? && index.nil?
+
+      @hover.include?(index ? [key, index] : key)
+    end
+
     # Focuses the widget with that key; nil removes focus.
     def focus_on(key)
       @previous ||= [@focus, @blurred]
@@ -227,6 +339,15 @@ module Kudamono
     def previous_focus = @previous&.first
 
     def previously_blurred? = @previous&.last
+
+    # Leaves the move for the next draw; a name without a scrolling list is ignored.
+    def scroll(name, by)
+      unless by.is_a?(Integer) || Widgets::ScrollState::KEYS.include?(by)
+        raise ArgumentError, "can't scroll by #{by.inspect}"
+      end
+
+      @positions[key_for(name)]&.[](:scroll)&.push(by)
+    end
 
     def settle_focus
       @previous = nil
@@ -258,6 +379,7 @@ module Kudamono
       @used.clear
       @placed.clear
       @row = nil
+      @help_asked = false
       yield
       root
     ensure
@@ -292,16 +414,18 @@ module Kudamono
       end
 
       nest(app, list, name: name, keys: keys) do
-        list.window(count, screen.height).each { |index| add_row(app, list, index, block) } if block
+        # What is printed has no screen to fit.
+        list.window(count, @aside ? count : screen.height).each { |index| add_row(app, list, index, block) } if block
       end
     end
 
-    def binding_for(app, key, block)
-      raise ArgumentError, "input needs the name of a state, not #{key.inspect}" unless key.respond_to?(:to_sym)
-
+    # What an input is built with. `source` holds the `in:` and `name:` it was given.
+    def binding_for(app, key, block, source)
+      bound = source.key?(:in) ? { state: Field.new(source[:in], key) } : state_binding(key)
+      id = key_for(source[:name]) || (source.key?(:in) ? bound[:state].identity : bound[:field])
       on_enter = block && ->(*args) { run_block(app, block, *args) }
-      @used << key.to_sym
-      { state: state, memory: (@memory[key.to_sym] ||= {}), on_enter: on_enter }
+      @used << id
+      { key: id, **bound, memory: (@memory[id] ||= {}), on_enter: on_enter, copy: method(:copy) }
     end
 
     # Drops what is remembered about inputs and lists the latest build didn't have.
@@ -311,6 +435,29 @@ module Kudamono
     end
 
     private
+
+    # Only a build has containers to add to.
+    def building? = !@containers.empty?
+
+    # Collects the widgets the block adds, leaving what is remembered about the
+    # view's own alone: these are drawn once and never focused.
+    def aside(root)
+      kept = [@used, @placed, @positions, @memory, @occurrences]
+      @used, @placed, @positions, @memory, @occurrences = Set.new, Set.new, {}, {}, Hash.new(0)
+      @containers = [root]
+      @aside = true
+      yield
+    ensure
+      @containers = []
+      @aside = false
+      @used, @placed, @positions, @memory, @occurrences = kept
+    end
+
+    def state_binding(key)
+      raise ArgumentError, "input needs the name of a state, not #{key.inspect}" unless key.respond_to?(:to_sym)
+
+      { state: state, field: key.to_sym }
+    end
 
     # Of lists with the same name, only the first has one.
     def position_of(key)
@@ -344,7 +491,7 @@ module Kudamono
       block = block.to_proc if block.is_a?(Symbol) || block.is_a?(Method)
       raise ArgumentError, "keys needs blocks, not #{block.inspect}" unless block.is_a?(Proc)
 
-      ->(argument) { run_block(app, block, argument) }
+      ->(*arguments) { run_block(app, block, *arguments) }
     end
 
     # A lambda is as strict as a method, so it only gets as many as it can take.

@@ -68,7 +68,7 @@ module Kudamono
       def row_naturals(widths)
         Array.new(row_kinds.size) do |row|
           cells = children[row * widths.size, widths.size] || []
-          cells.zip(widths).map { |child, width| cell_height(child, within(child.width, width)) }.max || 0
+          cells.zip(widths).map { |child, width| cell_height(child, child.width_in(width)) }.max || 0
         end
       end
 
@@ -100,7 +100,7 @@ module Kudamono
         children.each_with_index do |child, index|
           row, column = index.divmod(widths.size)
           child.render(canvas, Rect.new(lefts[column], tops[row],
-                                        within(child.width, widths[column]), within(child.height, heights[row])))
+                                        child.width_in(widths[column]), child.height_in(heights[row])))
         end
       end
 

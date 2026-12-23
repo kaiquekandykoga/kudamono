@@ -7,21 +7,45 @@ require_relative "width"
 module Kudamono
   # The only object that touches the TTY.
   class Terminal
-    # Button presses and the wheel, reported in the SGR form.
-    MOUSE_ON = "\e[?1000h\e[?1006h"
-    MOUSE_OFF = "\e[?1006l\e[?1000l"
+    # Presses, the wheel and motion while a button is held, reported in the SGR form.
+    MOUSE_ON = "\e[?1000h\e[?1006h\e[?1002h"
+    MOUSE_OFF = "\e[?1002l\e[?1006l\e[?1000l"
+    # All motion too, for `mouse: :hover`.
+    HOVER_ON = "\e[?1003h"
+    HOVER_OFF = "\e[?1003l"
+
+    # What `mouse:` true or :hover turns on, and off again.
+    def self.mouse_on(mouse) = ("#{MOUSE_ON}#{HOVER_ON if mouse == :hover}" if mouse)
+
+    def self.mouse_off(mouse) = ("#{HOVER_OFF if mouse == :hover}#{MOUSE_OFF}" if mouse)
+    # The kitty keyboard protocol, only to tell keys apart (flag 1). Each screen has a
+    # stack of flags: entering pushes, and writing the mode again must only set them.
+    KEYBOARD_PUSH = "\e[>1u"
+    KEYBOARD_SET = "\e[=1u"
+    KEYBOARD_POP = "\e[<u"
+
+    # Asks for the background colour (OSC 11), and what an answer looks like.
+    BACKGROUND_QUERY = "\e]11;?\e\\"
+    BACKGROUND_ANSWER = /(?:\e\]|\xC2?\x9D)11;[^\x00-\x1F\x7F]*(?:\a|\e\\|\xC2?\x9C)/n
+    # For this long after asking an answer is taken to be on its way, and on leaving
+    # this long is waited for it.
+    ANSWER_DUE = 1
+    ANSWER_WAIT = 0.1
+    private_constant :BACKGROUND_QUERY, :BACKGROUND_ANSWER, :ANSWER_DUE, :ANSWER_WAIT
 
     # What a run turns on: the alternate screen unless it is inline, a hidden cursor,
-    # bracketed paste and, if asked for, the mouse.
-    def self.mode(inline: false, mouse: false)
-      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{MOUSE_ON if mouse}"
+    # bracketed paste and, if asked for, the mouse and the keyboard protocol. `push:`
+    # is for entering the mode, once; `unmode` undoes that.
+    def self.mode(inline: false, mouse: false, keyboard: false, push: false)
+      keys = push ? KEYBOARD_PUSH : KEYBOARD_SET if keyboard
+      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{mouse_on(mouse)}#{keys}"
     end
 
     # And what undoes it, with any paint that was cut off. Without an alternate
     # screen, such as on the Linux console, the shell goes on from the cursor, so
     # it is left on a clear bottom row. An inline app's region is erased instead.
-    def self.unmode(inline: false, mouse: false)
-      off = "#{MOUSE_OFF if mouse}\e[?2004l\e[?25h"
+    def self.unmode(inline: false, mouse: false, keyboard: false)
+      off = "#{KEYBOARD_POP if keyboard}#{mouse_off(mouse)}\e[?2004l\e[?25h"
       return "\e[?2026l\e[0m\r\e[J#{off}" if inline
 
       "\e[?2026l\e[0m#{off}\e[999;1H\e[K\e[?1049l"
@@ -31,6 +55,10 @@ module Kudamono
     MODE = mode.freeze
     # What names a terminal that shows 24 bit colours.
     TRUE_COLOUR_TERMS = /direct|truecolor|kitty|ghostty|alacritty|wezterm/
+    # What names a terminal known to have the keyboard protocol. Others may print the
+    # request, or take it for "restore cursor".
+    KEYBOARD_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|alacritty|wezterm|rio)(?:-|\z)/
+    KEYBOARD_PROGRAMS = %w[ghostty wezterm iterm.app warpterminal].freeze
     # How long `stop_job` waits to be stopped and to go on again.
     NAP = 0.01
     STOP_NAPS = 50
@@ -45,6 +73,8 @@ module Kudamono
       @given_output = @output = output
       @env = env
       @modes = {}
+      @away = false
+      @asked_at = nil
     end
 
     # The colours to paint with: :full, 256, or :none if the user asked for none.
@@ -56,9 +86,41 @@ module Kudamono
       256
     end
 
-    # `modes` are those of `Terminal.mode`.
+    # :light or :dark, going by COLORFGBG, such as "15;0" or "0;default;15", whose
+    # last number is the background's colour.
+    def background
+      colour = Integer(@env["COLORFGBG"].to_s.split(";").last.to_s, 10, exception: false)
+      colour == 7 || (9..15).cover?(colour) ? :light : :dark
+    end
+
+    # The answer comes with the input. The Linux console and dumb terminals have none.
+    def ask_background
+      return if %w[linux dumb].include?(@env["TERM"])
+
+      write(BACKGROUND_QUERY)
+      @asked_at = now
+    end
+
+    def background_answered
+      @asked_at = nil
+    end
+
+    # Whether to ask for the keyboard protocol. A multiplexer is itself the terminal,
+    # though the variables of the one around it are still set inside.
+    def keyboard?
+      term = @env["TERM"].to_s
+      return false if set?("TMUX") || set?("STY") || term.start_with?("tmux", "screen")
+
+      KEYBOARD_TERMS.match?(term) || set?("KITTY_WINDOW_ID") ||
+        KEYBOARD_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
+    end
+
+    # What a run turned on, to be written again.
+    def mode = Terminal.mode(**@modes)
+
+    # `modes` are those of `Terminal.mode`, without the keyboard's, which is decided here.
     def open(**modes)
-      @modes = modes
+      @modes = keyboard? ? modes.merge(keyboard: true) : modes
       @input = @given_input || terminal_for($stdin)
       @output = @given_output || terminal_for($stdout)
       unless @input&.tty? && @output&.tty?
@@ -107,17 +169,23 @@ module Kudamono
 
     # Back to the mode `open` set, after another run has left it.
     def resume
-      write(Terminal.mode(**@modes)) unless @suspended
+      return if @suspended
+
+      @away = false
+      write(mode)
     end
 
     # Back to the main screen until `resume`, for an inline app run from a full-screen one.
     def leave_screen
-      write("\e[?1049l") unless @suspended
+      return if @suspended
+
+      @away = true
+      write("\e[?1049l")
     end
 
     # Until `resume`, for a run inside this one that has no use for the mouse.
     def mouse_off
-      write(MOUSE_OFF) unless @suspended
+      write(Terminal.mouse_off(@modes[:mouse]).to_s) unless @suspended
     end
 
     # Raw mode again, which a program run by the app may have left.
@@ -192,20 +260,29 @@ module Kudamono
     def give_back
       @suspended = true
       write(leave)
+      discard_answer
       @input.console_mode = @cooked
     rescue *GONE
       nil
     end
 
     def take_again
+      @away = false
       reclaim
       write(enter)
       @suspended = false
     end
 
+    def set?(name) = !@env[name].to_s.empty?
+
     # Saves the title and enters the mode; and the reverse.
-    def enter = "\e[22;0t#{Terminal.mode(**@modes)}"
-    def leave = "#{Terminal.unmode(**@modes)}\e[23;0t"
+    def enter = "\e[22;0t#{Terminal.mode(**@modes, push: true)}"
+
+    def leave
+      # A run that ends after `leave_screen` pushed on the screen it left.
+      back = "\e[?1049h" if @away && @modes[:keyboard]
+      "#{back}#{Terminal.unmode(**@modes)}\e[23;0t"
+    end
 
     # Terminals get the text's own UTF-8 bytes. An output with an encoding would
     # convert them, so its descriptor is written to without one.
@@ -252,8 +329,29 @@ module Kudamono
     # O_NONBLOCK set on the open file that the shell and later programs go on to read.
     def read_input = @input.readpartial(4096)
 
+    # An answer that came after leaving would be typed into the shell, so what comes
+    # is read and dropped while still in raw mode, keys and all.
+    def discard_answer
+      asked_at, @asked_at = @asked_at, nil
+      return unless asked_at && now - asked_at < ANSWER_DUE
+
+      deadline = now + ANSWER_WAIT
+      heard = +"".b
+      until heard.match?(BACKGROUND_ANSWER)
+        left = deadline - now
+        break unless left.positive? && IO.select([@input], nil, nil, left)
+
+        heard << @input.readpartial(4096).b
+      end
+    rescue EOFError, IOError, SystemCallError
+      # Gone, so there is no shell to type into.
+    end
+
+    def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
     def restore
       write(leave)
+      discard_answer
     rescue IOError, SystemCallError
       # The terminal is gone, so there is nothing left to restore.
     end

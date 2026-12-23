@@ -54,12 +54,12 @@ module Kudamono
 
       def layer_width(child, index, room)
         size = child.width || (fills?(child, index) ? room : child.natural_width(room))
-        [size, room].min
+        [child.bound_width(size), room].min
       end
 
       def layer_height(child, index, width, room)
         size = child.height || (fills?(child, index) ? room : child.natural_height(width))
-        [size, room].min
+        [child.bound_height(size), room].min
       end
 
       # The first layer and the growing ones take the whole inside.

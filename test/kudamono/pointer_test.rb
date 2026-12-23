@@ -459,4 +459,82 @@ class PointerTest < AppTestCase
     ui.scroll("OK", :up)
     assert_equal [:bound], ui.state.got
   end
+
+  def hoverable
+    Kudamono.app do
+      state b: "", dialog: false
+      view do
+        vertical name: :side, border: :single, height: 4 do
+          button("Go", name: :go) { state.dialog = true }
+          input :b
+        end
+        vertical name: :files, count: 40, scroll_to: 20, height: 3 do |index|
+          label "file #{index}", bg: (:bright_black if hovered?(:files, index))
+        end
+        label "on go" if hovered?(:go)
+        label "on nothing" if hovered?(nil)
+      end
+    end
+  end
+
+  def hovered(ui) = %i[side go b files].select { |name| ui.app.hovered?(name) }
+
+  test "hovered? tells what named things the pointer is over, inside them too" do
+    ui = start(hoverable, height: 12)
+    assert_equal [], hovered(ui)
+    assert_include ui.to_s, "on nothing"
+    ui.hover("Go")
+    assert_equal %i[side go], hovered(ui)
+    assert_include ui.to_s, "on go"
+    assert_true ui.app.hovered?("go")
+    assert_true ui.app.hovered?(:side, 0)
+    assert_false ui.app.hovered?(:side, 1)
+    assert_false ui.app.hovered?(nil)
+    ui.hover(1, 2)
+    assert_equal %i[side b], hovered(ui)
+    ui.hover(0, 11)
+    assert_equal [], hovered(ui)
+    assert_true ui.app.hovered?(nil)
+  end
+
+  test "hovered? with an index counts among all of a counted list" do
+    ui = start(hoverable, height: 12)
+    ui.hover("file 19")
+    index = (0...40).select { |row| ui.app.hovered?(:files, row) }
+    assert_equal [19], index
+    assert_equal :bright_black, ui.style_at("file 19").bg
+    assert_nil ui.style_at("file 20").bg
+  end
+
+  test "a click and a drag also say where the pointer is" do
+    ui = start(hoverable, height: 12)
+    ui.drag("Go", "file 19")
+    assert_equal %i[files], hovered(ui)
+    ui.click("Go")
+    assert_equal %i[side go], hovered(ui)
+  end
+
+  test "what an overlay covers is not hovered" do
+    app = Kudamono.app do
+      view do
+        overlay grow: 1 do
+          vertical(name: :under) { button("Under") { nil } }
+          vertical(name: :dialog, width: 6, height: 1) { button("OK", name: :ok) { nil } }
+        end
+      end
+    end
+    ui = start(app)
+    ui.hover("Under")
+    assert_false ui.app.hovered?(:under)
+    ui.hover("OK")
+    assert_true ui.app.hovered?(:dialog)
+    assert_true ui.app.hovered?(:ok)
+    assert_false ui.app.hovered?(:under)
+  end
+
+  test "screen.hover needs a cell on the screen" do
+    ui = start(hoverable, height: 12)
+    assert_raise(ArgumentError) { ui.hover(0, 12) }
+    assert_raise(ArgumentError) { ui.hover("nowhere") }
+  end
 end

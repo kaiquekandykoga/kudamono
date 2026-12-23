@@ -1,0 +1,559 @@
+# frozen_string_literal: true
+
+require "app_helper"
+
+class ScrollTest < AppTestCase
+  # A screen of `height` rows with a scroller of numbered rows.
+  def numbers(count = 20, height: 5, **options)
+    app = Kudamono.app do
+      state count: count, pressed: []
+      on(:up, :down) { |key| state.pressed << key }
+      view do
+        vertical(name: :list, scroll: true, grow: 1, **options) do
+          state.count.times { |i| label "row #{i}" }
+        end
+      end
+    end
+    start(app, height: height)
+  end
+
+  def rows(screen) = screen.to_s.scan(/row (\d+)/).flatten.map(&:to_i)
+
+  def first(screen) = rows(screen).first
+
+  test "arrows, pages, home and end move it, and a key that cannot move goes on" do
+    screen = numbers
+    assert_equal [0, 1, 2, 3, 4], rows(screen)
+    screen.press(:down, :down)
+    assert_equal 2, first(screen)
+    screen.press(:page_down)
+    assert_equal 6, first(screen)
+    screen.press(:page_up, :up)
+    assert_equal 1, first(screen)
+    screen.press(:end)
+    assert_equal [15, 16, 17, 18, 19], rows(screen)
+    assert_equal [], screen.state.pressed
+    screen.press(:down)
+    screen.press(:home, :up)
+    assert_equal 0, first(screen)
+    assert_equal %i[down up], screen.state.pressed
+  end
+
+  test "it scrolls by row through one label taller than the area, within border and padding" do
+    screen = start(height: 6) do
+      view do
+        vertical(name: :help, scroll: true, border: :single, padding: 1) { label "a\nb\nc\nd\ne" }
+      end
+    end
+    inside = -> { screen.to_s.scan(/[a-e]/) }
+    assert_equal %w[a b], inside.()
+    screen.press(:down)
+    assert_equal %w[b c], inside.()
+    screen.press(:page_down)
+    assert_equal %w[c d], inside.()
+    screen.press(:end)
+    assert_equal %w[d e], inside.()
+  end
+
+  test "gaps scroll as rows and hidden children take none" do
+    screen = start(height: 3) do
+      view do
+        vertical(name: :list, scroll: true, gap: 1) do
+          label "a"
+          label "h", height: 0
+          label "b"
+          label "c"
+        end
+      end
+    end
+    seen = -> { screen.to_s.split("\n", -1) }
+    assert_equal ["a", "", "b"], seen.()
+    screen.press(:down)
+    assert_equal ["", "b", ""], seen.()
+    screen.press(:end)
+    assert_equal ["b", "", "c"], seen.()
+  end
+
+  test "a list that fits takes no key" do
+    screen = numbers(3)
+    screen.press(:down)
+    assert_equal %i[down], screen.state.pressed
+  end
+
+  test "its own keys and what is inside come before it" do
+    screen = start(height: 3) do
+      state note: "a\nb", got: nil
+      view do
+        vertical(name: :list, scroll: true, keys: { page_down: ->(key) { state.got = key } }) do
+          input :note, multiline: true
+          label "1\n2\n3\n4"
+        end
+      end
+    end
+    screen.press(:tab, :up)
+    assert screen.app.focused?(:note)
+    screen.press(:page_down)
+    assert_equal :page_down, screen.state.got
+    assert_equal "a", screen.to_s.lines.first.strip
+    # The cursor is on the first row, so up is not the input's; nor the list's, at its top.
+    screen.press(:down)
+    assert_equal "a", screen.to_s.lines.first.strip
+    screen.press(:down)
+    assert_equal "b", screen.to_s.lines.first.strip
+  end
+
+  test "content added further down leaves it where it is, and removed pulls it back" do
+    screen = numbers
+    screen.press(:page_down)
+    screen.state.count = 40
+    assert_equal 4, first(screen.deliver)
+    screen.state.count = 7
+    assert_equal [2, 3, 4, 5, 6], rows(screen.deliver)
+    screen.state.count = 2
+    assert_equal [0, 1], rows(screen.deliver)
+  end
+
+  test "a resize keeps the offset within the content" do
+    screen = numbers
+    screen.press(:end)
+    screen.resize(20, 10)
+    assert_equal (10..19).to_a, rows(screen)
+    screen.resize(20, 5)
+    assert_equal 10, first(screen)
+  end
+
+  test "scroll: :end follows the end until scrolled up, and again once back at it" do
+    screen = numbers(scroll: :end)
+    assert_equal 15, first(screen)
+    screen.state.count = 25
+    assert_equal 20, first(screen.deliver)
+    screen.press(:up)
+    screen.state.count = 30
+    assert_equal 19, first(screen.deliver)
+    screen.press(:end)
+    screen.state.count = 31
+    assert_equal 26, first(screen.deliver)
+    screen.press(:up, :down)
+    screen.state.count = 32
+    assert_equal 27, first(screen.deliver)
+  end
+
+  test "scroll: :end starts following once a short list grows" do
+    screen = numbers(2, scroll: :end)
+    screen.state.count = 20
+    assert_equal 15, first(screen.deliver)
+  end
+
+  test "scroll: true never follows the end" do
+    screen = numbers
+    screen.press(:end)
+    screen.state.count = 30
+    assert_equal 15, first(screen.deliver)
+  end
+
+  test "scroll: false and nil are a plain vertical" do
+    [false, nil].each do |scroll|
+      screen = start(height: 3) { view { vertical(scroll: scroll) { 9.times { |i| label "row #{i}" } } } }
+      assert_equal 0, first(screen.press(:down))
+    end
+  end
+
+  test "wrong arguments are refused" do
+    [[{ scroll: :top, name: :a }, /invalid scroll :top/],
+     [{ scroll: 1, name: :a }, /invalid scroll 1/],
+     [{ scroll: true }, /scroll needs a name/],
+     [{ scroll: :end, name: :a, scroll_to: 0 }, /scroll_to/]].each do |options, message|
+      error = assert_raise(ArgumentError) { start { view { vertical(**options) } } }
+      assert_match message, error.message
+    end
+  end
+
+  test "it goes when the view has no list of its name, and a new one starts over" do
+    screen = start(height: 3) do
+      state shown: true
+      view do
+        vertical(name: :list, scroll: true) { 9.times { |i| label "row #{i}" } } if state.shown
+      end
+    end
+    screen.press(:end)
+    screen.state.shown = false
+    screen.deliver
+    screen.state.shown = true
+    assert_equal 0, first(screen.deliver)
+  end
+
+  def fed(height: 5)
+    app = Kudamono.app do
+      state text: "", lines: 30, by: nil, got: :none
+      on(:page_up, :page_down) { |key| scroll :messages, key }
+      on(:ctrl_x) { state.got = scroll(state.by[0], state.by[1]) }
+      view do
+        vertical(name: :messages, scroll: :end, grow: 1) { state.lines.times { |i| label "row #{i}" } }
+        input :text
+      end
+    end
+    screen = start(app, height: height)
+    screen.app.focus(:text)
+    screen.deliver
+  end
+
+  test "the app can scroll it by name while the focus is elsewhere" do
+    screen = fed
+    assert_equal 26, first(screen)
+    screen.press(:page_up)
+    assert_equal 23, first(screen)
+    screen.press(:page_down, :page_up, :page_up)
+    assert_equal 20, first(screen)
+    { up: 19, down: 20, home: 0, end: 26, -10 => 16, 3 => 19 }.each do |by, row|
+      screen.app.scroll(:messages, by)
+      assert_equal row, first(screen.deliver), by.to_s
+    end
+    screen.app.scroll("messages", 100)
+    assert_equal 26, first(screen.deliver)
+  end
+
+  test "the app's scroll returns nil, ignores other names and refuses other amounts" do
+    screen = fed
+    [%i[nothing up], [:text, :up], [nil, 3]].each do |by|
+      screen.state.by = by
+      assert_nil screen.press(:ctrl_x).state.got
+    end
+    assert_equal 26, first(screen)
+    [:left, 1.5, "up", nil].each do |by|
+      assert_raise(ArgumentError) { screen.app.scroll(:messages, by) }
+      assert_raise(ArgumentError) { screen.app.scroll(:nothing, by) }
+    end
+  end
+
+  # A scroller of `count` rows, each a button or a label, which says how many were built.
+  def counted(count = 100_000, height: 5, **options)
+    app = Kudamono.app do
+      state built: 0, clicked: nil, count: count
+      view do
+        state_built = 0
+        vertical(name: :list, count: state.count, scroll: true, grow: 1,
+                 keys: { click: ->(row) { state.clicked = row } }, **options) do |i|
+          state_built += 1
+          label "row #{i}"
+        end
+        state.built = state_built unless state.built == state_built
+      end
+    end
+    start(app, height: height)
+  end
+
+  test "a counted list scrolls building only what can be in sight" do
+    screen = counted
+    assert_operator screen.state.built, :<, 20
+    screen.press(:end)
+    assert_equal (99_995..99_999).to_a, rows(screen)
+    screen.press(:up)
+    assert_equal 99_994, first(screen)
+    screen.press(:page_up)
+    assert_equal 99_990, first(screen)
+    screen.press(:home)
+    assert_equal (0..4).to_a, rows(screen)
+    screen.press(:down, :page_down)
+    assert_equal 5, first(screen)
+    assert_operator screen.state.built, :<, 30
+    screen.click("row 7")
+    assert_equal 7, screen.state.clicked
+  end
+
+  test "a counted list is moved by any number of rows" do
+    screen = counted
+    screen.app.scroll(:list, 50_000)
+    assert_equal 50_000, first(screen.deliver)
+    screen.app.scroll(:list, -7)
+    assert_equal 49_993, first(screen.deliver)
+    screen.app.scroll(:list, 10**9)
+    assert_equal 99_995, first(screen.deliver)
+    assert_operator screen.state.built, :<, 30
+  end
+
+  test "a counted list of higher rows fills its area at the end" do
+    screen = start(height: 6) do
+      view do
+        vertical(name: :list, count: 50, scroll: :end, gap: 1) { |i| label "row #{i}\nmore" }
+      end
+    end
+    assert_equal [48, 49], rows(screen)
+    screen.press(:page_up)
+    assert_equal [46, 47], rows(screen)
+    screen.press(:end)
+    assert_equal [48, 49], rows(screen)
+  end
+
+  test "a counted list that loses children stays within them" do
+    screen = counted
+    screen.press(:end)
+    screen.state.count = 10
+    assert_equal (5..9).to_a, rows(screen.deliver)
+    screen.state.count = 0
+    assert_equal [], rows(screen.deliver)
+    screen.press(:down, :end)
+    screen.state.count = 3
+    assert_equal [0, 1, 2], rows(screen.deliver)
+  end
+
+  # Presses keys as they come from one read: the view is rebuilt after each, drawn after all.
+  def burst(app_class, *keys, height: 5)
+    runtime = Kudamono::Runtime.new(app_class.new, clock: -> { 0.0 })
+    runtime.resize(20, height)
+    before = runtime.canvas.to_s
+    keys.each { |key| runtime.press(key) }
+    after = runtime.canvas.to_s
+    assert_equal after, runtime.canvas.to_s, "drawing again changes nothing"
+    [before, after].map { |text| text.scan(/row (\d+)/).flatten.map(&:to_i).first }
+  end
+
+  test "several keys before a draw all count" do
+    [nil, 1000].each do |count|
+      app = Kudamono.app do
+        view do
+          if count
+            vertical(name: :list, count: count, scroll: true) { |i| label "row #{i}" }
+          else
+            vertical(name: :list, scroll: true) { 100.times { |i| label "row #{i}" } }
+          end
+        end
+      end
+      assert_equal [0, 13], burst(app, *[:down] * 13)
+      assert_equal [0, 7], burst(app, *[:page_down] * 3, *[:up] * 5)
+      assert_equal [0, 1], burst(app, :end, :home, :up, :down)
+    end
+  end
+
+  test "the wheel moves three rows, focused or not, and goes on where it can't" do
+    screen = start(height: 6) do
+      state name: "", pressed: []
+      on(:up, :down) { |key| state.pressed << key }
+      view do
+        input :name
+        vertical(name: :list, scroll: true, height: 4) { 10.times { |i| label "row #{i}" } }
+      end
+    end
+    screen.scroll("row 0", :down)
+    assert_equal 3, first(screen)
+    assert screen.app.focused?(:name)
+    screen.scroll("row 3", :down)
+    screen.scroll("row 6", :down)
+    assert_equal [6, 7, 8, 9], rows(screen)
+    assert_equal %i[down], screen.state.pressed
+    screen.scroll("row 6", :up)
+    assert_equal 3, first(screen)
+  end
+
+  test "its own keys take the wheel before it, and a multiline input inside keeps it" do
+    screen = start(height: 4) do
+      state note: "a\nb\nc", got: nil
+      view do
+        vertical(name: :list, scroll: true, keys: { down: ->(key) { state.got = key } }) do
+          9.times { |i| label "row #{i}" }
+        end
+      end
+    end
+    screen.scroll("row 0", :down)
+    assert_equal [0, :down], [first(screen), screen.state.got]
+  end
+
+  test "a click on a row focuses the list" do
+    screen = start do
+      state name: ""
+      view do
+        input :name
+        vertical(name: :list, scroll: true) { label "row 0" }
+      end
+    end
+    screen.click("row 0")
+    assert screen.app.focused?(:list)
+  end
+
+  test "of nested ones the inner moves first and the outer when the inner is at its edge" do
+    screen = start(height: 4) do
+      view do
+        vertical(name: :outer, scroll: true) do
+          vertical(name: :inner, scroll: true, height: 3) { 5.times { |i| label "in #{i}" } }
+          4.times { |i| label "out #{i}" }
+        end
+      end
+    end
+    seen = -> { screen.to_s.split("\n", -1) }
+    screen.app.focus(:inner)
+    screen.deliver
+    screen.press(:down, :down)
+    assert_equal ["in 2", "in 3", "in 4", "out 0"], seen.()
+    screen.press(:down)
+    assert_equal ["in 3", "in 4", "out 0", "out 1"], seen.()
+    screen.press(:up)
+    assert_equal ["in 2", "in 3", "out 0", "out 1"], seen.()
+    screen.scroll("in 2", :up)
+    # The outer still has its first row out of sight.
+    assert_equal ["in 1", "in 2"], seen.().take(2)
+    screen.scroll("in 1", :down)
+    screen.scroll("in 3", :down)
+    assert_equal ["out 0", "out 1", "out 2", "out 3"], seen.()
+  end
+
+  test "it works as a layer of an overlay" do
+    screen = start(height: 5) do
+      view do
+        overlay do
+          label "under\n" * 5
+          vertical(name: :help, scroll: true, border: :single, width: 9, height: 4) { 9.times { |i| label "row #{i}" } }
+        end
+      end
+    end
+    assert_equal [0, 1], rows(screen)
+    screen.press(:down)
+    assert_equal [1, 2], rows(screen)
+    screen.scroll("row 1", :down)
+    assert_equal [4, 5], rows(screen)
+  end
+
+  # A screen of three rows with a scroller around ten buttons, `nested` in a layout or not.
+  def form(nested: false, **options)
+    app = Kudamono.app do
+      view do
+        vertical(name: :form, scroll: true, grow: 1, **options) do
+          buttons = -> { 10.times { |i| button("b#{i}", name: :"b#{i}") { nil } } }
+          nested ? vertical(border: :single, &buttons) : buttons.()
+        end
+      end
+    end
+    start(app, height: 3)
+  end
+
+  def buttons(screen) = screen.to_s.scan(/b(\d)/).flatten.map(&:to_i)
+
+  test "moving the focus to a widget out of sight scrolls to show it" do
+    screen = form
+    assert screen.app.focused?(:form)
+    screen.press(*[:tab] * 3)
+    assert_equal [0, 1, 2], buttons(screen)
+    screen.press(:tab, :tab)
+    assert_equal [2, 3, 4], buttons(screen)
+    screen.press(:shift_tab, :shift_tab)
+    assert_equal [2, 3, 4], buttons(screen)
+    screen.press(:shift_tab)
+    assert_equal [1, 2, 3], buttons(screen)
+  end
+
+  test "it may be scrolled away from the focus, and focusing the list itself moves nothing" do
+    screen = form
+    screen.press(:tab, :end)
+    assert_equal [7, 8, 9], buttons(screen)
+    screen.deliver
+    assert_equal [7, 8, 9], buttons(screen)
+    screen.press(:shift_tab)
+    assert screen.app.focused?(:form)
+    assert_equal [7, 8, 9], buttons(screen)
+    screen.press(:tab)
+    assert_equal [0, 1, 2], buttons(screen)
+  end
+
+  test "the rows of a widget deep inside count, not those of the child it is in" do
+    screen = form(nested: true)
+    screen.app.focus(:b6)
+    assert_equal [4, 5, 6], buttons(screen.deliver)
+    screen.app.focus(:b1)
+    assert_equal [1, 2, 3], buttons(screen.deliver)
+  end
+
+  test "a focused widget taller than the area is shown from its start" do
+    screen = start(height: 3) do
+      state note: "1\n2\n3\n4\n5"
+      view do
+        vertical(name: :form, scroll: true) do
+          label "a\nb\nc"
+          input :note, multiline: true
+        end
+      end
+    end
+    screen.press(:tab)
+    assert_equal %w[1 2 3], screen.to_s.split
+  end
+
+  test "it follows the focus into a scroller inside" do
+    screen = start(height: 4) do
+      view do
+        vertical(name: :outer, scroll: true) do
+          label "top\n" * 3
+          vertical(name: :inner, scroll: true, height: 3) do
+            6.times { |i| button("b#{i}", name: :"b#{i}") { nil } }
+          end
+        end
+      end
+    end
+    screen.app.focus(:b5)
+    screen.deliver
+    assert_equal [3, 4, 5], buttons(screen)
+    screen.app.focus(:b0)
+    screen.deliver
+    assert_equal [0, 1, 2], buttons(screen)
+  end
+
+  test "Tab goes down a counted list of buttons" do
+    screen = start(height: 3) do
+      view do
+        vertical(name: :form, count: 1000, scroll: true) { |i| button("row #{i}", name: :"b#{i}") { nil } }
+      end
+    end
+    screen.press(*[:tab] * 8)
+    assert screen.app.focused?(:b7)
+    assert_equal [5, 6, 7], rows(screen)
+  end
+
+  test "growing children fill what is left, and an endless height means the visible area" do
+    screen = start(height: 4) do
+      view do
+        vertical(name: :list, scroll: true, grow: 1) do
+          label "a"
+          label "g", grow: 1
+          label "z"
+        end
+      end
+    end
+    assert_equal "a\ng\n\nz", screen.to_s
+    endless = start(height: 3) do
+      view do
+        vertical(name: :list, scroll: true) do
+          label "a"
+          label "b", height: Float::INFINITY
+          label "c"
+        end
+      end
+    end
+    assert_equal "b", endless.press(:down).to_s.strip
+    assert_equal "c", endless.press(:end).to_s.split.last
+  end
+
+  test "a second list of a name is drawn, and stays at its start" do
+    screen = start(height: 4) do
+      view do
+        2.times { vertical(name: :same, scroll: true, height: 2) { 5.times { |i| label "row #{i}" } } }
+      end
+    end
+    screen.press(:down)
+    assert_equal [1, 2, 0, 1], rows(screen)
+  end
+
+  test "help leaves out the app's keys that the list takes, those that can move it" do
+    screen = start(height: 3) do
+      on(:up, help: "older") { nil }
+      on(:down, help: "newer") { nil }
+      on(:page_down, help: "more") { nil }
+      view do
+        vertical(name: :list, scroll: true, grow: 1, keys: { page_down: ->(_) { nil } }) do
+          9.times { |i| label "row #{i}" }
+        end
+      end
+    end
+    offered = -> { screen.deliver.app.help.map(&:last) }
+    assert_equal ["older"], offered.()
+    screen.press(:down)
+    assert_equal [], offered.()
+    screen.press(:end)
+    assert_equal ["newer"], offered.()
+  end
+end

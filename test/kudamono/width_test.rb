@@ -466,3 +466,24 @@ class WidthTest < Test::Unit::TestCase
     assert_equal 1, W.of("\u{1171E}")
   end
 end
+
+class WidthTrimTest < Test::Unit::TestCase
+  W = Kudamono::Width
+  BREAKABLE = [" ", "\u1680", "\u2000", "\u2006", "\u2008", "\u200A", "\u205F", "\u3000"].freeze
+  NO_BREAK = ["\u00A0", "\u2007", "\u202F"].freeze
+
+  test "a cut line loses the spaces before the cut, but no no-break ones" do
+    BREAKABLE.each { |space| assert_equal ["ab", ""], W.elide("ab#{space * 2}cdefgh", 5), space.dump }
+    NO_BREAK.each { |space| assert_equal ["ab#{space}", ""], W.elide("ab#{space}cdefgh", 4), space.dump }
+    assert_equal ["", ""], W.elide(" " * 9, 4)
+    assert_equal ["", ""], W.elide("\u3000" * 9, 5)
+    assert_nil W.elide("", 4)
+  end
+
+  test "a wrapped line loses the spaces at its break, but no no-break ones" do
+    BREAKABLE.each { |space| assert_equal "ab", W.wrap("ab#{space}cdefgh", 4).first, space.dump }
+    NO_BREAK.each { |space| assert_equal ["ab#{space}", "cdef"], W.wrap("ab#{space} cdef", 5), space.dump }
+    assert_equal ["   "], W.wrap("   ", 5)
+    assert_equal [""], W.wrap("", 5)
+  end
+end

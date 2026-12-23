@@ -83,9 +83,8 @@ module Kudamono
     # Words also end at a zero width space, which is there to allow a break.
     TOKENS = /[#{SPACE}]+|[^#{SPACE}\u200B]*\u200B|[^#{SPACE}\u200B]+/
     BLANK = /\A[#{SPACE}]*\z/
-    # The lookbehind keeps it linear: only the start of a run of spaces is tried.
-    TRAILING = /(?<![#{SPACE}])[#{SPACE}]+\z/
-    private_constant :SPACE, :TOKENS, :BLANK, :TRAILING
+    SOLID = /[^#{SPACE}]/
+    private_constant :SPACE, :TOKENS, :BLANK, :SOLID
     # Widths of clusters longer than one byte, which are slow to work out.
     WIDTHS = {}
     MAX_CACHED_WIDTHS = 4096
@@ -216,13 +215,48 @@ module Kudamono
       text.tr("\t\v\f\u0085\u2028\u2029", " \n\n\n\n\n").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/, "")
     end
 
-    def truncate(string, columns)
-      text = clean(string)
+    def truncate(string, columns) = leading(clean(string), columns)
+
+    # What to keep of a clean line, before and after a "\u2026", to fit it in `columns`;
+    # nil if it fits as it is. With `middle:` the end is kept too, and has what the
+    # start could not use of its half.
+    def elide(line, columns, middle: false)
+      return if fits?(line, columns)
+
+      room = columns - 1
+      return [trim(leading(line, room)), ""] unless middle
+
+      head = leading(line, room - (room / 2))
+      [head, trailing(line, room - of(head))]
+    end
+
+    # Stops as soon as the answer is known, however long the line.
+    def fits?(line, columns)
+      return line.size <= columns if narrow?(line)
+
+      used = 0
+      clusters(line) { |cluster| return false if (used += of_cluster(cluster)) > columns }
+      true
+    end
+
+    # The whole clusters at the start of clean text that fit.
+    def leading(text, columns)
       return text[0, columns.clamp(0, text.size)] if narrow?(text)
 
       used = 0
       clusters(text).take_while { |c| (used += of_cluster(c)) <= columns }.join
     end
+
+    # The whole clusters at the end of clean text that fit.
+    def trailing(text, columns)
+      return text[text.size - columns.clamp(0, text.size)..] if narrow?(text)
+
+      used = 0
+      clusters(text).to_a.reverse_each.take_while { |c| (used += of_cluster(c)) <= columns }.reverse.join
+    end
+
+    # Without the spaces at its end. Found from there, which takes no backtracking.
+    def trim(text) = text[0, (text.rindex(SOLID) || -1) + 1]
 
     def wrap(string, columns)
       return [] if columns <= 0
@@ -245,7 +279,7 @@ module Kudamono
         elsif token.match?(BLANK)
           broken = !current.match?(BLANK)
         else
-          lines << current.sub(TRAILING, "") unless current.match?(BLANK)
+          lines << trim(current) unless current.match?(BLANK)
           *full, current = chop(token, columns)
           lines.concat(full)
           used = of(current)
