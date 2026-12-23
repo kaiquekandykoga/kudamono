@@ -88,6 +88,11 @@ module Kudamono
     C1_REPLY = /\A(\xC2?\x9D)(?:(?!\1)[^\x00-\x1F\x7F])*?(?:\a|\e\\|\xC2?\x9C)|
                 \A(\xC2?[\x90\x98\x9E\x9F])(?:(?!\2)[^\x00-\x1F\x7F])*?(?:\e\\|\xC2?\x9C)/xn
     UNFINISHED_C1 = /\A(\xC2?(?:\x9D(?=\d+;)|\x90(?=[\d;]*[+$>!|])|\x9F(?=G)))(?:(?!\1)[^\x00-\x1F\x7F])*\e?\z/n
+    # The answer to OSC 11, the one reply that is not dropped, with its red, green and
+    # blue in hex.
+    BACKGROUND_REPLY = %r{\A(?:\e\]|\xC2?\x9D)11;rgba?:(\h{1,4})/(\h{1,4})/(\h{1,4})(?:/\h{1,4})?
+                          (?:\a|\e\\|\xC2?\x9C)\z}xn
+    private_constant :BACKGROUND_REPLY
     # So that a reply or a sequence that never ends is not held for ever.
     LONGEST_REPLY = 4096
     # In bytes, far more than any emoji takes; endless accents are not joined for ever.
@@ -98,6 +103,9 @@ module Kudamono
 
     # Text pasted into the terminal.
     Paste = Data.define(:text)
+
+    # What the terminal says about its background colour, when it was asked.
+    Background = Data.define(:light)
 
     # A click, a drag, a move or a turn of the wheel at a cell, counted from 0.
     Mouse = Data.define(:action, :x, :y)
@@ -539,7 +547,14 @@ module Kudamono
 
     def string_reply(pattern)
       found = pattern.match(@buffer) or return
-      [found[0].bytesize, nil]
+      [found[0].bytesize, background(found[0])]
+    end
+
+    # Light is over half of the perceived luminance.
+    def background(reply)
+      found = BACKGROUND_REPLY.match(reply) or return
+      red, green, blue = found.captures.map { |hex| hex.to_i(16).fdiv((16**hex.size) - 1) }
+      Background.new((0.299 * red) + (0.587 * green) + (0.114 * blue) > 0.5)
     end
 
     def unfinished_reply?(pattern)

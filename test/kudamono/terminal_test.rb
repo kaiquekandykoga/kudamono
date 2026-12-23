@@ -493,4 +493,88 @@ class TerminalTest < Test::Unit::TestCase
     end
     assert_not_include received, "\e[?1049h"
   end
+
+  QUESTION = "\e]11;?\e\\"
+  ANSWER = "\e]11;rgb:ffff/ffff/ffff\e\\"
+
+  def terminal_with(env) = Kudamono::Terminal.new(input: @slave, output: @slave, env: env)
+
+  # What a later program would find typed into it.
+  def left_in_input = @slave.wait_readable(0.1) ? @slave.raw { @slave.readpartial(4096) } : ""
+
+  def seconds
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    yield
+    Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+  end
+
+  test "the background is asked for, but not of the Linux console or a dumb terminal" do
+    @terminal.open { @terminal.ask_background }
+    assert_include received, QUESTION
+    %w[linux dumb].each do |term|
+      terminal = terminal_with({ "TERM" => term })
+      terminal.open { terminal.ask_background }
+      assert_not_include received, QUESTION, term
+    end
+  end
+
+  test "COLORFGBG says whether the background is light, and without it it is dark" do
+    { nil => :dark, "" => :dark, "15;0" => :dark, "0;default;15" => :light, "0;7" => :light, "0;8" => :dark,
+      "0;9" => :light, "0;6" => :dark, "0;16" => :dark, "0;default" => :dark }.each do |value, background|
+      assert_equal background, terminal_with({ "COLORFGBG" => value }.compact).background, value.inspect
+    end
+  end
+
+  test "leaving waits for an answer that is outstanding and discards it" do
+    answer = nil
+    @terminal.open do
+      @terminal.ask_background
+      answer = Thread.new do
+        sleep 0.03
+        @master.write(ANSWER)
+      end
+    end
+    answer.join
+    assert_equal "", left_in_input
+  end
+
+  test "so does lending the terminal to another program" do
+    @terminal.open do
+      @terminal.ask_background
+      answer = Thread.new do
+        sleep 0.03
+        @master.write(ANSWER)
+      end
+      @terminal.suspend do
+        answer.join
+        assert_equal "", left_in_input
+      end
+      assert_operator seconds { @terminal.suspend { nil } }, :<, 0.05
+    end
+  end
+
+  test "leaving does not wait without a question, after the answer, or long after asking" do
+    assert_operator seconds { @terminal.open { nil } }, :<, 0.08
+    answered = seconds do
+      @terminal.open do
+        @terminal.ask_background
+        @terminal.background_answered
+      end
+    end
+    assert_operator answered, :<, 0.08
+    @terminal.open do
+      @terminal.ask_background
+      sleep 1
+      assert_operator seconds { @terminal.suspend { nil } }, :<, 0.05
+    end
+  end
+
+  test "leaving does not wait for a terminal that is gone" do
+    assert_operator(seconds do
+      @terminal.open do
+        @terminal.ask_background
+        @master.close
+      end
+    end, :<, 0.08)
+  end
 end

@@ -288,6 +288,43 @@ class IntegrationTest < Test::Unit::TestCase
     assert_not_include output, "\e["
   end
 
+  THEMED = <<~'RUBY'
+    Kudamono.run do
+      theme :light, shade: :red
+      theme :dark, shade: :blue
+      on("q") { quit }
+      view { label "shade", fg: :shade }
+    end
+  RUBY
+
+  # Whatever terminal the tests are run from.
+  def themed = ["env", "TERM=xterm", "COLORFGBG=", "NO_COLOR=", RbConfig.ruby, "-w", "-Ilib", "-rkudamono", "-e", THEMED]
+
+  test "a themed app asks for the background and takes the colours of the answer" do
+    session(*themed) do |writer|
+      expect(/\e\]11;\?\e\\/)
+      expect(/\e\[0;34mshade/)
+      writer.write("\e]11;rgb:ffff/ffff/ffff\e\\")
+      expect(/\e\[0;31mshade/)
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
+
+  test "an answer that comes after the app has quit is not left to the shell" do
+    # What is in the input once the app is gone.
+    left = 'require "io/console"; STDIN.raw { p IO.select([STDIN], nil, nil, 0.2) && STDIN.readpartial(99) }'
+    session("sh", "-c", "#{themed.shelljoin}; #{[RbConfig.ruby, "-e", left].shelljoin}") do |writer|
+      expect(/shade/)
+      writer.write("q")
+      expect(Regexp.new(Regexp.escape(LEAVE)))
+      writer.write("\e]11;rgb:ffff/ffff/ffff\e\\")
+      expect(/nil\r?\n/)
+      assert_restored(status: 0)
+      assert_not_include @everything, "rgb:"
+    end
+  end
+
   # Reads until the screen, as the output so far leaves it, shows `rows`.
   def await_screen(*rows)
     loop do

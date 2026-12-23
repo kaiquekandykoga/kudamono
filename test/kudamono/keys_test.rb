@@ -388,8 +388,33 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "a whole OSC, DCS, SOS, PM or APC string from the terminal is dropped" do
-    ["\e]11;rgb:1e1e/1e1e/1e1e\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eXa\e\\", "\e^a\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
+    ["\e]10;rgb:1e1e/1e1e/1e1e\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eXa\e\\", "\e^a\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
       assert_equal ["a"], feed("#{reply}a"), reply.inspect
+    end
+  end
+
+  def background(light) = Kudamono::Keys::Background.new(light: light)
+
+  test "an answer about the background colour says whether it is light" do
+    { "\e]11;rgb:ffff/ffff/ffff\e\\" => true, "\e]11;rgb:0000/0000/0000\a" => false,
+      "\e]11;rgb:f/f/f\a" => true, "\e]11;rgb:1e/1e/1e\a" => false, "\e]11;rgba:fff/fff/fff/000\a" => true,
+      "\x9D11;rgb:ffff/ffff/ffff\x9C".b => true, "\u009D11;rgb:0000/0000/0000\a" => false }.each do |reply, light|
+      assert_equal [background(light), "a"], feed(reply.b + "a"), reply.inspect
+    end
+  end
+
+  test "light is more than half of the perceived luminance" do
+    { "0000/ffff/0000" => true, "ffff/0000/ffff" => false, "8000/8000/8000" => true,
+      "7fff/7fff/7fff" => false }.each do |rgb, light|
+      assert_equal [background(light)], feed("\e]11;rgb:#{rgb}\a"), rgb
+    end
+  end
+
+  test "an answer split over reads is one event, and a garbled one is dropped" do
+    assert_equal [], feed("\e]11;rgb:ffff/ff")
+    assert_equal [background(true)], feed("ff/ffff\e\\")
+    ["rgb:zz/00/00", "rgb:00/00", "rgb:00000/0/0", "#ffffff", "?"].each do |colour|
+      assert_equal ["a"], feed("\e]11;#{colour}\aa"), colour
     end
   end
 
@@ -548,7 +573,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "a late reply split over two reads is dropped whole" do
-    ["\e]11;rgb:0000/0000/0000\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eP>|kitty 0.3\e\\", "\eP1$r0m\e\\",
+    ["\e]10;rgb:0000/0000/0000\e\\", "\e]0;é\a", "\eP1+r544e\e\\", "\eP>|kitty 0.3\e\\", "\eP1$r0m\e\\",
      "\eP!|00\e\\", "\e_Gi=1;OK\e\\"].each do |reply|
       bytes = reply.b
       from = reply.start_with?("\e]") ? reply.index(";") + 1 : reply.index(/[+$>!|G]/) + 1
@@ -685,7 +710,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   def eight_bit_replies
-    [["\x9D", "11;rgb:00/00/00"], ["\x9D", "0;title"], ["\x90", "1+r544e"], ["\x98", "a"], ["\x9E", "a"],
+    [["\x9D", "10;rgb:00/00/00"], ["\x9D", "0;title"], ["\x90", "1+r544e"], ["\x98", "a"], ["\x9E", "a"],
      ["\x9F", "Gi=1;OK"]].flat_map do |byte, body|
       [byte.b, "\xC2".b + byte.b].product(["\x9C".b, "\xC2\x9C".b, "\e\\".b]).map do |introducer, terminator|
         [introducer, body, terminator]

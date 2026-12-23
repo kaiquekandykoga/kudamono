@@ -143,6 +143,8 @@ module Kudamono
     attr_reader :copied
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
+    # :light or :dark.
+    attr_reader :background
     # Gives the terminal back around a block; nil without a terminal.
     attr_writer :suspender
     # What `help` says until the next view is built.
@@ -256,6 +258,14 @@ module Kudamono
 
     # nil for an app without one, which then pays nothing for it.
     def theme = (@theme ||= Theme.new(@themes, @background) unless @themes.empty?)
+
+    # Whether any colour depends on the background, which is then worth asking about.
+    def asks_background? = @themes.key?(:light) || @themes.key?(:dark)
+
+    def background=(background)
+      @background = background
+      @theme = nil
+    end
 
     def themed(options) = theme ? theme.resolve(options) : options
 

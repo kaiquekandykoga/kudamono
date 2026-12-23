@@ -5,16 +5,21 @@ require_relative "../kudamono"
 module Kudamono
   # Runs an app without a terminal, for tests.
   module Testing
-    def self.start(app_class, width: 80, height: 24, inline: false)
-      Screen.new(app_class, width, height, inline)
+    def self.start(app_class, width: 80, height: 24, inline: false, background: :dark)
+      unless %i[light dark].include?(background)
+        raise ArgumentError, "background is :light or :dark, not #{background.inspect}"
+      end
+
+      Screen.new(app_class, width, height, inline, background)
     end
 
     # A pretend terminal session around one app instance.
     class Screen
-      def initialize(app_class, width, height, inline)
+      def initialize(app_class, width, height, inline, background)
         @now = 0.0
         @said = []
         @runtime = Runtime.new(app_class.new, clock: -> { @now }, inline: inline, mouse: :hover)
+        app.kudamono.background = background
         resize(width, height)
       end
 

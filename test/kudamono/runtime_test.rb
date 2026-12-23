@@ -30,6 +30,10 @@ class RuntimeTest < AppTestCase
     end
 
     def write(data) = @output << data
+    attr_accessor :background
+
+    def ask_background = @output << :asked
+    def background_answered = @output << :answered
     def keyboard? = @keyboard
     def mode = Kudamono::Terminal.mode(**@modes, keyboard: keyboard?)
     def resume = @output << :resume
@@ -1189,6 +1193,83 @@ class RuntimeTest < AppTestCase
     app.run(terminal: terminal, clock: -> { terminal.now })
     assert_equal [:f1], app.state.got
     assert_include terminal.output.first, "#{Kudamono::Terminal::MODE}\e[=1u"
+  end
+
+  LIGHT = "\e]11;rgb:ffff/ffff/ffff\a"
+  DARK = "\e]11;rgb:0000/0000/0000\a"
+
+  # An app whose label "a" is white on a light background and black on a dark one.
+  def shaded(builds: [], keys: [], &extra)
+    Kudamono.app do
+      theme :light, shade: :white
+      theme :dark, shade: :black
+      on { |key| keys << key }
+      on(:paste) { |text| keys << text }
+      class_exec(&extra) if extra
+      view do
+        builds << 1
+        label "a", fg: :shade
+      end
+    end
+  end
+
+  def shades(terminal) = terminal.output.grep(String).join.scan(/\e\[0;(3[07])ma/).flatten
+
+  def run_shaded(*steps, background: :dark, **options, &extra)
+    terminal = FakeTerminal.new(*steps)
+    terminal.background = background
+    run_instance(shaded(**options, &extra).new, terminal)
+    terminal
+  end
+
+  test "an app with colours for a background asks, and starts with what the terminal guesses" do
+    terminal = run_shaded(background: :light)
+    assert_equal 1, terminal.output.count(:asked)
+    assert_equal ["37"], shades(terminal)
+  end
+
+  test "an app without colours for a background does not ask" do
+    terminal = FakeTerminal.new([0, LIGHT])
+    builds = []
+    run_app(terminal) do
+      theme accent: :cyan
+      view { label((builds << 1) && "a") }
+    end
+    assert_not_include terminal.output, :asked
+    assert_equal 1, builds.size
+  end
+
+  test "the answer rebuilds the view only when the background changed" do
+    builds = []
+    keys = []
+    terminal = run_shaded([0, DARK], [0, LIGHT], [0, LIGHT], builds: builds, keys: keys)
+    assert_equal 2, builds.size
+    assert_equal %w[30 37], shades(terminal)
+    assert_equal 3, terminal.output.count(:answered)
+    assert_empty keys
+  end
+
+  test "the terminal hears of an answer that comes after the app has quit" do
+    terminal = run_shaded([0, "q#{LIGHT}"]) { on("q") { quit } }
+    assert_include terminal.output, :answered
+  end
+
+  test "an answer does not end a paste or become part of it" do
+    keys = []
+    terminal = run_shaded([0, "\e[200~ab"], [5, LIGHT], [5, "cd\e[201~"], keys: keys)
+    assert_equal ["abcd"], keys
+    assert_equal "37", shades(terminal).last
+  end
+
+  test "an app run from another has its own theme and learns the background itself" do
+    inner = shaded
+    terminal = FakeTerminal.new([0, LIGHT], [0, "e"])
+    terminal.background = :dark
+    second = FakeTerminal.new
+    second.background = :light
+    outer = shaded { on("e") { inner.new.run(terminal: second, clock: -> { 0.0 }) } }
+    run_instance(outer.new, terminal)
+    assert_equal ["37"], shades(second)
   end
 
   test "mouse: :hover opens the terminal with all motion, and other values are refused" do

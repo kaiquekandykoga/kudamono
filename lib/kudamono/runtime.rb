@@ -118,6 +118,7 @@ module Kudamono
 
     # Returns true if the view was to be built again for it.
     def press(key)
+      return learn_background(key.light ? :light : :dark) if key.is_a?(Keys::Background)
       return false unless running? && usable?(key)
 
       changed = key.is_a?(Keys::Mouse) ? point(key) : (dispatch(key) || true)
@@ -197,6 +198,17 @@ module Kudamono
       end
     end
 
+    # The terminal's answer is no key: it only ever changes the colours.
+    def learn_background(background)
+      # Also once the app has quit, so that leaving doesn't wait for it.
+      @terminal&.background_answered
+      return false unless running? && @context.asks_background? && background != @context.background
+
+      @context.background = background
+      refresh
+      true
+    end
+
     # Inline, as high as the view is, within the screen.
     def canvas_height
       return @screen.height unless inline?
@@ -218,6 +230,7 @@ module Kudamono
         @context.wake = terminal.method(:wake)
         @context.suspender = method(:suspend)
         set_title(terminal)
+        ask_background(terminal) if @context.asks_background?
         @painter = Painter.new(inline: inline?, colours: terminal.colours)
         resize(*terminal.size)
         paint(terminal)
@@ -227,6 +240,12 @@ module Kudamono
       # Around `open` too: a terminal that can't be opened ends the run as well.
       @context.wake = @context.suspender = nil
       @context.finish_run
+    end
+
+    # Before the first build, which goes by the guess until the answer comes.
+    def ask_background(terminal)
+      @context.background = terminal.background
+      terminal.ask_background
     end
 
     def set_title(terminal)
@@ -268,6 +287,10 @@ module Kudamono
     end
 
     def feed(data, parser)
+      # An answer read on its own during a paste is no part of what was pasted.
+      answer = lone_key(data) if parser.pasting?
+      return [answer] if answer.is_a?(Keys::Background)
+
       keys = parser.pasting? && typed?(data, parser) ? parser.flush : []
       @heard = @clock.call
       keys.concat(parser.feed(data))

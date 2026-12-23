@@ -117,4 +117,23 @@ class ThemeTest < AppTestCase
       start { view { draw(theme: 1) { |_| nil } } }
     end
   end
+
+  def shade_app
+    Kudamono.app do
+      theme :light, shade: :white
+      theme :dark, shade: :black
+      view { label "a", fg: :shade }
+    end
+  end
+
+  test "tests run on a dark background unless told otherwise" do
+    assert_equal :black, Kudamono::Testing.start(shade_app).style_at("a").fg
+    assert_equal :white, Kudamono::Testing.start(shade_app, background: :light).style_at("a").fg
+  end
+
+  test "a test's background is :light or :dark" do
+    assert_raise_message("background is :light or :dark, not :blue") do
+      Kudamono::Testing.start(shade_app, background: :blue)
+    end
+  end
 end

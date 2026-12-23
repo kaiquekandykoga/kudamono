@@ -24,6 +24,15 @@ module Kudamono
     KEYBOARD_SET = "\e[=1u"
     KEYBOARD_POP = "\e[<u"
 
+    # Asks for the background colour (OSC 11), and what an answer looks like.
+    BACKGROUND_QUERY = "\e]11;?\e\\"
+    BACKGROUND_ANSWER = /(?:\e\]|\xC2?\x9D)11;[^\x00-\x1F\x7F]*(?:\a|\e\\|\xC2?\x9C)/n
+    # For this long after asking an answer is taken to be on its way, and on leaving
+    # this long is waited for it.
+    ANSWER_DUE = 1
+    ANSWER_WAIT = 0.1
+    private_constant :BACKGROUND_QUERY, :BACKGROUND_ANSWER, :ANSWER_DUE, :ANSWER_WAIT
+
     # What a run turns on: the alternate screen unless it is inline, a hidden cursor,
     # bracketed paste and, if asked for, the mouse and the keyboard protocol. `push:`
     # is for entering the mode, once; `unmode` undoes that.
@@ -65,6 +74,7 @@ module Kudamono
       @env = env
       @modes = {}
       @away = false
+      @asked_at = nil
     end
 
     # The colours to paint with: :full, 256, or :none if the user asked for none.
@@ -74,6 +84,25 @@ module Kudamono
       return :full if @env["WT_SESSION"] || TRUE_COLOUR_TERMS.match?(@env["TERM"].to_s)
 
       256
+    end
+
+    # :light or :dark, going by COLORFGBG, such as "15;0" or "0;default;15", whose
+    # last number is the background's colour.
+    def background
+      colour = Integer(@env["COLORFGBG"].to_s.split(";").last.to_s, 10, exception: false)
+      colour == 7 || (9..15).cover?(colour) ? :light : :dark
+    end
+
+    # The answer comes with the input. The Linux console and dumb terminals have none.
+    def ask_background
+      return if %w[linux dumb].include?(@env["TERM"])
+
+      write(BACKGROUND_QUERY)
+      @asked_at = now
+    end
+
+    def background_answered
+      @asked_at = nil
     end
 
     # Whether to ask for the keyboard protocol. A multiplexer is itself the terminal,
@@ -231,6 +260,7 @@ module Kudamono
     def give_back
       @suspended = true
       write(leave)
+      discard_answer
       @input.console_mode = @cooked
     rescue *GONE
       nil
@@ -299,8 +329,29 @@ module Kudamono
     # O_NONBLOCK set on the open file that the shell and later programs go on to read.
     def read_input = @input.readpartial(4096)
 
+    # An answer that came after leaving would be typed into the shell, so what comes
+    # is read and dropped while still in raw mode, keys and all.
+    def discard_answer
+      asked_at, @asked_at = @asked_at, nil
+      return unless asked_at && now - asked_at < ANSWER_DUE
+
+      deadline = now + ANSWER_WAIT
+      heard = +"".b
+      until heard.match?(BACKGROUND_ANSWER)
+        left = deadline - now
+        break unless left.positive? && IO.select([@input], nil, nil, left)
+
+        heard << @input.readpartial(4096).b
+      end
+    rescue EOFError, IOError, SystemCallError
+      # Gone, so there is no shell to type into.
+    end
+
+    def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
     def restore
       write(leave)
+      discard_answer
     rescue IOError, SystemCallError
       # The terminal is gone, so there is nothing left to restore.
     end
