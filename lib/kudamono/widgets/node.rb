@@ -61,6 +61,10 @@ module Kudamono
       # nothing with it.
       def click(_x, _y) = false
 
+      # Takes a drag that started on it, now at column `x`, row `y`; false if it
+      # does nothing with it.
+      def drag(_x, _y) = false
+
       # Takes a click that came to it, on `child` or, with nil, on no child of it.
       def click_on(_child) = false
 

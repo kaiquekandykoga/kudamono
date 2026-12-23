@@ -7,9 +7,17 @@ require_relative "width"
 module Kudamono
   # The only object that touches the TTY.
   class Terminal
-    # Button presses and the wheel, reported in the SGR form.
-    MOUSE_ON = "\e[?1000h\e[?1006h"
-    MOUSE_OFF = "\e[?1006l\e[?1000l"
+    # Presses, the wheel and motion while a button is held, reported in the SGR form.
+    MOUSE_ON = "\e[?1000h\e[?1006h\e[?1002h"
+    MOUSE_OFF = "\e[?1002l\e[?1006l\e[?1000l"
+    # All motion too, for `mouse: :hover`.
+    HOVER_ON = "\e[?1003h"
+    HOVER_OFF = "\e[?1003l"
+
+    # What `mouse:` true or :hover turns on, and off again.
+    def self.mouse_on(mouse) = ("#{MOUSE_ON}#{HOVER_ON if mouse == :hover}" if mouse)
+
+    def self.mouse_off(mouse) = ("#{HOVER_OFF if mouse == :hover}#{MOUSE_OFF}" if mouse)
     # The kitty keyboard protocol, only to tell keys apart (flag 1). Each screen has a
     # stack of flags: entering pushes, and writing the mode again must only set them.
     KEYBOARD_PUSH = "\e[>1u"
@@ -21,14 +29,14 @@ module Kudamono
     # is for entering the mode, once; `unmode` undoes that.
     def self.mode(inline: false, mouse: false, keyboard: false, push: false)
       keys = push ? KEYBOARD_PUSH : KEYBOARD_SET if keyboard
-      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{MOUSE_ON if mouse}#{keys}"
+      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{mouse_on(mouse)}#{keys}"
     end
 
     # And what undoes it, with any paint that was cut off. Without an alternate
     # screen, such as on the Linux console, the shell goes on from the cursor, so
     # it is left on a clear bottom row. An inline app's region is erased instead.
     def self.unmode(inline: false, mouse: false, keyboard: false)
-      off = "#{KEYBOARD_POP if keyboard}#{MOUSE_OFF if mouse}\e[?2004l\e[?25h"
+      off = "#{KEYBOARD_POP if keyboard}#{mouse_off(mouse)}\e[?2004l\e[?25h"
       return "\e[?2026l\e[0m\r\e[J#{off}" if inline
 
       "\e[?2026l\e[0m#{off}\e[999;1H\e[K\e[?1049l"
@@ -148,7 +156,7 @@ module Kudamono
 
     # Until `resume`, for a run inside this one that has no use for the mouse.
     def mouse_off
-      write(MOUSE_OFF) unless @suspended
+      write(Terminal.mouse_off(@modes[:mouse]).to_s) unless @suspended
     end
 
     # Raw mode again, which a program run by the app may have left.

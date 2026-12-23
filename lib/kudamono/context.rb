@@ -135,6 +135,8 @@ module Kudamono
     attr_reader :quit
     # What `after` was asked for and has not yet run, in the order asked.
     attr_reader :delays
+    # What the pointer is over, as `Pointer#hovered` gives it.
+    attr_accessor :hover
     # The text last copied, as UTF-8.
     attr_reader :copied
     # `wake` ends the runtime's wait; it is nil when nothing is running.
@@ -147,6 +149,7 @@ module Kudamono
     def initialize(defaults)
       @state = State.new(defaults)
       @focus = nil
+      @hover = Set[]
       @blurred = false
       @covered = []
       @reachable = nil
@@ -270,6 +273,7 @@ module Kudamono
 
     # Undoes the quit that ended an earlier run; one made before the first run holds.
     def restart
+      @hover = Set[]
       if @over && @quit
         @posts.clear
         @quit = false
@@ -292,6 +296,13 @@ module Kudamono
       return name.to_sym if name.respond_to?(:to_sym)
 
       name.to_s.to_sym unless name.nil?
+    end
+
+    def hovered?(name, index)
+      key = key_for(name)
+      return @hover.none?(Symbol) if key.nil? && index.nil?
+
+      @hover.include?(index ? [key, index] : key)
     end
 
     # Focuses the widget with that key; nil removes focus.
@@ -442,7 +453,7 @@ module Kudamono
       block = block.to_proc if block.is_a?(Symbol) || block.is_a?(Method)
       raise ArgumentError, "keys needs blocks, not #{block.inspect}" unless block.is_a?(Proc)
 
-      ->(argument) { run_block(app, block, argument) }
+      ->(*arguments) { run_block(app, block, *arguments) }
     end
 
     # A lambda is as strict as a method, so it only gets as many as it can take.

@@ -163,9 +163,15 @@ module Kudamono
 
     def focused?(name) = kudamono.focus == kudamono.key_for(name)
 
+    # Whether the mouse pointer is over the layout, button or input called `name`, or
+    # something inside it; with `index`, over that child of the layout. nil asks
+    # whether it is over nothing named.
+    def hovered?(name, index = nil) = kudamono.hovered?(name, index)
+
     # Takes over the terminal until the app quits, then returns the app. With
     # `inline:` it draws below the prompt, as high as the view needs. With `mouse:`
-    # the terminal reports clicks, except to an inline app.
+    # the terminal reports clicks and drags, and with `mouse: :hover` every move of
+    # the pointer too, except to an inline app.
     def run(terminal: Terminal.new, clock: Runtime::MONOTONIC, inline: false, mouse: false)
       Runtime.new(self, clock: clock, inline: inline, mouse: mouse).run(terminal)
       self

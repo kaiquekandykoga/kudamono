@@ -99,13 +99,14 @@ module Kudamono
     # Text pasted into the terminal.
     Paste = Data.define(:text)
 
-    # A click or a turn of the wheel at a cell, counted from 0.
+    # A click, a drag, a move or a turn of the wheel at a cell, counted from 0.
     Mouse = Data.define(:action, :x, :y)
 
     # ESC [ < button ; column ; row, then M for a press and m for a release.
     SGR_MOUSE = /\A<(\d{1,3});(\d{1,5});(\d{1,5})\z/
-    # The left button and the wheel; motion, other buttons and a sideways wheel are none.
-    MOUSE_BUTTONS = { 0 => :click, 64 => :up, 65 => :down }.freeze
+    # The left button and the wheel, and motion with that button (32) or none (35);
+    # other buttons and a sideways wheel are none.
+    MOUSE_BUTTONS = { 0 => :click, 32 => :drag, 35 => :move, 64 => :up, 65 => :down }.freeze
     # The bits of the button that say which modifiers are held.
     MOUSE_HELD = 4 | 8 | 16
     # Further out than any screen, so a report there is garbled.

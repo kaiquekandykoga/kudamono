@@ -1191,6 +1191,112 @@ class RuntimeTest < AppTestCase
     assert_include terminal.output.first, "#{Kudamono::Terminal::MODE}\e[=1u"
   end
 
+  test "mouse: :hover opens the terminal with all motion, and other values are refused" do
+    assert_equal({ mouse: :hover }, run_with(mouse: :hover).modes)
+    assert_include run_with(mouse: :hover).output.first, "\e[?1003h"
+    assert_equal({ inline: true }, run_with(mouse: :hover, inline: true).modes)
+    assert_equal({}, run_with(mouse: nil).modes)
+    [:all, 1, "hover"].each do |mouse|
+      error = assert_raise(ArgumentError) { run_with(mouse: mouse, inline: true) }
+      assert_equal "mouse needs true, false or :hover, not #{mouse.inspect}", error.message
+    end
+  end
+
+  test "a run inside another with another mouse mode has the outer one's off" do
+    [[:hover, true, true], [true, :hover, true], [:hover, :hover, false], [false, :hover, false]].each do |outer, inner, off|
+      app = Kudamono.app { view { label "inner" } }
+      terminal = FakeTerminal.new([0, "e"])
+      Kudamono.app do
+        on("e") { app.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }, mouse: inner) }
+        view { label "outer" }
+      end.new.run(terminal: terminal, clock: -> { terminal.now }, mouse: outer)
+      assert_equal off, terminal.output.include?(:mouse_off), [outer, inner].inspect
+    end
+  end
+
+  # An app that counts its builds and notes what reaches it.
+  def watched
+    Kudamono.app do
+      state got: []
+      on { |key| state.got << key }
+      view do
+        state.got << :built
+        horizontal(keys: { drag: ->(x, y) { state.got << [:drag, x, y] } }) { label "Go", width: 10 }
+      end
+    end.new
+  end
+
+  def follow(app, mouse, *reads)
+    terminal = FakeTerminal.new(*reads.map { |bytes| [0, bytes] })
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: mouse).run(terminal)
+    terminal
+  end
+
+  def move(x, y = 0) = "\e[<35;#{x + 1};#{y + 1}M"
+  def drag_to(x) = "\e[<32;#{x + 1};1M"
+
+  # A named button takes the focus, so the view of this one is built twice to begin with.
+  def hovering(mouse, *reads)
+    app = Kudamono.app do
+      state seen: []
+      view do
+        state.seen << hovered?(:go)
+        button("Go", name: :go) { nil }
+      end
+    end.new
+    follow(app, mouse, *reads)
+    app.state.seen
+  end
+
+  test "a move builds the view again only when what is hovered changes" do
+    app = watched
+    terminal = follow(app, :hover, move(8), move(9), move(9))
+    assert_equal [:built], app.state.got
+    assert_equal 1, terminal.output.size
+
+    assert_equal [false, false, true, false], hovering(:hover, move(0), move(1), move(2), move(3), move(0, 1))
+  end
+
+  test "moves are ignored unless the mouse follows them" do
+    assert_equal [false, false], hovering(true, move(0))
+  end
+
+  test "of the moves or drags read together only the last one counts" do
+    app = watched
+    follow(app, :hover, "\e[<0;1;1M", drag_to(2) + drag_to(3) + drag_to(5), drag_to(6))
+    assert_equal [[:drag, 5, 0], [:drag, 6, 0]], app.state.got.grep(Array)
+
+    assert_equal [false, false, true], hovering(:hover, move(0) + move(0, 1), move(1))
+  end
+
+  test "drags and moves never reach the bindings or the catch-all" do
+    app = watched
+    follow(app, :hover, move(0), "\e[<0;9;2M", drag_to(2))
+    assert_empty app.state.got - [:built]
+    app = watched
+    follow(app, false, move(0), drag_to(2))
+    assert_equal [:built], app.state.got
+  end
+
+  test "motion reports during a paste don't end it" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [2, move(0)], [2, drag_to(0)], [0, "cd\e[201~"])
+    app = Kudamono.app do
+      state got: []
+      on(:paste) { |text| state.got << text }
+      view { label "x" }
+    end.new
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: :hover).run(terminal)
+    assert_equal ["ab#{move(0)}#{drag_to(0)}cd"], app.state.got
+  end
+
+  test "nothing is hovered when an app is run again" do
+    app = Kudamono.app { view { button("Go", name: :go) { quit } } }.new
+    follow(app, :hover, move(0), "\e[<0;1;1M")
+    assert_true app.hovered?(:go)
+    follow(app, :hover)
+    assert_false app.hovered?(:go)
+  end
+
   test "delayed blocks pending when a run ends are dropped, and after works in the next" do
     app = Kudamono.app do
       state log: []

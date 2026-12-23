@@ -14,7 +14,7 @@ module Kudamono
       def initialize(app_class, width, height, inline)
         @now = 0.0
         @said = []
-        @runtime = Runtime.new(app_class.new, clock: -> { @now }, inline: inline, mouse: true)
+        @runtime = Runtime.new(app_class.new, clock: -> { @now }, inline: inline, mouse: :hover)
         resize(width, height)
       end
 
@@ -70,6 +70,16 @@ module Kudamono
       # Clicks at a column and row, or where a text on the screen starts.
       def click(x_or_text, y = nil) = send_keys([Keys::Mouse.new(:click, *cell(x_or_text, y))])
 
+      # Presses at `from` and moves to `to` with the button held. Each is a text on
+      # the screen or [x, y]; only `to` may be off it.
+      def drag(from, to)
+        send_keys([Keys::Mouse.new(:click, *cell(*from))])
+        send_keys([Keys::Mouse.new(:drag, *target(to))])
+      end
+
+      # Moves the pointer, without a button, to a place given as for `click`.
+      def hover(x_or_text, y = nil) = send_keys([Keys::Mouse.new(:move, *cell(x_or_text, y))])
+
       # Turns the wheel :up or :down at a place given as for `click`.
       def scroll(x_or_text, y_or_direction, direction = nil)
         y = y_or_direction
@@ -94,11 +104,19 @@ module Kudamono
       private
 
       # The column and row that a test names, which has to be on the screen.
-      def cell(x_or_text, y)
+      def cell(x_or_text, y = nil)
         x, y = y.nil? && x_or_text.is_a?(String) ? place_of(x_or_text) : [x_or_text, y]
         return [x, y] if inside?(x, @canvas.width) && inside?(y, @canvas.height)
 
         raise ArgumentError, "no cell at #{x.inspect}, #{y.inspect} on the screen"
+      end
+
+      # A place that needn't be on the screen, unless a text names it.
+      def target(to)
+        return place_of(to) if to.is_a?(String)
+        return to if to.is_a?(Array) && to.size == 2 && to.all?(Integer)
+
+        raise ArgumentError, "drag needs a text or [x, y], not #{to.inspect}"
       end
 
       def inside?(position, size) = position.is_a?(Integer) && position >= 0 && position < size

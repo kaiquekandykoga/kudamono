@@ -32,9 +32,11 @@ module Kudamono
 
       def remembers_position? = !!(key && @scroll_to)
 
-      private
-
       def index_of(child) = @first + super
+
+      def child_at(index) = (super(index - @first) if index >= @first)
+
+      private
 
       def child_index(value)
         index = number(:scroll_to, value)

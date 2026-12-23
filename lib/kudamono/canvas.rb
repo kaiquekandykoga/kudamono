@@ -98,14 +98,14 @@ module Kudamono
 
     # Says that `node` is what is being drawn in `rect`.
     def mark(node, rect)
-      return unless @marks
-
-      area = @clip.intersect(rect)
-      @marks << [node, area] unless area.width.zero? || area.height.zero?
+      @marks << [node, @clip.intersect(rect), rect] if @marks
     end
 
     # The last node marked over a cell, which is the one seen there.
     def at(x, y) = @marks&.reverse_each&.find { |_, area| area.cover?(x, y) }&.first
+
+    # Where `node` was drawn, with what was clipped off; nil if it wasn't.
+    def rect_of(node) = @marks&.find { |marked, _| marked.equal?(node) }&.last
 
     def style_at(x, y) = @rows[y][x].style
 

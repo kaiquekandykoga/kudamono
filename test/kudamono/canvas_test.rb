@@ -349,6 +349,16 @@ class CanvasTest < Test::Unit::TestCase
     plain.mark(:node, Kudamono::Rect.new(0, 0, 10, 3))
     assert_nil plain.at(0, 0)
   end
+
+  test "a marking canvas knows where a node was drawn, clipped or not" do
+    canvas = Kudamono::Canvas.new(10, 3, marking: true)
+    node = Object.new
+    rect = Kudamono::Rect.new(2, -1, 20, 3)
+    canvas.mark(node, rect)
+    assert_equal rect, canvas.rect_of(node)
+    assert_nil canvas.rect_of(Object.new)
+    assert_nil Kudamono::Canvas.new(1, 1).rect_of(node)
+  end
 end
 
 class CanvasLinesTest < Test::Unit::TestCase

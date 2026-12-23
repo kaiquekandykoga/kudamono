@@ -56,6 +56,16 @@ module Kudamono
         true
       end
 
+      def drags? = !!@keys&.[](:drag)
+
+      # The pointer's column and row, counted from the top left cell of the layout.
+      def dragged(x, y) = @keys[:drag].call(x, y)
+
+      # A child's place, among all of a counted list; and the child at one.
+      def index_of(child) = children.index(child)
+
+      def child_at(index) = children[index]
+
       def path_to(node)
         return super if equal?(node)
 
@@ -91,8 +101,6 @@ module Kudamono
           Help.describe(table, keys, text)
         end
       end
-
-      def index_of(child) = children.index(child)
 
       def shown_focusables = children.flat_map(&:focusables)
 
