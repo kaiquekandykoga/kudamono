@@ -39,6 +39,7 @@ bundle exec rake test                            # whole suite (also the default
 bundle exec ruby -Ilib -Itest test/kudamono/canvas_test.rb            # one file
 bundle exec ruby -Ilib -Itest test/kudamono/canvas_test.rb -n /wide/  # one test
 ruby -Ilib examples/counter.rb                   # run an example (needs a real terminal)
+ls | ruby -Ilib examples/picker.rb               # an inline one, in a pipe
 gem build kudamono.gemspec                       # check packaging
 ```
 
@@ -52,7 +53,7 @@ gem build kudamono.gemspec                       # check packaging
 - **Primitives only.** The view words are the layouts `vertical`, `horizontal`, `grid`
   and `overlay`, and the widgets `label`, `input` and `button`. Anything that can be
   a helper method combining them belongs in `examples/`, not in `lib/`.
-- Only `Terminal` touches the TTY. Everything else must be testable without one.
+- Only `Terminal` touches the TTY and reads `ENV`. Everything else must be testable without one.
 - Text is measured in terminal columns with `Kudamono::Width`, never `String#length`.
 - Control characters in app text must never reach the terminal.
 - The terminal is always restored on exit, including after exceptions.
@@ -67,11 +68,19 @@ gem build kudamono.gemspec                       # check packaging
 ## Architecture
 
 ```
-key bytes -> Terminal -> Keys -> App (focused widget -> bindings -> defaults)
+key bytes -> Terminal -> Keys -> App (focused widget -> layouts around it -> bindings -> defaults)
 other threads -> post { } -> App   | both mutate State
                                    v
-              view block -> widget tree -> Canvas -> diff -> Terminal
+              view block -> widget tree -> Canvas -> Painter -> Terminal
 ```
+
+A key with modifiers that nothing takes goes through that chain again as `Keys.plain`.
+A click goes to what the canvas has at that cell (`Canvas#at`), and then outwards.
+
+`Painter` compares each canvas with the last one and writes the difference: with absolute
+positions, or relative ones for an inline app, which doesn't know its row and so leaves the
+cursor on the first row of its region after every paint. What a run turns on in the
+terminal is in `Terminal.mode`, and `Terminal.unmode` has to undo all of it.
 
 `post` queues a block and wakes `Terminal#read` through a pipe. The app's own thread
 runs it, so state only changes on that thread. Each step of `Runtime` goes in this
