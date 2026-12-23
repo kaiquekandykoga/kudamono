@@ -51,7 +51,7 @@ gem build kudamono.gemspec                       # check packaging
 - **The DSL is the product.** Before adding a public method, write the app code you
   would like to read. Prefer an option on an existing word to a new word.
 - **Primitives only.** The view words are the layouts `vertical`, `horizontal`, `grid`
-  and `overlay`, and the widgets `label`, `input` and `button`. Anything that can be
+  and `overlay`, and the widgets `label`, `input`, `button` and `draw`. Anything that can be
   a helper method combining them belongs in `examples/`, not in `lib/`.
 - Only `Terminal` touches the TTY and reads `ENV`. Everything else must be testable without one.
 - Text is measured in terminal columns with `Kudamono::Width`, never `String#length`.
@@ -82,6 +82,9 @@ positions, or relative ones for an inline app, which doesn't know its row and so
 cursor on the first row of its region after every paint. What a run turns on in the
 terminal is in `Terminal.mode`, and `Terminal.unmode` has to undo all of it.
 
+`say` builds widgets apart from the view, which the painter prints above an inline app. It has to
+erase the region and draw it again below, as only new lines at the bottom make the terminal scroll.
+
 `post` queues a block and wakes `Terminal#read` through a pipe. The app's own thread
 runs it, so state only changes on that thread. Each step of `Runtime` goes in this
 order: size, keys, posts, timers, paint.
@@ -89,4 +92,6 @@ order: size, keys, posts, timers, paint.
 The view is rebuilt from state after every event, and when the size changes. Just
 before that, `Watcher` runs the `on(change:)` blocks of the state that changed. Widgets
 are short-lived; anything that must persist lives in `State` or in the app's
-per-widget memory, which is dropped when the widget leaves the view.
+per-widget memory, which is dropped when the widget leaves the view. What the view asks about itself,
+such as `focused?` and `help`, is only known once it is built, so `Runtime` builds it again when the answer
+turns out to be another. `draw` blocks run on every paint, not on every build.
