@@ -4,6 +4,7 @@ require_relative "context"
 require_relative "dsl"
 require_relative "runtime"
 require_relative "terminal"
+require_relative "theme"
 
 module Kudamono
   # Base class of applications. The class words declare the app; its instance
@@ -25,6 +26,12 @@ module Kudamono
 
       def state(**defaults)
         kudamono_words.defaults.merge!(defaults.transform_keys(&:to_sym))
+      end
+
+      # Names colours for fg: and bg:, on both backgrounds or on :light or :dark.
+      def theme(background = nil, **colours)
+        own = kudamono_words.themes
+        own[background] = own.fetch(background, {}).merge(Theme.declaration(background, colours))
       end
 
       # Binds keys, or every otherwise unhandled key when none are given. With
@@ -78,6 +85,10 @@ module Kudamono
 
       def watchers = (inherited_value(:watchers) || {}).merge(kudamono_words.watchers)
       def timers = (inherited_value(:timers) || []) + kudamono_words.timers
+      def themes
+        (inherited_value(:themes) || {}).merge(kudamono_words.themes) { |_, old, new| old.merge(new) }
+      end
+
       def catch_all
         own = kudamono_words.catch_all
         own.nil? ? inherited_value(:catch_all) : own || nil
@@ -178,7 +189,7 @@ module Kudamono
     end
 
     # For the runtime; not part of the app's vocabulary.
-    def kudamono = @kudamono ||= Context.new(self.class.kudamono(:defaults))
+    def kudamono = @kudamono ||= Context.new(self.class.kudamono(:defaults), self.class.kudamono(:themes))
   end
 
   # Defines an app class from a block of class words.

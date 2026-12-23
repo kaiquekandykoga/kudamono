@@ -10,10 +10,11 @@ module Kudamono
     class Drawing < Node
       # What the block draws on: the widget, with (0, 0) at its top left.
       class Area
-        def initialize(canvas, rect, style)
+        def initialize(canvas, rect, style, theme)
           @canvas = canvas
           @rect = rect
           @style = style
+          @theme = theme
         end
 
         def width = @rect.width
@@ -38,7 +39,7 @@ module Kudamono
           unknown = styles.keys - Style.members
           raise ArgumentError, "unknown style #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
 
-          Style.overrides(styles)
+          Style.overrides(@theme ? @theme.resolve(styles) : styles)
         end
 
         # nil for NaN and the infinite, which are nowhere.
@@ -49,11 +50,12 @@ module Kudamono
         end
       end
 
-      def initialize(on_draw, **options)
+      def initialize(on_draw, theme: nil, **options)
         super(**options)
         raise ArgumentError, "draw needs a block" unless on_draw
 
         @on_draw = on_draw
+        @theme = theme
       end
 
       private
@@ -62,7 +64,7 @@ module Kudamono
         return unless canvas.shows?(rect)
 
         super
-        @on_draw.call(Area.new(canvas, rect, style))
+        @on_draw.call(Area.new(canvas, rect, style, @theme))
       end
     end
   end

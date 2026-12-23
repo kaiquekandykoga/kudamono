@@ -6,34 +6,37 @@ module Kudamono
   # Every layout takes `name:`, which makes it focusable, and `keys:`, a hash from keys
   # to blocks that work while the focus is on it or inside it.
   module DSL
-    def label(content, **options) = kudamono.add(Widgets::Label.new(content, **options))
+    def label(content, **options)
+      kudamono.add(Widgets::Label.new(kudamono.themed_spans(content), **kudamono.themed(options)))
+    end
 
     # With `count:`, the block is called with an index, once for each child that can
     # be in sight, and adds that one child.
     def vertical(count: nil, name: nil, keys: nil, **options, &block)
-      list = Widgets::Vertical.new(**options)
+      list = Widgets::Vertical.new(**kudamono.themed(options))
       return kudamono.nest(self, list, name: name, keys: keys, &block) if count.nil?
 
       kudamono.repeat(self, list, count, name: name, keys: keys, &block)
     end
 
     def horizontal(name: nil, keys: nil, **options, &block)
-      kudamono.nest(self, Widgets::Horizontal.new(**options), name: name, keys: keys, &block)
+      kudamono.nest(self, Widgets::Horizontal.new(**kudamono.themed(options)), name: name, keys: keys, &block)
     end
 
     def grid(name: nil, keys: nil, **options, &block)
-      kudamono.nest(self, Widgets::Grid.new(**options), name: name, keys: keys, &block)
+      kudamono.nest(self, Widgets::Grid.new(**kudamono.themed(options)), name: name, keys: keys, &block)
     end
 
     def overlay(name: nil, keys: nil, **options, &block)
-      kudamono.nest(self, Widgets::Overlay.new(**options), name: name, keys: keys, &block)
+      kudamono.nest(self, Widgets::Overlay.new(**kudamono.themed(options)), name: name, keys: keys, &block)
     end
 
     # Cells of the app's own: the block writes them on the area it is given, when the
     # widget is painted.
     def draw(**options, &block)
+      Widgets::Node.refuse(options.keys & %i[theme])
       on_draw = block && ->(area) { kudamono.run_block(self, block, area) }
-      kudamono.add(Widgets::Drawing.new(on_draw, **options))
+      kudamono.add(Widgets::Drawing.new(on_draw, theme: kudamono.theme, **kudamono.themed(options)))
     end
 
     # The block runs on Enter or Space. Without a name the button is told apart by
@@ -45,7 +48,7 @@ module Kudamono
       site = [block&.source_location, from.path, from.lineno]
       key = name ? kudamono.key_for(name) : kudamono.anonymous_key(site)
       on_press = block && -> { kudamono.run_block(self, block) }
-      kudamono.add(Widgets::Button.new(label, key: key, on_press: on_press, **options))
+      kudamono.add(Widgets::Button.new(label, key: key, on_press: on_press, **kudamono.themed(options)))
     end
 
     # The block runs on Enter with the value. A multiline one takes several lines.
@@ -56,7 +59,7 @@ module Kudamono
       widget = multiline ? Widgets::MultilineInput : Widgets::Input
       # `in` is a keyword, so it can't be a parameter; nor is `in: nil` the same as none.
       binding = kudamono.binding_for(self, key, block, options.slice(:in, :name))
-      kudamono.add(widget.new(binding.delete(:key), **binding, **options.except(:in, :name)))
+      kudamono.add(widget.new(binding.delete(:key), **binding, **kudamono.themed(options.except(:in, :name))))
     end
   end
 end

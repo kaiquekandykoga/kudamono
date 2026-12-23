@@ -6,6 +6,7 @@ require_relative "field"
 require_relative "help"
 require_relative "keys"
 require_relative "state"
+require_relative "theme"
 
 module Kudamono
   # Everything an app instance has to remember. Kept in one object so that
@@ -40,8 +41,8 @@ module Kudamono
 
     # What one app class declares, in one object so that the class's own instance
     # variables can't clash with it.
-    Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :helps, :watchers, :timers) do
-      def self.blank = new(nil, nil, nil, {}, {}, {}, {}, [])
+    Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :helps, :watchers, :timers, :themes) do
+      def self.blank = new(nil, nil, nil, {}, {}, {}, {}, [], {})
     end
 
     # Keys that the terminal sends as the same byte as another one.
@@ -147,7 +148,10 @@ module Kudamono
     # What `help` says until the next view is built.
     attr_writer :help
 
-    def initialize(defaults)
+    def initialize(defaults, themes = {})
+      @themes = themes
+      @background = :dark
+      @theme = nil
       @state = State.new(defaults)
       @focus = nil
       @hover = Set[]
@@ -249,6 +253,13 @@ module Kudamono
       @clock = clock
       @delays.each { |delay| delay.start(clock.call) }
     end
+
+    # nil for an app without one, which then pays nothing for it.
+    def theme = (@theme ||= Theme.new(@themes, @background) unless @themes.empty?)
+
+    def themed(options) = theme ? theme.resolve(options) : options
+
+    def themed_spans(content) = theme ? theme.spans(content) : content
 
     def suspend(&block) = @suspender ? @suspender.call(&block) : yield
 
