@@ -9,6 +9,10 @@ require_relative "../../examples/output"
 require_relative "../../examples/search"
 require_relative "../../examples/picker"
 require_relative "../../examples/files"
+require_relative "../../examples/chart"
+require_relative "../../examples/chat"
+require_relative "../../examples/table"
+require_relative "../../examples/steps"
 require "stringio"
 require "tmpdir"
 require "rbconfig"
@@ -749,5 +753,174 @@ class ExamplesTest < AppTestCase
     below = rows(screen).drop(3).reject(&:empty?)
     assert_equal 1, below.size
     assert_match(/\A\[ - \] \[ \+ \] q to/, below.first)
+  end
+end
+
+class NewExamplesTest < AppTestCase
+  test "chart fills its pane with bars and has a sparkline below" do
+    screen = start(Chart, width: 40, height: 12)
+    rows = screen.to_s.split("\n")
+    assert_include rows.first, "Load"
+    assert_match(/\A│[▁▂▃▄▅▆▇█ ]{38}│\z/, rows[-4])
+    assert_match(/█{1}/, rows[-4])
+    assert_match(/\Anow +\d+% +[▁▂▃▄▅▆▇█]{31}\z/, rows[-2])
+    assert_equal "space: pause or go on  q: quit", rows.last
+    screen.resize(60, 20)
+    assert_match(/\A│.{58}│\z/, screen.to_s.split("\n")[-4])
+  end
+
+  test "chart moves with its timer until space pauses it" do
+    screen = start(Chart, width: 40, height: 12)
+    first = screen.to_s
+    screen.advance(2)
+    assert_equal 10, screen.state.tick - 100
+    assert_not_equal first, screen.to_s
+    screen.press(" ")
+    paused = screen.to_s
+    assert_include paused, "paused"
+    screen.advance(2)
+    assert_equal paused, screen.to_s
+    screen.press(" ")
+    screen.advance(1)
+    assert_equal 115, screen.state.tick
+    screen.press("q")
+    assert_false screen.running?
+  end
+
+  def chatting
+    screen = start(Chat, width: 50, height: 16)
+    yield screen
+  end
+
+  test "chat sends what is typed, shows that Mika is typing, and then the answer" do
+    chatting do |screen|
+      assert screen.app.focused?(:draft)
+      screen.type("I write a parser")
+      screen.press(:enter)
+      assert_equal "", screen.state.draft
+      assert_include screen.to_s, "You  I write a parser"
+      assert screen.style_at("You ").bold
+      assert_include screen.to_s, "Mika is typing…"
+      screen.advance(2)
+      assert_not_include screen.to_s, "typing"
+      assert_equal %w[Mika You Mika], screen.state.messages.map(&:first)
+    end
+  end
+
+  test "chat ignores a blank message and answers a question in its own way" do
+    chatting do |screen|
+      screen.press(:enter)
+      assert_equal 1, screen.state.messages.size
+      screen.type("why?")
+      screen.press(:enter)
+      screen.advance(2)
+      assert_include screen.state.messages.last.last, "Good question"
+    end
+  end
+
+  test "chat follows the newest message and page up goes back" do
+    chatting do |screen|
+      8.times do |n|
+        screen.type("message #{n}")
+        screen.press(:enter)
+        screen.advance(2)
+      end
+      assert_include screen.to_s, "message 7"
+      assert_not_include screen.to_s, "Hi!"
+      screen.press(*[:page_up] * 6)
+      assert_include screen.to_s, "Hi!"
+      screen.press(:esc)
+      assert_false screen.running?
+    end
+  end
+
+  def stock = start(Table, width: 60, height: 14)
+
+  def names(screen) = screen.state.items.map(&:name)
+
+  test "table edits its records and the total follows" do
+    screen = stock
+    assert_equal %w[Coffee Tea Sugar], names(screen)
+    assert_include screen.to_s, "3 items · total 41.50"
+    screen.type(" beans")
+    assert_equal "Coffee beans", screen.state.items.first.name
+    screen.press(:tab, :backspace)
+    screen.type("4")
+    assert_equal "4", screen.state.items.first.amount
+    assert_include screen.to_s, "total 71.50"
+    screen.press(:ctrl_underscore, :ctrl_underscore)
+    assert_equal "2", screen.state.items.first.amount
+    assert_include screen.to_s, "ctrl+_: undo"
+  end
+
+  test "table sorts by each column in turn and the focus stays with its record" do
+    screen = stock
+    screen.press(:ctrl_o)
+    assert_equal %w[Coffee Sugar Tea], names(screen)
+    screen.press(:ctrl_o)
+    assert_equal %w[Coffee Tea Sugar], names(screen)
+    assert_include screen.to_s, "sorted by amount"
+    screen.press(:ctrl_o)
+    assert_equal %w[Sugar Tea Coffee], names(screen)
+    screen.type("!")
+    assert_equal "Coffee!", screen.state.items.last.name
+  end
+
+  test "table adds a row, ready to be typed in, and deletes the one with the focus" do
+    screen = stock
+    screen.press(:ctrl_n)
+    screen.type("Milk")
+    assert_equal %w[Coffee Tea Sugar Milk], names(screen)
+    screen.press(:shift_tab, :shift_tab, :shift_tab, :ctrl_d)
+    assert_equal %w[Coffee Tea Milk], names(screen)
+    screen.type("?")
+    assert_equal "Milk?", screen.state.items.last.name
+    screen.press(:ctrl_d, :ctrl_d, :ctrl_d, :ctrl_d)
+    assert_equal [], screen.state.items
+    assert_include screen.to_s, "0 items · total 0.00"
+    screen.press(:esc)
+    assert_false screen.running?
+  end
+
+  def stepping
+    screen = Kudamono::Testing.start(Steps, width: 40, height: 10, inline: true)
+    yield screen
+  ensure
+    screen&.app&.stop
+  end
+
+  test "steps says each step as it finishes, and quits after the last" do
+    stepping do |screen|
+      done = []
+      screen.app.work([["Fetch", 1], ["Build", 2]]) { |seconds| done << seconds }.join
+      screen.deliver
+      assert_equal [1, 2], done
+      assert_match(/\A✓ Fetch \d+\.\ds\n✓ Build \d+\.\ds\z/, screen.said)
+      assert_false screen.running?
+    end
+  end
+
+  test "steps shows a spinner and its progress while it works" do
+    stepping do |screen|
+      release = Thread::Queue.new
+      screen.app.work([["Fetch", 1], ["Build", 2]]) { release.pop }
+      release << true
+      sleep 0.01 until screen.app.kudamono.posts.size >= 3
+      screen.deliver
+      assert_match(/\A⠋ Build\n█+░+ 1\/2\z/, screen.to_s)
+      screen.advance(0.1)
+      assert_include screen.to_s, "⠙ Build"
+      screen.press("q")
+      assert_false screen.running?
+      assert_include screen.said, "stopped"
+    end
+  end
+
+  test "steps stops its thread" do
+    stepping do |screen|
+      thread = screen.app.work([["Fetch", 1]]) { sleep }
+      screen.app.stop
+      assert_false thread.alive?
+    end
   end
 end
