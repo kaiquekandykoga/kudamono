@@ -13,6 +13,7 @@ module Kudamono
     class Screen
       def initialize(app_class, width, height, inline)
         @now = 0.0
+        @said = []
         @runtime = Runtime.new(app_class.new, clock: -> { @now }, inline: inline, mouse: true)
         resize(width, height)
       end
@@ -87,6 +88,8 @@ module Kudamono
       def running? = @runtime.running?
       # The text the app copied last, or nil.
       def copied = app.kudamono.copied
+      # The text of all that has been said so far.
+      def said = @said.join("\n")
 
       private
 
@@ -132,6 +135,7 @@ module Kudamono
       end
 
       def render
+        @runtime.take_said.each { |canvas| @said.concat(canvas.text_rows) }
         @canvas = @runtime.canvas
       end
     end

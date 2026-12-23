@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "app_helper"
+require "screen_emulator"
 
 class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
@@ -1208,5 +1209,94 @@ class RuntimeTest < AppTestCase
     terminal = FakeTerminal.new([1, "b"], [0, nil])
     app.run(terminal: terminal, clock: -> { terminal.now })
     assert_equal [:second], app.state.log
+  end
+end
+
+class RuntimeSayTest < AppTestCase
+  def inline_app(&extra)
+    app = Kudamono.app do
+      on("s") { say "one", fg: :red }
+      on("q") do
+        say "bye"
+        quit
+      end
+      view { label "live" }
+    end
+    app.class_eval(&extra) if extra
+    app.new
+  end
+
+  # What the screen is left with, as Terminal would erase the region on leaving.
+  def run_inline(app, *steps)
+    terminal = RuntimeTest::FakeTerminal.new(*steps)
+    app.run(terminal: terminal, clock: -> { terminal.now }, inline: true)
+    [terminal, ScreenEmulator.new(10, 6).feed(terminal.output.grep(String).join)]
+  end
+
+  test "what is said goes above the region, before the quit that follows too" do
+    terminal, shown = run_inline(inline_app, [0, "s"], [0, "s"], [0, "q"])
+    assert_equal %w[one one bye], shown.history
+    assert_include terminal.output.join, "\e[0;31mone\e[0m\r\n"
+  end
+
+  test "colours are what the terminal shows" do
+    terminal = RuntimeTest::FakeTerminal.new([0, "sq"])
+    terminal.colours = :none
+    inline_app.run(terminal: terminal, inline: true)
+    assert_not_include terminal.output.join, "31m"
+  end
+
+  test "said before the run is printed with the first paint, also when quit at once" do
+    app = inline_app
+    app.say "early"
+    assert_equal ["early", "live"], run_inline(app)[1].history
+
+    app = inline_app
+    app.say "early"
+    app.quit
+    assert_equal ["early"], run_inline(app)[1].history
+  end
+
+  test "said during suspend waits for the next paint" do
+    app = inline_app do
+      on("v") do
+        suspend { say "given" }
+      end
+    end
+    terminal, shown = run_inline(app, [0, "v"], [0, "q"])
+    taken = terminal.output.index(:taken)
+    assert_not_include terminal.output[0...taken].grep(String).join, "given"
+    assert_equal %w[given bye], shown.history
+  end
+
+  test "said before quit after a suspend starts on a fresh row" do
+    app = inline_app do
+      on("v") do
+        suspend { nil }
+        say "done"
+        quit
+      end
+    end
+    terminal, = run_inline(app, [0, "v"])
+    assert_include terminal.output.grep(String).last, "#{" " * 10}\r\e[J"
+  end
+
+  test "an app that isn't inline says so when it starts, without opening the terminal" do
+    app = inline_app
+    app.say "early"
+    terminal = RuntimeTest::FakeTerminal.new
+    assert_raise_message("say needs an inline app: run(inline: true)") { app.run(terminal: terminal) }
+    assert_nil terminal.state
+  end
+
+  test "an app run from inside another keeps what it says to itself" do
+    inner = inline_app
+    outer = inline_app do
+      on("e") do
+        say "outer"
+        inner.run(terminal: RuntimeTest::FakeTerminal.new([0, "q"]), inline: true)
+      end
+    end
+    assert_equal %w[outer bye], run_inline(outer, [0, "e"], [0, "q"])[1].history
   end
 end

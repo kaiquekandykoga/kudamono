@@ -356,6 +356,31 @@ class IntegrationTest < Test::Unit::TestCase
     end
   end
 
+  test "what an inline app says stays above it and after it has quit" do
+    app = <<~'RUBY'
+      Kudamono.run(inline: true) do
+        state n: 0
+        on("s") { say "said#{state.n += 1}", fg: :green }
+        on("q") do
+          say "done"
+          quit
+        end
+        view { label "n=#{state.n}" }
+      end
+      puts "after"
+    RUBY
+    session("sh", "-c", "echo before; #{ruby(app)}") do |writer|
+      await_screen("before", "n=0")
+      writer.write("s")
+      await_screen("before", "said1", "n=1")
+      writer.write("q")
+      expect(/status=0/)
+      nil while receive(1)
+      screen = ScreenEmulator.new(40, 10).feed(@everything.split("status=0").first)
+      assert_equal %w[before said1 done after], screen.history
+    end
+  end
+
   def assert_restored_modes
     assert_match(/(?<![-\w])icanon\b/, @everything)
     assert_match(/(?<![-\w])echo\b/, @everything)

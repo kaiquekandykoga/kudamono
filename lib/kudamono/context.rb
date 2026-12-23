@@ -35,6 +35,8 @@ module Kudamono
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
+    NEEDS_INLINE = "say needs an inline app: run(inline: true)"
+
     # What one app class declares, in one object so that the class's own instance
     # variables can't clash with it.
     Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :helps, :watchers, :timers) do
@@ -154,7 +156,11 @@ module Kudamono
       @posts = Queue.new
       @wake = nil
       @delays = []
-      @clock = nil
+      # What `say` has built, waiting to be painted.
+      @said = []
+      # Both nil outside of a run.
+      @clock = @inline = nil
+      @aside = false
       @suspender = nil
       @help = [].freeze
       @help_asked = false
@@ -216,8 +222,26 @@ module Kudamono
       delay
     end
 
+    # Builds what the block adds apart from the view, to be printed.
+    def say(&block)
+      raise Error, "say can't be used inside view" if building?
+      # Nothing would print it after the end.
+      return if @quit || @over
+      raise Error, NEEDS_INLINE if @inline == false
+
+      root = Widgets::Vertical.new
+      aside(root, &block)
+      @said << root
+      nil
+    end
+
+    def take_said = @said.shift(@said.size)
+
     # Delays asked for before the run count from here.
-    def start_clock(clock)
+    def begin_run(clock, inline)
+      raise Error, NEEDS_INLINE unless inline || @said.empty?
+
+      @inline = inline
       @clock = clock
       @delays.each { |delay| delay.start(clock.call) }
     end
@@ -239,8 +263,9 @@ module Kudamono
 
     def finish_run
       @over = true
-      @clock = nil
+      @clock = @inline = nil
       @delays.clear
+      @said.clear
     end
 
     # Undoes the quit that ended an earlier run; one made before the first run holds.
@@ -347,7 +372,8 @@ module Kudamono
       end
 
       nest(app, list, name: name, keys: keys) do
-        list.window(count, screen.height).each { |index| add_row(app, list, index, block) } if block
+        # What is printed has no screen to fit.
+        list.window(count, @aside ? count : screen.height).each { |index| add_row(app, list, index, block) } if block
       end
     end
 
@@ -369,6 +395,20 @@ module Kudamono
 
     # Only a build has containers to add to.
     def building? = !@containers.empty?
+
+    # Collects the widgets the block adds, leaving what is remembered about the
+    # view's own alone: these are drawn once and never focused.
+    def aside(root)
+      kept = [@used, @placed, @positions, @memory, @occurrences]
+      @used, @placed, @positions, @memory, @occurrences = Set.new, Set.new, {}, {}, Hash.new(0)
+      @containers = [root]
+      @aside = true
+      yield
+    ensure
+      @containers = []
+      @aside = false
+      @used, @placed, @positions, @memory, @occurrences = kept
+    end
 
     # Of lists with the same name, only the first has one.
     def position_of(key)

@@ -416,3 +416,116 @@ class TestingTest < AppTestCase
     assert_equal [], ui.state.got
   end
 end
+
+class TestingSaidTest < AppTestCase
+  def builder(&extra)
+    app = Kudamono.app do
+      state n: 0, name: "typed"
+      on("s") { say "n is #{state.n += 1}" }
+      on("q") do
+        say "bye"
+        quit
+      end
+      view { label "n=#{state.n}" }
+    end
+    app.class_eval(&extra) if extra
+    app
+  end
+
+  def inline(app = builder, width: 12) = Kudamono::Testing.start(app, width: width, height: 3, inline: true)
+
+  test "said is all that has been said, in order, with the state of then" do
+    ui = inline
+    assert_equal "", ui.said
+    ui.press("s", "s")
+    assert_equal "n is 1\nn is 2", ui.said
+    assert_equal "n=2", ui.to_s
+  end
+
+  test "it takes what label takes, and is drawn at the width and natural height" do
+    ui = inline(width: 6)
+    ui.app.say "one two three four", align: :right, fg: :green
+    ui.app.say ""
+    ui.app.say "x\ny"
+    assert_equal "   one\n   two\n three\n  four\n\nx\ny", ui.deliver.said
+  end
+
+  test "with a block it takes view words" do
+    app = builder do
+      on("b") do
+        say do
+          horizontal(gap: 1) { label "v"; label "file" }
+          input :name
+          button("Go", name: :go) { nil }
+        end
+      end
+      on("m", &:summary)
+      define_method(:summary) { say { vertical(count: 5) { |i| label "row #{i}" } } }
+    end
+    ui = inline(app)
+    ui.press("b")
+    assert_equal "v file\ntyped\n[    Go    ]", ui.said
+    assert_equal (0..4).map { |i| "row #{i}" }.join("\n"), inline(app).press("m").said
+  end
+
+  test "what is said leaves the view's inputs, focus and lists alone" do
+    app = builder do
+      on(:ctrl_t) { say { input :name; vertical(name: :list, scroll_to: 0) { label "l" } } }
+      view do
+        input :name
+        button("B") { nil }
+      end
+    end
+    ui = inline(app, width: 20)
+    ui.press(:home, :ctrl_t, "X")
+    assert_equal "Xtyped", ui.state.name
+    assert_true ui.app.focused?(:name)
+    ui.press(:tab, :ctrl_t, :tab)
+    assert_true ui.app.focused?(:name)
+  end
+
+  test "a text or a block, not both and not neither" do
+    app = inline.app
+    assert_raise(ArgumentError) { app.say }
+    assert_raise(ArgumentError) { app.say("a") { label "b" } }
+    assert_raise(ArgumentError) { app.say(fg: :red) }
+    assert_raise(ArgumentError) { app.say(fg: :red) { label "b" } }
+  end
+
+  test "it can't be used inside view" do
+    app = builder { view { say "x" } }
+    assert_raise_message("say can't be used inside view") { inline(app) }
+  end
+
+  test "what is said before quit counts, and nothing after it" do
+    ui = inline
+    ui.press("q")
+    ui.app.say "late"
+    assert_equal "bye", ui.deliver.said
+  end
+
+  test "said before the run is queued until it" do
+    app = builder do
+      define_method(:initialize) do
+        super()
+        say "early"
+      end
+    end
+    assert_equal "early", inline(app).said
+    assert_raise_message("say needs an inline app: run(inline: true)") { start(app) }
+  end
+
+  test "an app that isn't inline has nothing above it" do
+    ui = start(builder)
+    assert_raise_message("say needs an inline app: run(inline: true)") { ui.press("s") }
+  end
+
+  test "say uses the DSL's label, whatever the app calls its own" do
+    app = builder do
+      define_method(:label) { |content, **options| Kudamono::DSL.instance_method(:label).bind_call(self, "my #{content}", **options) }
+    end
+    ui = inline(app)
+    ui.app.say "x"
+    assert_equal "x", ui.deliver.said
+  end
+end

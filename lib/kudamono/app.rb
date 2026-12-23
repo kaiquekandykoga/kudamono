@@ -120,6 +120,20 @@ module Kudamono
       kudamono.post(block)
     end
 
+    # Prints above an inline app, for good. Takes what `label` does, or with a block
+    # any view words.
+    def say(*content, **options, &block)
+      unless block ? content.empty? && options.empty? : content.size == 1
+        raise ArgumentError, "say takes either a text, with the options of label, or a block"
+      end
+
+      kudamono.say do
+        next kudamono.run_block(self, block) if block
+
+        DSL.instance_method(:label).bind_call(self, content.first, **options)
+      end
+    end
+
     # Runs the block once on the app's own thread, that many seconds from now, then
     # draws again. `cancel` on what it returns drops it.
     def after(seconds, &block) = kudamono.after(seconds, block)

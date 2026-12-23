@@ -46,7 +46,7 @@ module Kudamono
       @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
       @clock = clock
-      @context.start_clock(clock)
+      @context.begin_run(clock, inline?)
       @states = app.class.kudamono(:defaults)
       @timers = app.class.kudamono(:timers).map do |t|
         Schedule.new(t.interval, t.block, t.condition, (clock.call + t.interval unless t.condition))
@@ -136,6 +136,16 @@ module Kudamono
     def canvas(marking: false)
       area = Rect.new(0, 0, @screen.width, canvas_height)
       Canvas.new(area.width, area.height, marking: marking).tap { |canvas| @root.render(canvas, area) }
+    end
+
+    # What has been said since the last call, each drawn as high as it is.
+    def take_said
+      @context.take_said.map do |root|
+        height = root.natural_height(@screen.width)
+        height = @screen.height unless height.finite?
+        area = Rect.new(0, 0, @screen.width, height)
+        Canvas.new(area.width, area.height).tap { |canvas| root.render(canvas, area) }
+      end
     end
 
     def inline? = @modes.key?(:inline)
@@ -276,7 +286,7 @@ module Kudamono
     def paint(terminal)
       # Also when the app has just quit.
       send_copy(terminal)
-      return unless running?
+      return print_said(terminal) unless running?
 
       if @context.redraw
         take_back(terminal) if @painter.painted?
@@ -284,10 +294,19 @@ module Kudamono
       end
       # The mode goes with a paint of everything, as the screen may then be anything,
       # even out of the mode: a program run from a block leaves it on exit.
-      output = @painter.paint(canvas, @screen, terminal.mode)
+      output = @painter.paint(canvas, @screen, terminal.mode, said_rows(terminal))
       terminal.write(output) unless output.empty?
       @context.redraw = false
     end
+
+    # What was said just before the app quit, which has no region any more.
+    def print_said(terminal)
+      @painter.forget if @context.redraw
+      output = @painter.print_above(said_rows(terminal), @screen)
+      terminal.write(output) unless output.empty?
+    end
+
+    def said_rows(terminal) = take_said.flat_map { |canvas| canvas.printed(colours: terminal.colours) }
 
     # The screen may be anything after the block, so all of it is painted again.
     def suspend(&block)

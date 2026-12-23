@@ -28,13 +28,18 @@ module Kudamono
     end
 
     # Nothing if nothing changed. `mode` goes before the first paint, also the
-    # first after `forget`.
-    def paint(canvas, screen, mode)
-      body = @inline ? inline(canvas, screen) : canvas.diff(previous(canvas, screen), colours: @colours)
+    # first after `forget`. Inline, the rows `said` are printed above the region.
+    def paint(canvas, screen, mode, said = [])
+      body = @inline ? inline(canvas, screen, said) : canvas.diff(previous(canvas, screen), colours: @colours)
       prefix = mode unless @last
       @last = canvas
       @screen = screen
-      body.empty? ? body : "#{prefix}#{BEGIN_SYNC}#{body}#{END_SYNC}"
+      body.empty? ? body : "#{prefix}#{synchronized(body)}"
+    end
+
+    # For an inline app that has quit: the rows `said`, in place of the region.
+    def print_above(said, screen)
+      said.empty? ? "" : synchronized("#{to_region(screen)}#{lines(said)}")
     end
 
     private
@@ -45,13 +50,21 @@ module Kudamono
     end
 
     # The region starts at the cursor's row, which is all that is known of where it is.
-    def inline(canvas, screen)
-      shown = previous(canvas, screen)
+    def inline(canvas, screen, said)
+      shown = previous(canvas, screen) if said.empty?
       cells = canvas.diff(shown, colours: @colours, relative: true)
       return cells.empty? ? cells : "#{NO_WRAP}#{cells}#{WRAP}" if shown
 
-      "\e[0m#{fresh_row(screen) unless @last}\r\e[J#{room(canvas.height)}#{NO_WRAP}#{cells}#{WRAP}"
+      "#{to_region(screen)}#{lines(said)}#{room(canvas.height)}#{NO_WRAP}#{cells}#{WRAP}"
     end
+
+    def synchronized(body) = "#{BEGIN_SYNC}#{body}#{END_SYNC}"
+
+    # Goes to where the region starts and erases from there down.
+    def to_region(screen) = "\e[0m#{fresh_row(screen) unless @last}\r\e[J"
+
+    # A line feed after each, as only that scrolls at the bottom of the screen.
+    def lines(rows) = rows.empty? ? "" : "#{NO_WRAP}#{rows.map { |row| "#{row}\r\n" }.join}#{WRAP}"
 
     # Leaves unfinished text above the region, without asking where the cursor is:
     # a screenful of spaces wraps to the next row from any column but the first.
