@@ -189,6 +189,8 @@ module Kudamono
       # breaks a bound are set to it and the others share again, as in CSS flexbox:
       # only the side that is off by more at a time, as that can mend the other one.
       def flex(parts, sizes, weights, total, own)
+        return distribute(sizes, weights, total) unless parts.any?(&:bounded?)
+
         open = weights.each_index.select { |index| weights[index].positive? }
         until open.empty?
           shares = distribute(sizes, weights.each_with_index.map { |weight, i| open.include?(i) ? weight : 0 }, total)
@@ -222,8 +224,11 @@ module Kudamono
       def shared_size(naturals, own)
         parts = placed(own)
         weights = exact(parts.map { |child| weight(child, own) })
+        total = naturals.sum
+        return total unless weights.any?(&:positive?)
+
         growing, rigid = parts.zip(naturals, weights).partition { |_, _, weight| weight.positive? }
-        [rigid.sum { |_, natural, _| natural } + grown_size(growing, own), naturals.sum].max
+        [rigid.sum { |_, natural, _| natural } + grown_size(growing, own), total].max
       end
 
       # What the growing children take together when each has room for its content.

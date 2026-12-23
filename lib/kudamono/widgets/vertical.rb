@@ -70,17 +70,18 @@ module Kudamono
       # so that it can scroll or close its border itself.
       def heights_within(rect)
         heights = share(rect.height, :height) { |child| height_of(child, rect.width) }
-        return limit(heights, rect.height, @gap, fixed_heights, min_heights) unless @scroll_to
+        return limit_heights(heights, rect.height) unless @scroll_to
 
         # An endless height, the child's own or from inside it, means the visible area.
         heights.map { |height| height.finite? ? height : rect.height }
       end
 
-      # The heights to keep room for. Children that were not built can't be, and a
-      # list too long for its area keeps room for none, so neither does part of one.
-      def fixed_heights = @partial ? [] : placed(:height).map(&:height)
-
-      def min_heights = @partial ? [] : placed(:height).map(&:min_height)
+      # Room is kept for fixed and minimum heights. Children that were not built can't
+      # have it, and a list too long for its area keeps none, so neither does part of one.
+      def limit_heights(heights, total)
+        parts = @partial ? [] : placed(:height)
+        limit(heights, total, @gap, parts.map(&:height), parts.map(&:min_height))
+      end
 
       # How far to move the children up to show the one asked for, from its start
       # if it is taller than the area.

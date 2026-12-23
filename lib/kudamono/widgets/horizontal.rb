@@ -28,7 +28,8 @@ module Kudamono
 
       def widths(total)
         sizes = share(total, :width) { |child| width_of(child, total) }
-        limit(sizes, total, @gap, placed(:width).map(&:width), placed(:width).map(&:min_width))
+        parts = placed(:width)
+        limit(sizes, total, @gap, parts.map(&:width), parts.map(&:min_width))
       end
 
       def draw_children(canvas, rect)

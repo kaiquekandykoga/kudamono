@@ -7,7 +7,9 @@ module Kudamono
   # to blocks that work while the focus is on it or inside it.
   module DSL
     def label(content, **options)
-      kudamono.add(Widgets::Label.new(kudamono.themed_spans(content), **kudamono.themed(options)))
+      # Asked for once, as a view can have hundreds of labels.
+      context = kudamono
+      context.add(Widgets::Label.new(context.themed_spans(content), **context.themed(options)))
     end
 
     # With `count:`, the block is called with an index, once for each child that can
