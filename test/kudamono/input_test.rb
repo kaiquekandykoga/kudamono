@@ -970,3 +970,93 @@ class InputSelectionDrawingTest < WidgetTestCase
     assert_equal "{a}bcdef", shown
   end
 end
+
+# The mouse, from a press to the drag after it, through a whole app.
+class InputDragTest < AppTestCase
+  test "hovered? knows an input by its name:" do
+    ui = start do
+      state text: "abc"
+      view do
+        input :text, name: :search
+        label "over" if hovered?(:search)
+      end
+    end
+    assert_not_include ui.to_s, "over"
+    assert_include ui.hover("abc").to_s, "over"
+  end
+
+  # Drags and copies, then drags the same again and types over it.
+  def select(ui, from, to)
+    ui.drag(from, to).press(:ctrl_c)
+    copied = ui.copied
+    ui.drag(from, to).type("_")
+    copied
+  end
+
+  test "drag selects in an input, which copies and is typed over" do
+    ui = start { state text: "abcdef"; view { input :text } }
+    assert_equal ["bcd", "a_ef"], [select(ui, "b", "e"), ui.state.text]
+  end
+
+  test "drag selects leftwards and beyond the input" do
+    ui = start(width: 12) { state text: "abcdef"; view { input :text, width: 8 } }
+    ui.drag("e", "b").press(:ctrl_c)
+    assert_equal "bcd", ui.copied
+    ui.drag("c", [50, 4]).press(:ctrl_c)
+    assert_equal "cdef", ui.copied
+    ui.drag("c", [-3, -1]).press(:ctrl_c)
+    assert_equal "ab", ui.copied
+  end
+
+  test "an input without focus gets it by the press, and the drag selects there" do
+    ui = start { state first: "", text: "abcdef"; view { input :first; input :text } }
+    assert_equal ["bcd", "a_ef", ""], [select(ui, "b", "e"), ui.state.text, ui.state.first]
+  end
+
+  test "drag selects rows in a multiline input" do
+    ui = start(width: 10, height: 4) do
+      state text: "abc\ndef"
+      view { label "-"; input :text, multiline: true }
+    end
+    assert_equal ["bc\nd", "a_ef"], [select(ui, "b", "e"), ui.state.text]
+  end
+
+  test "drag selects in an input bound with in:" do
+    todo = { title: "abcdef" }
+    ui = start { view { label "-"; input :title, in: todo } }
+    assert_equal ["bcd", "a_ef"], [select(ui, "b", "e"), todo[:title]]
+  end
+
+  test "a drag in a scrolled input goes by what is shown" do
+    ui = start(width: 6, height: 1) { state text: "abcdefghij"; view { input :text } }
+    ui.press(:left)
+    assert_equal "efghij", ui.to_s
+    # The view holds still, or "j" would have gone once "g" was pressed.
+    ui.drag("g", "j").press(:ctrl_c)
+    assert_equal "ghi", ui.copied
+    ui.drag("g", "e").press(:ctrl_c)
+    assert_equal "ef", ui.copied
+  end
+
+  test "drag selects in a dialog of an overlay" do
+    ui = start(width: 30, height: 7) do
+      state under: "zzzzzzzzzzzzzzzzzzzz", text: "abcdef"
+      view do
+        overlay do
+          input :under
+          vertical(width: 10, height: 1) { input :text }
+        end
+      end
+    end
+    assert_equal ["bcd", "a_ef"], [select(ui, "b", "e"), ui.state.text]
+  end
+
+  test "a drag goes to the input before a layout around it that takes drags" do
+    ui = start do
+      state text: "abcdef", dragged: 0
+      view { vertical(keys: { drag: ->(_) { state.dragged += 1 } }) { input :text } }
+    end
+    ui.drag("b", "e").press(:ctrl_c)
+    assert_equal ["bcd", 0], [ui.copied, ui.state.dragged]
+  end
+end

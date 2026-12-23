@@ -23,6 +23,10 @@ module Kudamono
       # The next edit starts a step, as after a cursor move.
       def interrupt = @memory.delete(:run)
 
+      def back? = !!@memory[:undo]&.any?
+
+      def forward? = !!@memory[:redo]&.any?
+
       # The step before, keeping `now` to go forward to; nil if there is none.
       def back(now) = travel(:undo, :redo, now)
 

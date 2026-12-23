@@ -19,7 +19,7 @@ module Kudamono
       # :ctrl_y to undo and redo, :ctrl_c and :ctrl_x to copy and cut.
       DELETES = %i[backspace delete ctrl_u ctrl_w alt_backspace ctrl_backspace].freeze
       # The ones that are always of use, for `takes?`.
-      EDITING = [:paste, *MOVES, *SELECTS.keys, *DELETES].freeze
+      EDITING = [:paste, *MOVES, *DELETES].freeze
 
       # `memory` outlives the widget, which is rebuilt after every event, for as long
       # as the input stays in the view.
@@ -40,7 +40,17 @@ module Kudamono
         move(cursor)
       end
 
-      def takes?(key) = key.is_a?(String) || EDITING.include?(key) || (key == :enter && !@on_enter.nil?)
+      # Whether `handle` would use the key as things are, writing nothing to find out.
+      def takes?(key)
+        case key
+        when String then true
+        when :enter then !@on_enter.nil?
+        when :ctrl_underscore then history.back?
+        when :ctrl_y then history.forward?
+        when :ctrl_c, :ctrl_x then copyable?
+        else SELECTS.key?(key) ? !@chars.empty? : EDITING.include?(key)
+        end
+      end
 
       def handle(key)
         take_over_changes
@@ -162,11 +172,13 @@ module Kudamono
 
       def delete(range, kind = nil) = edit(@chars.take(range.begin).join, @chars.drop(range.end).join, kind)
 
-      # False without a selection, so that Ctrl+C then quits. Masked text stays in.
-      def copy_out(cut:)
-        range = selected
-        return false unless range && @copy && !@mask
+      # Not without a selection, so that Ctrl+C then quits. Masked text stays in.
+      def copyable? = !!(selected && @copy && !@mask)
 
+      def copy_out(cut:)
+        return false unless copyable?
+
+        range = selected
         @copy.call(@chars[range].join)
         cut ? delete(range) : selection.clear
         true

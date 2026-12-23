@@ -11,7 +11,11 @@ module Kudamono
       ROWS = { up: -1, down: 1, shift_up: -1, shift_down: 1 }.freeze
 
       # Up and down count, though on the first and last rows they go on further.
-      def takes?(key) = ROWS.key?(key) || %i[enter alt_enter shift_enter].include?(key) || super
+      def takes?(key)
+        return !@chars.empty? if ROWS.key?(key)
+
+        %i[enter alt_enter shift_enter].include?(key) || super
+      end
 
       def handle(key)
         take_over_changes

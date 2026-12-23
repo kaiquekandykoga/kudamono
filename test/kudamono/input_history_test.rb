@@ -63,6 +63,14 @@ class InputHistoryTest < Test::Unit::TestCase
     assert_equal 150.downto(51).to_a, undone
   end
 
+  test "says whether there is a step to go back or forward to" do
+    assert_equal [false, false], [history.back?, history.forward?]
+    history.record(1)
+    assert_equal [true, false], [history.back?, history.forward?]
+    history.back(2)
+    assert_equal [false, true], [history.back?, history.forward?]
+  end
+
   test "clear forgets all" do
     history.record(1)
     history.record(2)

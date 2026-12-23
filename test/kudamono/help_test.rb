@@ -172,6 +172,36 @@ class HelpTest < AppTestCase
   end
 end
 
+class InputHelpTest < AppTestCase
+  test "help goes by the focus asked for by an input's name:" do
+    ui = start do
+      state a: "", b: ""
+      on(:f1) { focus(:second) }
+      view do
+        input :a
+        vertical(keys: { f2: -> {} }, help: { f2: "clear" }) { input :b, name: :second }
+      end
+    end
+    assert_equal [], ui.app.help
+    assert_equal [[[:f2], "clear"]], ui.press(:f1).app.help
+  end
+
+  test "help shows a binding on an input's key only while the input wouldn't take it" do
+    ui = start do
+      state text: ""
+      on(:ctrl_y, help: "yank") { nil }
+      on(:ctrl_c, help: "stop") { nil }
+      view { input :text }
+    end
+    both = [[[:ctrl_y], "yank"], [[:ctrl_c], "stop"]]
+    assert_equal both, ui.app.help
+    assert_equal both, ui.press("a", "b").app.help
+    assert_equal [[[:ctrl_c], "stop"]], ui.press(:ctrl_underscore).app.help
+    assert_equal both, ui.press(:ctrl_y).app.help
+    assert_equal [[[:ctrl_y], "yank"]], ui.press(:shift_left).app.help
+  end
+end
+
 # `takes?` must say of each key what `handle` does with it.
 class TakesTest < Test::Unit::TestCase
   SPECIAL = %i[up down left right home end page_up page_down insert delete] + (1..12).map { |n| :"f#{n}" }
@@ -185,7 +215,9 @@ class TakesTest < Test::Unit::TestCase
     KEYS.each do |key|
       widget = make.call
       pressed = key == :paste ? Kudamono::Keys::Paste.new("x") : key
-      assert_equal widget.handle(pressed), widget.takes?(key), key.inspect
+      # Asked first, as handling the key may use up what it was taken for.
+      takes = widget.takes?(key)
+      assert_equal widget.handle(pressed), takes, key.inspect
     end
   end
 
@@ -204,6 +236,33 @@ class TakesTest < Test::Unit::TestCase
         input(Kudamono::Widgets::MultilineInput, "ab\ncd\nef", on_enter: on_enter).tap { |i| i.handle(:up) }
       end
     end
+  end
+
+  # An input of each kind, after keys that leave it a selection, steps or neither.
+  test "an input with a selection, steps to undo or redo, a mask or no text" do
+    selected = %i[shift_left]
+    undone = ["x", "y", :left, "z", :ctrl_underscore]
+    [Kudamono::Widgets::Input, Kudamono::Widgets::MultilineInput].each do |kind|
+      [["ab cd", {}, []], ["ab cd", {}, selected], ["ab cd", { mask: true }, selected], ["ab cd", {}, ["x"]],
+       ["ab cd", {}, undone], ["", {}, []]].each do |value, options, keys|
+        # Up and down need a row to go to, so the cursor goes between two.
+        if kind == Kudamono::Widgets::MultilineInput && !value.empty?
+          value = "ab\n#{value}\nef"
+          keys = [:up, *keys]
+        end
+        assert_agrees do
+          input(kind, value, copy: ->(_) {}, **options).tap { |i| keys.each { |key| i.handle(key) } }
+        end
+      end
+    end
+  end
+
+  test "asking whether an input takes a key writes nothing" do
+    memory = {}
+    widget = Kudamono::Widgets::Input.new(:text, state: Kudamono::State.new(text: "ab"), memory: memory)
+    before = memory.dup
+    KEYS.each { |key| widget.takes?(key) }
+    assert_equal before, memory
   end
 
   test "a button" do
