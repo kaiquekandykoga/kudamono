@@ -651,6 +651,34 @@ class ExamplesTest < AppTestCase
     end
   end
 
+  test "files lists the keys that work, and resizes its panes by dragging between them" do
+    browsing do |screen|
+      screen.resize(120, 12)
+      assert_equal "tab: pane  enter: open  e: edit  y: copy  q: quit", rows(screen).last[/tab.*/]
+      screen.press(:tab)
+      assert_equal "tab: pane  e: edit  y: copy  q: quit", rows(screen).last[/tab.*/]
+      assert_equal 30, rows(screen).first.index("╮") + 1
+      screen.drag("⋮", [44, 5])
+      assert_equal 44, rows(screen).first.index("╮") + 1
+      screen.drag([10, 2], [20, 2])
+      assert_equal 44, rows(screen).first.index("╮") + 1
+      screen.drag("⋮", [0, 5])
+      assert_equal 10, rows(screen).first.index("╮") + 1
+    end
+  end
+
+  test "files cuts long names in the middle, and long lines at their end" do
+    browsing do |screen, dir|
+      name = "a-#{"very-" * 10}long.txt"
+      File.write(File.join(dir, name), "#{"word " * 30}\n")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, name)
+      assert_match(/│ a-very-[a-z-]*…[a-z-]*long\.txt│/, screen.to_s)
+      assert_match(/1 word [word ]*…│/, screen.to_s)
+    end
+  end
+
   LINE_BREAKS = ["\n", "\v", "\f", "\r", "\u0085", "\u2028", "\u2029"].freeze
 
   test "files gives a name with a line break one row in both panes" do

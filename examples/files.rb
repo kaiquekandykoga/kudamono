@@ -7,19 +7,19 @@ require "shellwords"
 Files = Kudamono.app do
   title "Files"
   # `kind` says what `lines` are: :text, :folder or :note.
-  state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0, status: nil
+  state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0, status: nil, split: nil
 
   on(change: %i[folder selected]) do
     state.line = 0
     state.status = nil
     show
   end
-  on("q", :esc) { quit }
-  on("e") { edit }
-  on("y") do
+  on("e", help: "edit") { edit }
+  on("y", help: "copy") do
     copy path
     state.status = "copied #{path}"
   end
+  on("q", :esc, help: "quit") { quit }
 
   def browse(folder, from: nil)
     state.folder = File.expand_path(folder).dup.force_encoding(Encoding::UTF_8)
@@ -101,7 +101,8 @@ Files = Kudamono.app do
     last = [count - 1, 0].max
     to = { up: at - 1, down: at + 1, page_up: at - page, page_down: at + page, home: 0, end: last }
     keys = to.transform_values { |row| -> { move.call(row.clamp(0, last)) } }
-    keys.merge(click: ->(row) { move.call(row) if row })
+    # A drag that starts in a pane is not for the line between them.
+    keys.merge(click: ->(row) { move.call(row) if row }, drag: ->(*) {})
   end
 
   def frame(pane) = { border: :round, fg: focused?(pane) ? :cyan : :bright_black }
@@ -114,7 +115,7 @@ Files = Kudamono.app do
 
   def name_label(name, **look)
     folder = name.end_with?("/")
-    label " #{one_row(name)}", wrap: false, fg: (:blue if folder), bold: folder, **look
+    label " #{one_row(name)}", wrap: :middle, fg: (:blue if folder), bold: folder, **look
   end
 
   def text_row(index)
@@ -122,32 +123,46 @@ Files = Kudamono.app do
     look = marked(index == state.line && state.kind != :note, :text)
     case state.kind
     when :folder then name_label(line, **look)
-    when :note then label " #{line}", wrap: false, dim: true
+    when :note then label " #{line}", wrap: :ellipsis, dim: true
     else
       horizontal gap: 1 do
         label index + 1, width: state.lines.size.to_s.size + 1, align: :right, dim: true
-        label line.gsub("\t", "    "), wrap: false, grow: 1, **look
+        label line.gsub("\t", "    "), wrap: :ellipsis, grow: 1, **look
       end
     end
   end
 
+  # The line between the panes. A drag from here is the only one that the panes don't keep.
+  def divider
+    draw width: 1, fg: :bright_black do |area|
+      area.write(0, area.height / 2, "⋮")
+    end
+  end
+
+  def footer = help.map { |keys, text| "#{keys.first}: #{text}" }.join("  ")
+
   view do
-    horizontal grow: 1 do
+    resize = ->(x, _) { state.split = x.clamp(10, [screen.width - 20, 10].max) }
+    horizontal grow: 1, keys: { drag: resize } do
       moves = list_keys(state.selected, state.entries.size) { |row| state.selected = row }
-      vertical name: :files, width: [screen.width / 3, 30].min, title: File.basename(state.folder), **frame(:files),
-               count: state.entries.size, scroll_to: state.selected,
-               keys: moves.merge(enter: -> { open_entry }, left: -> { leave }) do |index|
+      # A third of the screen up to 30 columns, until it has been dragged.
+      vertical name: :files, width: state.split, grow: 1, max_width: state.split || 30,
+               title: File.basename(state.folder), **frame(:files), count: state.entries.size, scroll_to: state.selected,
+               keys: moves.merge(enter: -> { open_entry }, left: -> { leave }),
+               help: { tab: "pane", enter: "open" } do |index|
         name_label(state.entries[index], **marked(index == state.selected, :files))
       end
-      vertical name: :text, grow: 1, title: File.basename(path), **frame(:text),
+      divider
+      vertical name: :text, grow: 2, title: File.basename(path), **frame(:text),
                count: state.lines.size, scroll_to: state.line,
-               keys: list_keys(state.line, state.lines.size) { |row| state.line = row } do |index|
+               keys: list_keys(state.line, state.lines.size) { |row| state.line = row },
+               help: { tab: "pane" } do |index|
         text_row(index)
       end
     end
     horizontal gap: 2 do
-      label one_row(state.status || path), wrap: false, grow: 1
-      label "tab: pane  enter: open  e: edit  y: copy  q: quit", wrap: false, dim: true
+      label one_row(state.status || path), wrap: :middle, grow: 1
+      label footer, wrap: :ellipsis, dim: true
     end
   end
 end
