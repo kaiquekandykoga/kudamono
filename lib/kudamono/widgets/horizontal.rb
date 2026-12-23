@@ -28,14 +28,13 @@ module Kudamono
 
       def widths(total)
         sizes = share(total, :width) { |child| width_of(child, total) }
-        limit(sizes, total, @gap, placed(:width).map(&:width))
+        limit(sizes, total, @gap, placed(:width).map(&:width), placed(:width).map(&:min_width))
       end
 
       def draw_children(canvas, rect)
         left = rect.x
         placed(:width).zip(widths(rect.width)) do |child, width|
-          height = [child.height || rect.height, rect.height].min
-          child.render(canvas, Rect.new(left, rect.y, width, height))
+          child.render(canvas, Rect.new(left, rect.y, width, child.height_in(rect.height)))
           left += width + @gap
         end
       end

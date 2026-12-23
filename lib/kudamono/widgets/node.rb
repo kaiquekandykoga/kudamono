@@ -6,28 +6,47 @@ module Kudamono
   module Widgets
     # Base of every widget: sizing options, style and clipping.
     class Node
-      attr_reader :width, :height, :grow, :style
+      attr_reader :width, :height, :min_width, :max_width, :min_height, :max_height, :grow, :style
 
       def self.refuse(options)
         raise ArgumentError, "unknown option #{options.map(&:inspect).join(", ")}" unless options.empty?
       end
 
-      def initialize(width: nil, height: nil, grow: 0, **style)
+      def initialize(width: nil, height: nil, min_width: nil, max_width: nil, min_height: nil, max_height: nil,
+                     grow: 0, **style)
         Node.refuse(style.keys - Style.members)
 
         # A computed size can come out negative, which would pull siblings backwards.
-        @width = width && cells(:width, width)
-        @height = height && cells(:height, height)
+        @min_width = min_width && cells(:min_width, min_width)
+        @max_width = max_width && cells(:max_width, max_width)
+        @min_height = min_height && cells(:min_height, min_height)
+        @max_height = max_height && cells(:max_height, max_height)
+        @width = width && bound_width(cells(:width, width))
+        @height = height && bound_height(cells(:height, height))
         @grow = grow ? number(:grow, grow) : 0
         @style = Style.new(**style)
       end
 
-      # A size of 0 of its own: it is not drawn, and out of reach.
-      def hidden? = width == 0 || height == 0
+      # A size or a maximum of 0: it is not drawn, and out of reach.
+      def hidden? = flat_width? || flat_height?
 
-      def natural_width(max) = width || content_width(max)
+      def flat_width? = bound_width(width || 1) == 0
 
-      def natural_height(available) = height || content_height(available)
+      def flat_height? = bound_height(height || 1) == 0
+
+      # A size kept within the minimum and the maximum, of which the minimum wins.
+      def bound_width(size) = bound(size, min_width, max_width)
+
+      def bound_height(size) = bound(size, min_height, max_height)
+
+      # The size across a layout: its own or else the cell's, and never beyond the cell.
+      def width_in(cell) = [bound_width(width || cell), cell].min
+
+      def height_in(cell) = [bound_height(height || cell), cell].min
+
+      def natural_width(max) = width || bound_width(content_width([bound_width(max), max].min))
+
+      def natural_height(available) = height || bound_height(content_height(available))
 
       def render(canvas, rect)
         return if rect.width <= 0 || rect.height <= 0
@@ -78,6 +97,11 @@ module Kudamono
       def focusables = []
 
       private
+
+      def bound(size, least, most)
+        size = most if most && size > most
+        least && size < least ? least : size
+      end
 
       def number(name, value)
         return value if value.is_a?(Numeric) && value.real?
