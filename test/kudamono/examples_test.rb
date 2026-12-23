@@ -591,14 +591,15 @@ class ExamplesTest < AppTestCase
 
   test "files does not move a long list when a file in sight is clicked" do
     browsing do |screen, dir|
-      30.times { |n| File.write(File.join(dir, format("f%02d", n)), "") }
+      # With a dot, so that the folder's random name, the title of the pane, can't hold one.
+      30.times { |n| File.write(File.join(dir, format("f%02d.rb", n)), "") }
       screen.app.browse(dir)
       screen.deliver
-      select(screen, "f20")
+      select(screen, "f20.rb")
       assert_not_include screen.to_s, "a.txt"
       before = file_pane(screen)
-      screen.click("f15")
-      assert_equal "f15", screen.state.entries[screen.state.selected]
+      screen.click("f15.rb")
+      assert_equal "f15.rb", screen.state.entries[screen.state.selected]
       assert_equal before, file_pane(screen)
       screen.press(:up)
       assert_equal before, file_pane(screen)
