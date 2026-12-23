@@ -51,6 +51,8 @@ module Kudamono
       @context.help = Help.usable([], @helps)
       @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
+      # Where the mouse was last reported, while it reports every move.
+      @pointer = nil
       @clock = clock
       @context.begin_run(clock, inline?)
       @states = app.class.kudamono(:defaults)
@@ -383,13 +385,41 @@ module Kudamono
       # The first build always happens, as painting needs a tree.
       return unless running? || !@root
 
+      1.upto(MAX_BUILDS) do |count|
+        settle_view
+        break unless outdated_by_draw? && count < MAX_BUILDS
+      end
+      arm
+    end
+
+    def settle_view
       focus = build_focused
       # Not sooner: an input can be missing just from an earlier build, which ran
       # with a focus that turned out not to be usable.
       @context.forget_unused
       @focusables.find { |widget| widget.key == focus }&.focused = true
-      arm
     end
+
+    # What the view asks about itself that is only known once it is drawn: which keys
+    # a list takes, and what is under a pointer that stays where it is. Draws the view
+    # only if one of them matters; true if it has to be built again.
+    def outdated_by_draw?
+      return false unless running? && @screen
+
+      help = help_waits_for_draw?
+      return false unless help || @pointer
+
+      marked
+      # Both, as each also takes note of what is so now.
+      [help && outdated_help?, @pointer && hover(Pointer.at(@root, marked, *@pointer))].any?
+    end
+
+    def help_waits_for_draw?
+      path = path_to_focus(@context.focus)
+      path.any?(Widgets::ScrollingVertical) && !(@helps.empty? && path.all? { |widget| widget.descriptions.empty? })
+    end
+
+    def outdated_help? = @context.outdated_help?(Help.usable(path_to_focus(@context.focus), @helps))
 
     # Builds again while the focus, or `help`, turns out to be another than the
     # build was told, so that they were right while building, and while the view changes
@@ -403,7 +433,7 @@ module Kudamono
         # A request for what can't be had is made again by every build.
         done = focus == (started ? started.first : @context.focus)
         @context.focus = focus
-        outdated = @context.outdated_help?(Help.usable(path_to_focus(focus), @helps))
+        outdated = outdated_help?
         return focus if count == MAX_BUILDS || !running?
 
         if @watcher.pending?
@@ -506,6 +536,7 @@ module Kudamono
     def point(event)
       return false if event.action == :move && mouse != :hover
 
+      @pointer = [event.x, event.y] if mouse == :hover
       pointer = Pointer.at(@root, marked, event.x, event.y)
       case event.action
       when :move then hover(pointer)

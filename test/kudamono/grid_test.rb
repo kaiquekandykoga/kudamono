@@ -167,4 +167,37 @@ class GridTest < WidgetTestCase
     node = grid(label("ok"), label("a hidden detail", height: 0), columns: 1)
     assert_equal 2, node.natural_width(40)
   end
+
+  test "a column keeps a fixed width or a minimum of its cells when space is short" do
+    %i[width min_width].each do |option|
+      node = grid(label("x" * 30, wrap: false), label("yyy", option => 5), columns: %i[auto auto])
+      assert_equal ["#{"x" * 15}yyy"], lines(node, 20, 1)
+    end
+  end
+
+  test "a row keeps a fixed height or a minimum of its cells when space is short" do
+    %i[height min_height].each do |option|
+      node = grid(label("a\nb\nc\nd\ne"), label("ZZ", option => 1), columns: 1)
+      assert_equal %w[a b c ZZ], lines(node, 2, 4)
+    end
+  end
+
+  test "a track keeps the largest size of its shown cells, and no more than it has" do
+    node = grid(label("x" * 30, wrap: false), label("a", width: 2), label("x", wrap: false), label("b", width: 4),
+                label("hidden", width: 9, height: 0), columns: %i[auto auto])
+    # The second column keeps the 4 of "b", and the first gets the other 16.
+    assert_equal "x#{" " * 15}b", lines(node, 20, 3)[1]
+  end
+
+  test "kept sizes that can't all fit, and endless ones, take what there is" do
+    both = grid(label("aaaaaa", width: 6), label("bbbbbb", width: 6), columns: %i[auto auto])
+    assert_equal ["aaaaaabb"], lines(both, 8, 1)
+    endless = grid(label("x" * 9, wrap: false), label("y", min_width: Float::INFINITY), columns: %i[auto auto])
+    assert_nothing_raised { lines(endless, 8, 1) }
+  end
+
+  test "growing tracks keep nothing back, and share what is left" do
+    node = grid(label("x" * 30, wrap: false), label("yyy", width: 5), columns: %i[auto grow])
+    assert_equal ["x" * 20], lines(node, 20, 1)
+  end
 end

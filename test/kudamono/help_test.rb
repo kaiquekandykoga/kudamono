@@ -200,6 +200,25 @@ class InputHelpTest < AppTestCase
     assert_equal both, ui.press(:ctrl_y).app.help
     assert_equal [[[:ctrl_y], "yank"]], ui.press(:shift_left).app.help
   end
+
+  test "help: false describes nothing, as nil does" do
+    ui = start do
+      on("a", help: "shared") { nil }
+      on("a", help: false) { nil }
+      on("q", help: false) { nil }
+      on(change: :n, help: false) { nil }
+      state n: 0
+      view do
+        vertical(name: :v, help: { "x" => false, "y" => "why" }, keys: { "x" => -> {} }) { button("Go") { nil } }
+      end
+    end
+    assert_equal [[["y"], "why"]], ui.app.help
+  end
+
+  test "help: false on a layout is no help" do
+    ui = start { view { vertical(help: false) { label "x" } } }
+    assert_equal [], ui.app.help
+  end
 end
 
 # `takes?` must say of each key what `handle` does with it.

@@ -47,22 +47,43 @@ module Kudamono
       def spread(sizes, gap) = sizes.sum + between(sizes.size, gap)
 
       def column_naturals(max)
-        Array.new(@columns.size) do |column|
-          cells = children.drop(column).each_slice(@columns.size).map(&:first)
-          cells.map { |child| shown_width(child, max) }.max || 0
+        column_cells.map { |cells| cells.map { |child| shown_width(child, max) }.max || 0 }
+      end
+
+      def column_cells
+        Array.new(@columns.size) { |column| children.drop(column).each_slice(@columns.size).map(&:first) }
+      end
+
+      def row_cells = Array.new(row_kinds.size) { |row| children[row * @columns.size, @columns.size] || [] }
+
+      def column_widths(total)
+        limit_tracks(@columns, column_naturals(total), total, @column_gap) do |sizes|
+          kept(@columns, column_cells, sizes, :width, :min_width)
         end
       end
 
-      def column_widths(total)
-        limit_tracks(@columns, column_naturals(total), total, @column_gap)
-      end
-
       def row_heights(widths, total)
-        limit_tracks(row_kinds, row_naturals(widths), total, @row_gap)
+        limit_tracks(row_kinds, row_naturals(widths), total, @row_gap) do |sizes|
+          kept(row_kinds, row_cells, sizes, :height, :min_height)
+        end
       end
 
       def limit_tracks(kinds, naturals, total, gap)
-        limit(sizes(kinds, naturals, total, gap), total, gap, kinds.map { |kind| size?(kind) })
+        sizes = sizes(kinds, naturals, total, gap)
+        # What tracks keep matters only when they don't all fit, and is slow to find.
+        keep = spread(sizes, gap) > total ? yield(sizes) : []
+        limit(sizes, total, gap, kinds.map { |kind| size?(kind) }, keep)
+      end
+
+      # What each :auto track keeps when space is short: the largest size that a cell
+      # in it has of its own, or else as its minimum; nil for none.
+      def kept(kinds, cells, sizes, size, minimum)
+        kinds.each_with_index.map do |kind, index|
+          next unless kind == :auto
+
+          own = cells[index].reject(&:hidden?).filter_map { |child| child.public_send(size) || child.public_send(minimum) }
+          [own.max, sizes[index]].min unless own.empty?
+        end
       end
 
       def row_naturals(widths)

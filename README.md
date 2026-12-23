@@ -345,7 +345,8 @@ vertical(name: :readme, scroll: true, grow: 1) { label state.text }
 - `scroll: :end` starts at the end and stays there as content is added, as a log or a chat
   should. Scrolling up lets go of the end, and scrolling back down to it holds on again.
 - `scroll(:readme, :page_down)` scrolls it from anywhere, for example while an input has the
-  focus: `on(:page_up, :page_down) { |key| scroll :messages, key }`. A number is one of rows.
+  focus: `on(:page_up, :page_down) { |key| scroll :messages, key }`. A number is one of rows. It also works before `run`,
+  and in the event that brings the list into the view.
 - When the focus moves to a widget inside it, that widget is scrolled into sight.
 - It has a place in the order of Tab, like any layout with a name, so the first one in the view starts with the
   focus. To start in an input instead, call `focus` before `run`, or `focus(:message) if focused?(nil)` in the view.
@@ -443,7 +444,7 @@ Every layout and widget takes:
 
 - `width:`, `height:`: a fixed size in cells, rounded down. When space is short, a
   fixed size is kept and the other widgets get what is left, as long as all the fixed
-  ones fit. The same goes for the fixed columns and rows of a grid. A size of 0 hides the
+  ones fit. The same goes for the fixed columns and rows of a grid, and for what is in its `:auto` ones. A size of 0 hides the
   widget: it takes no space and no gap, and nothing in it can have the focus.
 - `min_width:`, `max_width:`, `min_height:`, `max_height:`: bounds for the size that it would
   have otherwise, such as `grow: 1, max_width: 30` for a sidebar. A minimum wins over a maximum, and is kept

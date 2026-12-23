@@ -11,9 +11,9 @@ module Kudamono
       def initialize(text) = @text = text.to_s.dup.freeze
     end
 
-    # The latest description of a key is the one it has; nil leaves it none.
+    # The latest description of a key is the one it has; nil or false leaves it none.
     def self.describe(table, keys, text)
-      description = Description.new(text) unless text.nil?
+      description = Description.new(text) if text
       keys.each do |key|
         table.delete(key)
         table[key] = description if description

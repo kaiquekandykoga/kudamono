@@ -1107,6 +1107,16 @@ class RuntimeTest < AppTestCase
     assert_equal [osc52("\u00e9")] * 2, terminal.output.drop(1)
   end
 
+  test "copy takes text in no usable encoding to be UTF-8" do
+    terminal = FakeTerminal.new([0, "a"], [0, "b"])
+    run_app(terminal) do
+      on("a") { copy "caf\u00e9".b.force_encoding("US-ASCII") }
+      on("b") { copy "ab".dup.force_encoding("UTF-7") }
+      view { label "x" }
+    end
+    assert_equal [osc52("caf\u00e9"), osc52("ab")], terminal.output.drop(1)
+  end
+
   test "copy when nothing runs does nothing" do
     app = Kudamono.app { view { label "x" } }.new
     app.copy("before")

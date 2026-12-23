@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "width"
+
 module Kudamono
   # Immutable text appearance. `to_s` is the escape sequence that selects it.
   Style = Data.define(:fg, :bg, :bold, :dim, :italic, :underline, :reverse, :link) do
@@ -22,18 +24,9 @@ module Kudamono
     # A link as it can be sent to a terminal: ASCII without spaces or control
     # characters, or nil if nothing is left of it.
     def self.url(link)
-      text = utf8(link.to_s).scrub.gsub(/[\u0000-\u001F\u007F-\u009F]/, "")
+      text = Width.utf8(link.to_s).gsub(/[\u0000-\u001F\u007F-\u009F]/, "")
       text = text.gsub(/[^!-~]/) { |char| char.bytes.map { |byte| format("%%%02X", byte) }.join }
       text.freeze unless text.empty?
-    end
-
-    # Bytes without an encoding are taken to be UTF-8.
-    def self.utf8(text)
-      return text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
-
-      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
-    rescue Encoding::ConverterNotFoundError
-      text.dup.force_encoding(Encoding::UTF_8)
     end
 
     # A colour string as frozen UTF-8: the caller may change its own in place, which

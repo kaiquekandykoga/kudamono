@@ -38,6 +38,7 @@ module Kudamono
       # `change:`, the block runs when that state changes. `help:` describes the keys.
       def on(*keys, change: nil, help: nil, &block)
         change ||= nil # false means none too
+        help ||= nil
         unless help.nil? || (block && !change && !keys.empty?)
           raise ArgumentError, "on(help:) needs keys and a block, and no change:"
         end

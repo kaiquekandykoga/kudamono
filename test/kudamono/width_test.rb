@@ -5,6 +5,22 @@ require "test_helper"
 class WidthTest < Test::Unit::TestCase
   W = Kudamono::Width
 
+  test "utf8 takes bytes without a usable encoding to be UTF-8" do
+    ["BINARY", "US-ASCII", "UTF-7"].each do |encoding|
+      text = "caf\u00e9".dup.force_encoding(encoding)
+      assert_equal "caf\u00e9", W.utf8(text), encoding
+      assert_equal Encoding.find(encoding), text.encoding, "the caller's string is left as it is"
+    end
+  end
+
+  test "utf8 converts other encodings and replaces what is invalid" do
+    assert_equal "caf\u00e9", W.utf8("caf\u00e9".encode("ISO-8859-1"))
+    assert_equal "caf\u00e9", W.utf8("caf\u00e9".encode("UTF-16LE"))
+    assert_equal "a\uFFFDb", W.utf8("a\xFFb")
+    assert_equal "a\uFFFDb", W.utf8("a\xFFb".b)
+    assert_predicate W.utf8("a\xFF".dup.force_encoding("UTF-7")), :valid_encoding?
+  end
+
   test "ascii and latin take one column each" do
     assert_equal 5, W.of("hello")
     assert_equal 4, W.of("café")

@@ -92,7 +92,7 @@ module Kudamono
 
       # `help:` names keys as `keys:` does.
       def described(help)
-        return {} if help.nil?
+        return {} unless help
         raise ArgumentError, "help needs a hash, not #{help.inspect}" unless help.is_a?(Hash)
 
         help.each_with_object({}) do |(names, text), table|

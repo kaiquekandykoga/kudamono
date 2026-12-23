@@ -25,6 +25,8 @@ class LinkTest < WidgetTestCase
     dirty = "http://x/a b\e\\\a\u0000\u007F\u009C\u009Bé%20"
     assert_equal "http://x/a%20b\\%C3%A9%20", S.new(link: dirty).link
     assert_equal "http://x/%C3%A9", S.new(link: "http://x/é".b).link
+    assert_equal "http://x/%C3%A9", S.new(link: "http://x/é".b.force_encoding("US-ASCII")).link
+    assert_equal "http://x/a", S.new(link: "http://x/a".dup.force_encoding("UTF-7")).link
     assert_equal "http://x/%C3%A9", S.new(link: "http://x/é".encode("UTF-16LE")).link
   end
 

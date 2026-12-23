@@ -94,4 +94,5 @@ before that, `Watcher` runs the `on(change:)` blocks of the state that changed. 
 are short-lived; anything that must persist lives in `State` or in the app's
 per-widget memory, which is dropped when the widget leaves the view. What the view asks about itself,
 such as `focused?` and `help`, is only known once it is built, so `Runtime` builds it again when the answer
-turns out to be another. `draw` blocks run on every paint, not on every build.
+turns out to be another. What is only known once it is drawn, such as `hovered?` and the keys that a scrolling
+list takes, has the view drawn aside first, when it matters. `draw` blocks run on every paint, not on every build.

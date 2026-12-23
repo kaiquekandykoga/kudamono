@@ -299,6 +299,24 @@ class LayoutTest < WidgetTestCase
     assert_equal 2, vertical.natural_height(1)
   end
 
+  test "a size of false means none, beside a size of 0 too" do
+    box = tree(W::Horizontal.new, label("x", width: false, height: 0), label("y"))
+    assert_equal ["y"], lines(box, 4, 1).map(&:rstrip)
+    box = tree(W::Vertical.new, label("x", height: false, width: 0), label("y"))
+    assert_equal ["y"], lines(box, 4, 1).map(&:rstrip)
+  end
+
+  test "a minimum or maximum of false means none" do
+    %i[min_width min_height max_width max_height].each do |name|
+      assert_nil label("x", name => false, width: 3).public_send(name), name.to_s
+    end
+    %i[width height].each { |name| assert_nil label("x", name => false).public_send(name), name.to_s }
+    box = tree(W::Horizontal.new, label("x", min_width: false, max_width: 10), label("y"))
+    assert_equal ["xy"], lines(box, 4, 1).map(&:rstrip)
+    box = tree(W::Vertical.new, label("x", min_height: false, max_height: 10), label("y"))
+    assert_equal ["x", "y"], lines(box, 4, 2).map(&:rstrip)
+  end
+
   test "padding: nil and false mean none" do
     [nil, false].each do |padding|
       vertical = tree(W::Vertical.new(padding: padding), label("x"))

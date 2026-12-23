@@ -7,6 +7,7 @@ require_relative "help"
 require_relative "keys"
 require_relative "state"
 require_relative "theme"
+require_relative "width"
 
 module Kudamono
   # Everything an app instance has to remember. Kept in one object so that
@@ -116,12 +117,7 @@ module Kudamono
     def self.composed(text)
       return text if text.ascii_only?
 
-      utf8 = if text.encoding == Encoding::BINARY
-               text.dup.force_encoding(Encoding::UTF_8)
-             else
-               text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
-             end
-      utf8 = utf8.scrub
+      utf8 = Width.utf8(text)
       utf8.grapheme_clusters.size < utf8.length ? utf8.unicode_normalize(:nfc) : utf8
     end
     private_class_method :composed, :lower_control, :cluster?, :each_in_range, :numbered, :numbered_name,
@@ -179,6 +175,8 @@ module Kudamono
       @used = Set.new
       # Where named lists are scrolled to, apart from the inputs' memory.
       @positions = {}
+      # The moves of `scroll` for lists that the view doesn't have yet, by name.
+      @waiting = {}
       @placed = Set.new
       @containers = []
       @asked = []
@@ -274,9 +272,7 @@ module Kudamono
     def suspend(&block) = @suspender ? @suspender.call(&block) : yield
 
     def copy(text)
-      text = text.to_s
-      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
-      @copied = @unsent = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub.freeze
+      @copied = @unsent = Width.utf8(text.to_s).freeze
     end
 
     # What has been copied since the last call, or nil.
@@ -340,13 +336,16 @@ module Kudamono
 
     def previously_blurred? = @previous&.last
 
-    # Leaves the move for the next draw; a name without a scrolling list is ignored.
+    # Leaves the move for the next draw. A list that the view has yet to show gets it
+    # with the next build; a name that build lacks is ignored.
     def scroll(name, by)
       unless by.is_a?(Integer) || Widgets::ScrollState::KEYS.include?(by)
         raise ArgumentError, "can't scroll by #{by.inspect}"
       end
 
-      @positions[key_for(name)]&.[](:scroll)&.push(by)
+      key = key_for(name)
+      list = @positions[key]&.[](:scroll)
+      list ? list.push(by) : (@waiting[key] ||= []) << by
     end
 
     def settle_focus
@@ -396,6 +395,8 @@ module Kudamono
       node.key = key_for(name) if name
       node.keys = key_actions(app, keys) unless keys.nil?
       node.position = position_of(node.key) if node.remembers_position?
+      # Before a counted list works out which rows to build.
+      node.queue(@waiting.delete(node.key) || []) if node.is_a?(Widgets::ScrollingVertical)
       add(node)
       @containers.push(node)
       begin
@@ -432,6 +433,7 @@ module Kudamono
     def forget_unused
       @memory.select! { |key, _| @used.include?(key) }
       @positions.select! { |key, _| @placed.include?(key) }
+      @waiting.clear
     end
 
     private
@@ -442,15 +444,15 @@ module Kudamono
     # Collects the widgets the block adds, leaving what is remembered about the
     # view's own alone: these are drawn once and never focused.
     def aside(root)
-      kept = [@used, @placed, @positions, @memory, @occurrences]
-      @used, @placed, @positions, @memory, @occurrences = Set.new, Set.new, {}, {}, Hash.new(0)
+      kept = [@used, @placed, @positions, @waiting, @memory, @occurrences]
+      @used, @placed, @positions, @waiting, @memory, @occurrences = Set.new, Set.new, {}, {}, {}, Hash.new(0)
       @containers = [root]
       @aside = true
       yield
     ensure
       @containers = []
       @aside = false
-      @used, @placed, @positions, @memory, @occurrences = kept
+      @used, @placed, @positions, @waiting, @memory, @occurrences = kept
     end
 
     def state_binding(key)

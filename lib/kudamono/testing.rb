@@ -128,9 +128,7 @@ module Kudamono
 
       # The column and row where `text` first is on the screen.
       def place_of(text)
-        sought = utf8(text)
-        sought = sought.dup.force_encoding(Encoding::UTF_8) if sought.encoding == Encoding::BINARY
-        @canvas.find(sought) or raise ArgumentError, "#{text.inspect} is not on the screen"
+        @canvas.find(Width.utf8(text)) or raise ArgumentError, "#{text.inspect} is not on the screen"
       end
 
       # A string of several characters that names no key stays as it is.
@@ -154,7 +152,7 @@ module Kudamono
       def utf8(text)
         return text if [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY].include?(text.encoding)
 
-        text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+        Width.utf8(text)
       end
 
       def render

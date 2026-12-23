@@ -171,12 +171,15 @@ module Kudamono
       printable(decode(text).gsub(SEQUENCE, ""))
     end
 
-    def decode(value)
-      text = value.to_s
+    def decode(value) = replayed(utf8(value.to_s))
+
+    # Valid UTF-8, never changing the string given. Bytes in no usable encoding, such as
+    # text read in the C locale, are taken to be UTF-8.
+    def utf8(text)
       text = text.dup.force_encoding(Encoding::UTF_8) if [Encoding::BINARY, Encoding::US_ASCII].include?(text.encoding)
-      replayed(text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub)
+      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub
     rescue Encoding::ConverterNotFoundError
-      replayed(text.dup.force_encoding(Encoding::UTF_8).scrub)
+      text.dup.force_encoding(Encoding::UTF_8).scrub
     end
 
     # Valid text with what a terminal would do with its movements done.

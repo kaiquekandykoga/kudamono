@@ -37,6 +37,28 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - `mouse:` of `run` only takes `true`, `false` and `:hover`.
 - `wrap:` of a `label` no longer takes other symbols and strings as `true`.
 
+### Fixed
+
+- `help` is right from the first paint, and as soon as a list with `scroll:` can or can't be scrolled any more. Before,
+  it was so only after the next event.
+- `hovered?` follows what moves under a pointer that stays, such as the rows of a list that the wheel scrolls.
+- `scroll` works before `run`, and in the event that brings the list into the view. Before, it was ignored.
+- A child with a size or a minimum of its own keeps it in an `:auto` column or row of a `grid` when space is short.
+  Before, it could be squeezed out of sight.
+- `help: false` means none. Before, the key was listed with the text "false".
+- `width: false` and `height: false` mean none for a hidden widget, too. Before, they raised an error.
+- So do `min_width: false` and the other bounds next to one that is set.
+- `copy` reads text in the C locale as UTF-8. Before, its letters were replaced.
+- `copy` takes text in encodings that Ruby can't convert. Before, it raised an error.
+- `link:` reads text in the C locale as UTF-8, too.
+- So does `on`, which also takes keys in encodings that Ruby can't convert.
+- `Kudamono::Testing` finds text in the C locale, and types text in encodings that Ruby can't convert.
+- The chat example doesn't send a message made of Unicode spaces.
+- The files example keeps both panes in sight when the terminal gets narrower than where they were divided.
+- The total of the table example is never "Inf" or "NaN".
+- The steps example ends when there are no steps.
+- The picker example keeps each line to one row.
+
 ## [0.4.0]
 
 ### Added

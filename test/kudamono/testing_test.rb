@@ -528,4 +528,32 @@ class TestingSaidTest < AppTestCase
     ui.app.say "x"
     assert_equal "x", ui.deliver.said
   end
+
+  test "type and paste take text that Ruby can't convert to be UTF-8" do
+    screen = start do
+      state keys: []
+      on { |key| state.keys << key }
+      view { label "" }
+    end
+    screen.type("a\u00e9".dup.force_encoding("UTF-7"))
+    assert_equal ["a", "\u00e9"], screen.state.keys
+  end
+
+  test "paste takes text that Ruby can't convert to be UTF-8" do
+    screen = start do
+      state draft: ""
+      view { input :draft }
+    end
+    screen.paste("b\u00e9".dup.force_encoding("UTF-7"))
+    assert_equal "b\u00e9", screen.state.draft
+  end
+
+  test "a text on the screen is found whatever usable or unusable encoding names it" do
+    screen = start { view { label "caf\u00e9", bold: true } }
+    ["US-ASCII", "BINARY", "UTF-7"].each do |encoding|
+      text = "caf\u00e9".dup.force_encoding(encoding)
+      assert screen.style_at(text).bold, encoding
+      assert_nothing_raised { screen.click(text).hover(text) }
+    end
+  end
 end

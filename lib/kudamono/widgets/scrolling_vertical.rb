@@ -30,6 +30,9 @@ module Kudamono
         state
       end
 
+      # Moves that were asked for before it was there.
+      def queue(moves) = moves.each { |move| state.push(move) }
+
       def window(count, rows)
         built = state.window(count, rows, @sticky, @position)
         @count = count

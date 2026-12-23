@@ -23,14 +23,14 @@ module Kudamono
 
         # A computed size can come out negative, which would pull siblings backwards.
         if min_width || max_width || min_height || max_height
-          @bounds = Bounds.new(min_width && cells(:min_width, min_width), max_width && cells(:max_width, max_width),
-                               min_height && cells(:min_height, min_height),
-                               max_height && cells(:max_height, max_height))
+          @bounds = Bounds.new(bound_option(:min_width, min_width), bound_option(:max_width, max_width),
+                               bound_option(:min_height, min_height), bound_option(:max_height, max_height))
         else
           @bounds = nil
         end
-        @width = width && bound_width(cells(:width, width))
-        @height = height && bound_height(cells(:height, height))
+        # false means none, as in `width: wide && 30`, and is stored as nil like it.
+        @width = (bound_width(cells(:width, width)) if width)
+        @height = (bound_height(cells(:height, height)) if height)
         @grow = grow ? number(:grow, grow) : 0
         # Most widgets have no looks of their own, or only `false` ones such as
         # `reverse: index == selected`, and share the plain style, which is slow to make.
@@ -138,6 +138,9 @@ module Kudamono
 
         raise ArgumentError, "invalid #{name} #{value.inspect}"
       end
+
+      # A minimum or maximum, if there is one.
+      def bound_option(name, size) = (cells(name, size) if size)
 
       # NaN is not positive either, so it counts as none, like a negative size.
       def cells(name, size)

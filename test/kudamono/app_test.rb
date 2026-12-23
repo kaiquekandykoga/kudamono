@@ -957,6 +957,13 @@ class AppTest < AppTestCase
     assert_equal 1, bound_app("é".encode("ISO-8859-1")).press("é").state.hits
   end
 
+  test "a key in no usable encoding is taken to be UTF-8" do
+    ["US-ASCII", "UTF-7"].each do |encoding|
+      key = "\u00e9".dup.force_encoding(encoding)
+      assert_equal 1, bound_app(key).press("\u00e9").state.hits, encoding
+    end
+  end
+
   test "a key written in decomposed form runs when the composed one is typed" do
     assert_equal 1, bound_app("e\u0301").press("é").state.hits
   end

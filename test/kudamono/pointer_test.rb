@@ -537,4 +537,111 @@ class PointerTest < AppTestCase
     assert_raise(ArgumentError) { ui.hover(0, 12) }
     assert_raise(ArgumentError) { ui.hover("nowhere") }
   end
+
+  # Rows of a scrolling list, the one under the pointer marked.
+  def marked_rows(**list)
+    Kudamono.app do
+      state above: true, dialog: false
+      view do
+        overlay grow: 1 do
+          vertical do
+            button("Above", name: :above) { nil } if state.above
+            vertical(name: :l, scroll: true, grow: 1, **list) do
+              20.times { |i| label "row #{i}#{"*" if hovered?(:l, i)}" }
+            end
+          end
+          vertical(name: :dialog, width: 10, height: 3, border: :single) { label "hi" } if state.dialog
+        end
+      end
+    end
+  end
+
+  def starred(ui) = ui.to_s.scan(/row (\d+)\*/).flatten.map(&:to_i)
+
+  test "what is under a still pointer is found again when a list scrolls" do
+    ui = start(marked_rows, height: 6)
+    ui.hover("row 1")
+    ui.scroll("row 1", :down)
+    assert_equal [4], starred(ui)
+    assert_true ui.app.hovered?(:l, 4)
+    assert_false ui.app.hovered?(:l, 1)
+  end
+
+  test "what is under a still pointer is found again when what is above it goes" do
+    ui = start(marked_rows, height: 6)
+    ui.hover("row 1")
+    ui.state.above = false
+    ui.deliver
+    assert_equal [2], starred(ui)
+    assert_false ui.app.hovered?(:above)
+  end
+
+  test "a dialog that opens over a still pointer takes what is hovered, and gives it back" do
+    ui = start(marked_rows, height: 6)
+    ui.hover(8, 3)
+    before = starred(ui)
+    ui.state.dialog = true
+    ui.deliver
+    assert_true ui.app.hovered?(:dialog)
+    assert_equal [], starred(ui)
+    ui.state.dialog = false
+    ui.deliver
+    assert_equal before, starred(ui)
+    assert_false ui.app.hovered?(:dialog)
+  end
+
+  test "what is under a still pointer is found again when the size changes" do
+    ui = start(marked_rows, height: 6)
+    ui.hover("row 2")
+    ui.resize(20, 3)
+    assert_false ui.app.hovered?(:l, 2)
+    assert_true ui.app.hovered?(nil)
+    ui.resize(20, 6)
+    assert_equal [2], starred(ui)
+  end
+
+  test "wheel turns and moves that come before a draw all count" do
+    ui = start(marked_rows, height: 6)
+    ui.hover("row 1")
+    2.times { ui.scroll("row 1*", :down) if starred(ui) == [1] }
+    ui.scroll(0, 2, :down)
+    assert_equal [7], starred(ui)
+  end
+
+  # The runtime of an app with the mouse asked for as `mouse`, and how often it drew.
+  def mouse_runtime(mouse)
+    draws = []
+    app = Kudamono.app do
+      state n: 0
+      on("x") { state.n += 1 }
+      view do
+        label "seen" if hovered?(:go)
+        button("Go", name: :go) { nil }
+        draw(height: 1) { draws << true }
+      end
+    end
+    runtime = Kudamono::Runtime.new(app.new, clock: -> { 0.0 }, mouse: mouse)
+    runtime.resize(20, 5)
+    [runtime, draws]
+  end
+
+  def click_and_press(runtime)
+    runtime.press(Kudamono::Keys::Mouse.new(:click, 0, 3))
+    runtime.press("x")
+    runtime.canvas.to_s
+  end
+
+  test "with mouse: true a click says nothing of where the pointer is later" do
+    runtime, draws = mouse_runtime(true)
+    click_and_press(runtime)
+    draws.clear
+    runtime.press("x")
+    assert_equal [], draws
+  end
+
+  test "nothing is drawn aside before the pointer has been seen" do
+    runtime, draws = mouse_runtime(:hover)
+    runtime.press("x")
+    assert_equal [], draws
+  end
 end

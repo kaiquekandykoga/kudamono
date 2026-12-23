@@ -556,4 +556,177 @@ class ScrollTest < AppTestCase
     screen.press(:end)
     assert_equal ["newer"], offered.()
   end
+
+  # A list of `n` rows that takes :up and :down only while it can scroll, over what `help` says.
+  def described(n = 20, **options)
+    app = Kudamono.app do
+      state n: n
+      on(:down, help: "next") {}
+      on(:up, help: "prev") {}
+      view do
+        vertical(name: :list, scroll: true, height: 4, **options) { state.n.times { |i| label "r#{i}" } }
+        label help.map { |_, text| text }.join(",")
+      end
+    end
+    start(app, width: 12, height: 6)
+  end
+
+  def told(screen) = screen.to_s.split("\n").last
+
+  test "help is right on the first paint, without the keys the list takes once drawn" do
+    screen = described
+    assert_equal "prev", told(screen)
+    assert_equal ["prev"], screen.app.help.map(&:last)
+  end
+
+  test "help is right at once when the content of the list changes" do
+    screen = described
+    screen.state.n = 2
+    screen.deliver
+    assert_equal "next,prev", told(screen)
+    screen.state.n = 20
+    screen.deliver
+    assert_equal "prev", told(screen)
+  end
+
+  test "help is right at once after a resize, and for help asked outside the view" do
+    app = Kudamono.app do
+      on(:down, help: "next") {}
+      view { vertical(name: :list, scroll: true, grow: 1) { 8.times { |i| label "r#{i}" } } }
+    end
+    screen = start(app, width: 12, height: 10)
+    assert_equal ["next"], screen.app.help.map(&:last)
+    screen.resize(12, 4)
+    assert_equal [], screen.app.help
+    screen.resize(12, 10)
+    assert_equal ["next"], screen.app.help.map(&:last)
+  end
+
+  test "a layout's description of a list's keys is right on the first paint too" do
+    screen = start(height: 4) do
+      view do
+        vertical(help: { down: "outer" }) do
+          vertical(name: :list, scroll: true, height: 3) { 9.times { |i| label "r#{i}" } }
+        end
+        label help.size.to_s
+      end
+    end
+    assert_equal "0", told(screen)
+  end
+
+  # How often a draw block runs for a start and a key.
+  def draws(&words)
+    runs = []
+    app = Kudamono.app do
+      on("x") {}
+      class_exec(&words) if words
+      view do
+        vertical(name: :list, scroll: true, height: 3) { 9.times { |i| label "r#{i}" } }
+        draw(height: 1) { runs << true }
+      end
+    end
+    start(app).press("x")
+    runs.size
+  end
+
+  test "nothing is drawn twice for an app without descriptions" do
+    assert_equal 2, draws
+  end
+
+  test "a view that never settles stops being built" do
+    builds = 0
+    screen = start(height: 4) do
+      on(:down, help: "next") {}
+      view do
+        builds += 1
+        rows = help.empty? ? 1 : 9
+        vertical(name: :list, scroll: true, height: 3) { rows.times { |i| label "r#{i}" } }
+      end
+    end
+    assert_operator builds, :<=, 30
+    assert screen.running?
+  end
+
+  test "a view that quits while building is not drawn or built again" do
+    seen = []
+    start(height: 4) do
+      on(:down, help: "next") {}
+      view do
+        seen << :build
+        quit
+        help
+        vertical(name: :list, scroll: true, height: 3) { draw(height: 9) { seen << :draw } }
+      end
+    end
+    assert_equal %i[build draw], seen
+  end
+
+  # A list that "o" opens, moved by `moves` just as it does.
+  def opened(*moves, **options)
+    app = Kudamono.app do
+      state open: false
+      on("o") do
+        state.open = true
+        moves.each { |name, by| scroll(name, by) }
+      end
+      view do
+        next label("closed") unless state.open
+
+        if options[:count]
+          vertical(name: :list, scroll: true, grow: 1, **options) { |i| label "row #{i}" }
+        else
+          vertical(name: :list, scroll: true, grow: 1) { 20.times { |i| label "row #{i}" } }
+        end
+      end
+    end
+    start(app, height: 5)
+  end
+
+  test "a list that a block has yet to show is scrolled once it is there" do
+    assert_equal [15, 16, 17, 18, 19], rows(opened(%i[list end]).press("o"))
+  end
+
+  test "moves for a list that isn't there yet add up, in order" do
+    assert_equal 13, first(opened([:list, :end], [:list, :up], [:list, -1]).press("o"))
+    assert_equal 2, first(opened([:list, :down], ["list", 1]).press("o"))
+  end
+
+  test "a counted list builds the rows it is to be scrolled to" do
+    assert_equal [495, 496, 497, 498, 499], rows(opened(%i[list end], count: 500).press("o"))
+  end
+
+  test "a scroll before the run counts for the first build" do
+    app = Kudamono.app do
+      view { vertical(name: :list, scroll: true, grow: 1) { 20.times { |i| label "row #{i}" } } }
+    end
+    early = Class.new(app) do
+      def initialize
+        super
+        scroll(:list, :end)
+      end
+    end
+    assert_equal 15, first(start(early, height: 5))
+  end
+
+  test "a move that no list takes is dropped with the build" do
+    screen = opened
+    screen.app.scroll(:list, :end)
+    screen.app.scroll(:nothing, :end)
+    screen.deliver
+    assert_equal 0, first(screen.press("o"))
+  end
+
+  test "what say draws takes none of the view's waiting moves" do
+    app = Kudamono.app do
+      state open: false
+      on("o") do
+        scroll(:list, :end)
+        say { vertical(name: :list, scroll: true) { label "said" } }
+        state.open = true
+      end
+      view { vertical(name: :list, scroll: true, height: 2) { 9.times { |i| label "row #{i}" } } if state.open }
+    end
+    screen = Kudamono::Testing.start(app, width: 20, height: 5, inline: true)
+    assert_equal [7, 8], rows(screen.press("o"))
+  end
 end
