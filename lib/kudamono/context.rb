@@ -395,7 +395,7 @@ module Kudamono
       id = key_for(source[:name]) || (source.key?(:in) ? bound[:state].identity : bound[:field])
       on_enter = block && ->(*args) { run_block(app, block, *args) }
       @used << id
-      { key: id, **bound, memory: (@memory[id] ||= {}), on_enter: on_enter }
+      { key: id, **bound, memory: (@memory[id] ||= {}), on_enter: on_enter, copy: method(:copy) }
     end
 
     # Drops what is remembered about inputs and lists the latest build didn't have.

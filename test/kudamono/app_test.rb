@@ -1229,8 +1229,8 @@ class AppTest < AppTestCase
 
   test "the focused widget takes the plain key of a modified one" do
     ui = listener
-    ui.press(:shift_left).type("x")
-    assert_equal "axb", ui.state.draft
+    ui.press(:ctrl_home).type("x")
+    assert_equal "xab", ui.state.draft
     ui.press(:tab, :shift_enter)
     assert_equal 1, ui.state.pressed
     assert_equal [], ui.state.got

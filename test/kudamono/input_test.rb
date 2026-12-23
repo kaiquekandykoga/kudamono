@@ -775,3 +775,198 @@ class InputUndoTest < AppTestCase
     assert_equal ["a\n", "a", ""], undos(ui, 3)
   end
 end
+
+class InputSelectionKeysTest < AppTestCase
+  APP = Kudamono.app do
+    state text: "", log: []
+    on(:ctrl_x, :shift_left, :shift_up) { |key| state.log << key }
+    on(:f1) { state.text = "app text" }
+    view { input(:text) { |value| state.log << value } }
+  end
+
+  def typed(text, *keys)
+    ui = start(APP)
+    ui.type(text)
+    ui.press(*keys)
+  end
+
+  # What is left after typing over the selection the keys make.
+  def replaced(*keys, from: "one two three") = typed(from, *keys, "|").state.text
+
+  test "shift with a move selects from the cursor, and typing replaces that" do
+    assert_equal "one two thr|", replaced(:shift_left, :shift_left)
+    assert_equal "|e two three", replaced(:home, :shift_right, :shift_right)
+    assert_equal "one |", replaced(:left, :left, :left, :left, :left, :left, :left, :left, :left, :shift_end)
+    assert_equal "|", replaced(:shift_home)
+    assert_equal "|ee", replaced(:left, :left, :shift_home)
+  end
+
+  test "ctrl or alt with shift selects by word" do
+    %i[ctrl_shift_left alt_shift_left].each { |key| assert_equal "one two |", replaced(key), key.to_s }
+    %i[ctrl_shift_right alt_shift_right].each do |key|
+      assert_equal "| two three", replaced(:home, key), key.to_s
+    end
+  end
+
+  test "moving back to where it started selects nothing" do
+    assert_equal "ab|", replaced(:shift_left, :shift_right, from: "ab")
+  end
+
+  test "left and right go to the ends of the selection, and end it" do
+    assert_equal "a|bcd", replaced(:left, :shift_left, :shift_left, :left, from: "abcd")
+    assert_equal "abc|d", replaced(:left, :shift_left, :shift_left, :right, from: "abcd")
+    assert_equal "a|bcd", replaced(:home, :right, :shift_right, :shift_right, :left, from: "abcd")
+    assert_equal "abc|d", replaced(:home, :right, :shift_right, :shift_right, :right, from: "abcd")
+  end
+
+  test "any other move ends it and moves from the cursor" do
+    assert_equal "abcd|", replaced(:shift_left, :end, from: "abcd")
+    assert_equal "|one two", replaced(:shift_left, :ctrl_left, :ctrl_left, from: "one two")
+  end
+
+  test "the deleting keys delete just the selection" do
+    %i[backspace delete ctrl_w alt_backspace ctrl_backspace ctrl_u].each do |key|
+      assert_equal "a|d", replaced(:left, :shift_left, :shift_left, key, from: "abcd"), key.to_s
+    end
+  end
+
+  test "a paste replaces the selection, and an empty one leaves it" do
+    ui = typed("abcd", :shift_left, :shift_left)
+    ui.paste("")
+    assert_equal "abcd", ui.state.text
+    ui.paste("XY")
+    assert_equal "abXY", ui.state.text
+  end
+
+  test "undo brings back what a selection replaced, without the selection" do
+    # The cursor is where it was: at the start of what had been selected leftwards.
+    assert_equal "ab|cd", replaced(:shift_left, :shift_left, "x", "y", :ctrl_underscore, from: "abcd")
+    assert_equal "abc|d", replaced(:shift_left, :backspace, :ctrl_underscore, from: "abcd")
+  end
+
+  test "enter submits the whole value and leaves the selection" do
+    ui = typed("abcd", :shift_left, :enter, "x")
+    assert_equal ["abcd"], ui.state.log
+    assert_equal "abcx", ui.state.text
+  end
+
+  test "ctrl_c copies the selection and ends it, so that another one quits" do
+    ui = typed("abcd", :shift_left, :shift_left, :ctrl_c)
+    assert_equal "cd", ui.copied
+    assert_true ui.running?
+    assert_equal "abcd", ui.state.text
+    assert_false ui.press(:ctrl_c).running?
+  end
+
+  test "ctrl_x cuts the selection, as a step to undo" do
+    ui = typed("abcd", :shift_left, :shift_left, :ctrl_x)
+    assert_equal ["cd", "ab"], [ui.copied, ui.state.text]
+    assert_equal [], ui.state.log
+    assert_equal "abcd", ui.press(:ctrl_underscore).state.text
+  end
+
+  test "without a selection ctrl_c and ctrl_x are not taken" do
+    ui = typed("ab", :ctrl_x, :shift_left, :shift_right, :ctrl_x)
+    assert_equal %i[ctrl_x ctrl_x], ui.state.log
+    assert_nil ui.copied
+    assert_false ui.press(:ctrl_c).running?
+  end
+
+  test "nothing is copied or cut out of a masked input" do
+    app = Kudamono.app do
+      state text: "secret", log: []
+      on(:ctrl_x) { state.log << :x }
+      view { input :text, mask: true }
+    end
+    ui = start(app).press(:shift_home, :ctrl_x)
+    assert_equal [[:x], "secret", nil], [ui.state.log, ui.state.text, ui.copied]
+    assert_false ui.press(:ctrl_c).running?
+  end
+
+  test "a shift key that can't move is taken, and keeps the selection" do
+    assert_equal "|", replaced(:shift_home, :shift_left, from: "ab")
+    assert_equal [], typed("ab", :home, :shift_left, :shift_home).state.log
+  end
+
+  test "an empty input leaves the selection keys to the app" do
+    assert_equal [:shift_left], typed("", :shift_left).state.log
+  end
+
+  test "a single line input leaves shift_up to the app" do
+    assert_equal [:shift_up], typed("ab", :shift_up).state.log
+  end
+
+  test "an app change of the text drops the selection" do
+    assert_equal "app text|", replaced(:shift_home, :f1, from: "abcd")
+  end
+end
+
+class InputSelectionDrawingTest < WidgetTestCase
+  def setup
+    @state = Kudamono::State.new(draft: "abcdef")
+    @memory = {}
+  end
+
+  def input(focused: true, **options)
+    W::Input.new(:draft, state: @state, memory: @memory, **options).tap { |node| node.focused = focused }
+  end
+
+  # A new widget for each key, as each event builds the view again.
+  def press(*keys, **options) = keys.each { |key| input(**options).handle(key) }
+
+  # Reversed cells in brackets; underlined as well, in braces.
+  def shown(width = 8, **options)
+    cells = paint(input(**options), width, 1).send(:rows)[0]
+    marks = { [false, false] => "%s", [true, false] => "[%s]", [true, true] => "{%s}" }
+    cells.chunk { |cell| [cell.style.reverse, cell.style.reverse && cell.style.underline] }
+         .map { |mark, run| format(marks.fetch(mark), run.map(&:char).join) }.join.rstrip
+  end
+
+  test "shows the selection reversed, with the cursor underlined on top" do
+    press(:left, :shift_left, :shift_left)
+    assert_equal "abc{d}[e]f", shown
+    press(:right, :shift_left, :shift_left, :shift_left, :left, :shift_right, :shift_right)
+    assert_equal "ab[cd]{e}f", shown
+  end
+
+  test "shows it only while focused" do
+    press(:shift_home)
+    assert_equal "abcdef", shown(focused: false)
+    assert_equal "{a}[bcdef]", shown
+  end
+
+  test "is visible against a reversed or an underlined style" do
+    press(:shift_left, :shift_left)
+    looks = lambda do |**style|
+      [4, 5, 0].map { |x| paint(input(**style), 8, 1).style_at(x, 0) }.map { |look| [look.reverse, look.underline] }
+    end
+    assert_equal [[false, true], [false, false], [true, false]], looks.call(reverse: true)
+    assert_equal [[true, false], [true, true], [false, true]], looks.call(underline: true)
+  end
+
+  test "follows scrolling, wide characters, masks and zero width glyphs" do
+    @state.draft = "abcdefgh"
+    press(:left, :left, :shift_right, :shift_right)
+    assert_equal "f[gh]{ }", shown(4)
+    press(:home, :shift_end)
+    assert_equal "[fgh]{ }", shown(4)
+    @state.draft = "世界a\u200Bb"
+    press(:shift_home)
+    assert_equal "{世}[界ab]", shown
+    press(:end, :shift_left, :shift_left, :shift_left)
+    assert_equal "世界{a}[b]", shown
+    assert_equal "••{•}[••]", shown(mask: true)
+  end
+
+  test "drag moves the cursor to the cell and selects from where it was" do
+    node = input
+    paint(node, 8, 1)
+    node.click(1, 0)
+    node.drag(4, 0)
+    assert_equal "a[bcd]{e}f", shown
+    node.drag(2, 5)
+    assert_equal "a[b]{c}def", shown
+    node.drag(-3, -1)
+    assert_equal "{a}bcdef", shown
+  end
+end
