@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.3.2]
+
 ### Fixed
 
 - Wrapping no longer joins two words when the spaces between them don't fit on the line.
