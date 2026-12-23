@@ -5,7 +5,7 @@ require "kudamono"
 # Just enough of a terminal to tell what the bytes of an app leave on the screen:
 # printing with a pending wrap, CR, LF with scrolling, cursor moves and erasing.
 class ScreenEmulator
-  TOKEN = /\e\[[0-?]*[ -\/]*[@-~]|\e\][^\a\e]*(?:\a|\e\\)|\e.|[\r\n\a]|[^\e\r\n\a]+/m
+  TOKEN = /\e\[[0-?]{0,64}[ -\/]{0,8}[@-~]|\e\][^\a\e]*(?:\a|\e\\)|\e.|[\r\n\a]|[^\e\r\n\a]+/m
 
   attr_reader :row, :column, :scrollback
 
@@ -24,7 +24,7 @@ class ScreenEmulator
       case token
       when "\r" then move(@row, 0)
       when "\n" then line_feed
-      when /\A\e\[([0-?]*)([@-~])\z/ then control($1, $2)
+      when /\A\e\[([0-?]{0,64})([@-~])\z/ then control($1, $2)
       when /\A[\e\a]/ then nil
       else Kudamono::Width.clusters(token) { |cluster| put(cluster) }
       end
