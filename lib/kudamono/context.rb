@@ -2,6 +2,7 @@
 
 require_relative "delay"
 require_relative "error"
+require_relative "help"
 require_relative "keys"
 require_relative "state"
 
@@ -36,8 +37,8 @@ module Kudamono
 
     # What one app class declares, in one object so that the class's own instance
     # variables can't clash with it.
-    Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :watchers, :timers) do
-      def self.blank = new(nil, nil, nil, {}, {}, {}, [])
+    Words = Struct.new(:title, :view, :catch_all, :defaults, :bindings, :helps, :watchers, :timers) do
+      def self.blank = new(nil, nil, nil, {}, {}, {}, {}, [])
     end
 
     # Keys that the terminal sends as the same byte as another one.
@@ -138,6 +139,8 @@ module Kudamono
     attr_writer :screen, :wake
     # Gives the terminal back around a block; nil without a terminal.
     attr_writer :suspender
+    # What `help` says until the next view is built.
+    attr_writer :help
 
     def initialize(defaults)
       @state = State.new(defaults)
@@ -153,6 +156,8 @@ module Kudamono
       @delays = []
       @clock = nil
       @suspender = nil
+      @help = [].freeze
+      @help_asked = false
       @copied = @unsent = nil
       @memory = {}
       @used = Set.new
@@ -174,6 +179,19 @@ module Kudamono
       wake = @wake
       wake&.call
       nil
+    end
+
+    def help
+      @help_asked = true
+      @help
+    end
+
+    # Takes what `help` says for the view just built; true if the build asked and
+    # was told otherwise, so has to be done again.
+    def outdated_help?(help)
+      outdated = @help_asked && help != @help
+      @help = help
+      outdated
     end
 
     def quit=(value)
@@ -294,6 +312,7 @@ module Kudamono
       @used.clear
       @placed.clear
       @row = nil
+      @help_asked = false
       yield
       root
     ensure

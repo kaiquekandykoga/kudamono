@@ -40,6 +40,9 @@ module Kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
       @bindings = app.class.kudamono(:bindings)
       @catch_all = app.class.kudamono(:catch_all)
+      @helps = app.class.kudamono(:helps)
+      # Right for the first build too, unless a layout describes something.
+      @context.help = Help.usable([], @helps)
       @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
       @clock = clock
@@ -326,8 +329,8 @@ module Kudamono
       arm
     end
 
-    # Builds again while the focus turns out to be another than the build was
-    # told, so that `focused?` was right while building, and while the view changes
+    # Builds again while the focus, or `help`, turns out to be another than the
+    # build was told, so that they were right while building, and while the view changes
     # watched state, so that its blocks have run. Returns the focus.
     def build_focused
       started = nil
@@ -338,6 +341,7 @@ module Kudamono
         # A request for what can't be had is made again by every build.
         done = focus == (started ? started.first : @context.focus)
         @context.focus = focus
+        outdated = @context.outdated_help?(Help.usable(path_to_focus(focus), @helps))
         return focus if count == MAX_BUILDS || !running?
 
         if @watcher.pending?
@@ -346,12 +350,17 @@ module Kudamono
 
           # The blocks may have asked for another focus, as before a first build.
           started = nil
-        elsif done
+        elsif done && !outdated
           return focus
         else
           started = [focus]
         end
       end
+    end
+
+    def path_to_focus(focus)
+      focused = @focusables.find { |widget| widget.key == focus }
+      focused ? @root.path_to(focused) : []
     end
 
     def build

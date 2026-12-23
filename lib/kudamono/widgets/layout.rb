@@ -17,8 +17,11 @@ module Kudamono
       # By key, as `on` has them: what to call with the key or the pasted text.
       attr_writer :keys
 
-      def initialize(gap: 0, border: nil, title: nil, padding: 0, **options)
+      attr_reader :descriptions
+
+      def initialize(gap: 0, border: nil, title: nil, padding: 0, help: nil, **options)
         super(**options)
+        @descriptions = described(help)
         @gap = spacing(:gap, gap)
         border ||= :single if title
         text = Width.clean(title || "").tr("\n", " ")
@@ -35,6 +38,8 @@ module Kudamono
 
       # Whether it has a place to be kept from one build to the next.
       def remembers_position? = false
+
+      def takes?(key) = !!@keys&.[](key)
 
       def handle(key)
         return false unless @keys
@@ -74,6 +79,18 @@ module Kudamono
       end
 
       private
+
+      # `help:` names keys as `keys:` does.
+      def described(help)
+        return {} if help.nil?
+        raise ArgumentError, "help needs a hash, not #{help.inspect}" unless help.is_a?(Hash)
+
+        help.each_with_object({}) do |(names, text), table|
+          keys = []
+          Context.each_of(names, "help") { |name| keys << Context.binding_key(name) }
+          Help.describe(table, keys, text)
+        end
+      end
 
       def index_of(child) = children.index(child)
 

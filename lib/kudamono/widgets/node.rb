@@ -48,6 +48,12 @@ module Kudamono
       # Takes a key pressed on it or inside it; false lets it go further out.
       def handle(_key) = false
 
+      # Whether `handle` has a use for the key of that name, for `help`.
+      def takes?(_key) = false
+
+      # The keys it has a `help:` for, as a table of `Help`.
+      def descriptions = {}
+
       # Whether something in here takes the focus away from `child`.
       def covers?(_child) = false
 

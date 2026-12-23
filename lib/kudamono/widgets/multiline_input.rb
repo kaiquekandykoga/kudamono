@@ -7,6 +7,9 @@ module Kudamono
   module Widgets
     # A text field of several lines, soft wrapped, which scrolls to the cursor's row.
     class MultilineInput < Input
+      # Up and down count, though on the first and last rows they go on further.
+      def takes?(key) = %i[up down enter alt_enter shift_enter].include?(key) || super
+
       def handle(key)
         take_over_changes
         return move_by_rows(-1) if key == :up

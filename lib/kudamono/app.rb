@@ -28,14 +28,21 @@ module Kudamono
       end
 
       # Binds keys, or every otherwise unhandled key when none are given. With
-      # `change:`, the block runs when that state changes.
-      def on(*keys, change: nil, &block)
+      # `change:`, the block runs when that state changes. `help:` describes the keys.
+      def on(*keys, change: nil, help: nil, &block)
         change ||= nil # false means none too
+        unless help.nil? || (block && !change && !keys.empty?)
+          raise ArgumentError, "on(help:) needs keys and a block, and no change:"
+        end
+
         Context.each_of(change, "on") { |name| kudamono_words.watchers[state_name(name)] = block } unless change.nil?
         # false, unlike nil, drops the inherited one.
         return kudamono_words.catch_all = block || false if keys.empty? && !change
 
-        Context.each_of(keys, "on") { |key| kudamono_words.bindings[Context.binding_key(key)] = block }
+        bound = []
+        Context.each_of(keys, "on") { |key| bound << Context.binding_key(key) }
+        bound.each { |key| kudamono_words.bindings[key] = block }
+        Help.describe(kudamono_words.helps, bound, help)
       end
 
       # With `if:`, a block or the name of a state or method, the timer runs only
@@ -63,6 +70,12 @@ module Kudamono
 
       def defaults = (inherited_value(:defaults) || {}).merge(kudamono_words.defaults)
       def bindings = (inherited_value(:bindings) || {}).merge(kudamono_words.bindings)
+      # A binding of the class's own replaces the description it inherits too.
+      def helps
+        inherited = (inherited_value(:helps) || {}).reject { |key, _| kudamono_words.bindings.key?(key) }
+        inherited.merge(kudamono_words.helps)
+      end
+
       def watchers = (inherited_value(:watchers) || {}).merge(kudamono_words.watchers)
       def timers = (inherited_value(:timers) || []) + kudamono_words.timers
       def catch_all
@@ -124,6 +137,9 @@ module Kudamono
       kudamono.copy(text)
       nil
     end
+
+    # What the keys do now, as pairs of keys and a text, for those described.
+    def help = kudamono.help
 
     # The size of the terminal in cells.
     def screen = kudamono.screen

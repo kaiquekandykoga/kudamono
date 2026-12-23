@@ -6,6 +6,12 @@ module Kudamono
   module Widgets
     # A one line text field editing a state string.
     class Input < Focusable
+      # The keys that `handle` acts on, besides typed text and Enter.
+      EDITING = %i[
+        paste backspace delete ctrl_u ctrl_w alt_backspace ctrl_backspace
+        left right ctrl_left alt_left alt_b ctrl_right alt_right alt_f home ctrl_a end ctrl_e
+      ].freeze
+
       # `memory` outlives the widget, which is rebuilt after every event, for as long
       # as the input stays in the view.
       def initialize(key, state:, memory:, on_enter: nil, placeholder: "", mask: nil, **options)
@@ -21,6 +27,8 @@ module Kudamono
         forget_cursor unless @memory[:value] == @value
         move(cursor)
       end
+
+      def takes?(key) = key.is_a?(String) || EDITING.include?(key) || (key == :enter && !@on_enter.nil?)
 
       def handle(key)
         take_over_changes
