@@ -291,4 +291,86 @@ class LabelTest < WidgetTestCase
     end
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 10
   end
+
+  test "an array is spans joined as one text, each with its style" do
+    node = label(["Press ", ["q", { bold: true }], " to ", :quit, ["!"]])
+    assert_equal ["Press q to quit!"], lines(node, 16, 1)
+    assert_equal [["Press ", style], ["q", style(bold: true)], [" to quit!", style]], runs(node, 16)
+    assert_equal [["ab", style]], runs(label([["a"], "b"]), 2)
+    assert_equal 16, node.natural_width(40)
+  end
+
+  test "span styles go on top of the label's, false turning off" do
+    node = label(["a", ["b", { bold: false, fg: :red }], ["c", { fg: false, reverse: false }]],
+                 bold: true, fg: :blue, reverse: true)
+    own = { bold: true, fg: :blue, reverse: true }
+    assert_equal [["a", style(**own)], ["b", style(**own, bold: false, fg: :red)],
+                  ["c", style(bold: true)]], runs(node, 3)
+  end
+
+  test "spans of another shape and unknown styles are refused when the label is made" do
+    { [[]] => "a span is a text or [text, style hash], not []",
+      [["a", :red]] => "a span is a text or [text, style hash], not [\"a\", :red]",
+      [["a", {}, 1]] => "a span is a text or [text, style hash], not [\"a\", {}, 1]",
+      [[["a"], {}]] => "a span is a text or [text, style hash], not [[\"a\"], {}]",
+      [["a", { colour: :red }]] => "unknown style :colour",
+      [["a", { fg: :mauve }]] => "unknown colour :mauve" }.each do |content, message|
+      error = assert_raise(ArgumentError, content.inspect) { label(content) }
+      assert_equal message, error.message
+    end
+  end
+
+  test "an empty array is an empty label" do
+    assert_equal lines(label(""), 4, 1), lines(label([]), 4, 1)
+    assert_equal [0, 1], [label([]).natural_width(9), label([]).natural_height(9)]
+  end
+
+  test "colours in a span's text go on top of its style and end with it" do
+    node = label([["a\e[31mb\e[1mc", { fg: :blue, underline: true }], "d"])
+    assert_equal [["a", style(fg: :blue, underline: true)], ["b", style(fg: :red, underline: true)],
+                  ["c", style(fg: :red, underline: true, bold: true)], ["d", style]], runs(node, 4)
+  end
+
+  test "span text is cleaned, and its newlines break the line" do
+    node = label([["a\e]52;c;eA==\a\a\nb", { fg: :red }], "c\td\e"])
+    assert_equal ["a", "bc d"], lines(node, 5, 2)
+    assert_equal [["bc", style(fg: :red)]], runs(label(["x\n", ["bc", { fg: :red }]]), 2, 2, 1)
+  end
+
+  test "spans wrap, align and are cut as one text" do
+    spans = ["ab c", ["d ef", { fg: :red }]]
+    assert_equal [["ab ", style]], runs(label(spans), 3, 3, 0)
+    assert_equal [["c", style], ["d", style(fg: :red)], [" ", style]], runs(label(spans), 3, 3, 1)
+    assert_equal [[" ab c", style], ["d ef", style(fg: :red)]], runs(label(spans, align: :right), 9)
+    assert_equal [["ab c", style], ["d\u2026", style(fg: :red)]], runs(label(spans, wrap: :ellipsis), 6)
+    assert_equal [["ab\u2026", style], ["ef", style(fg: :red)]], runs(label(spans, wrap: :middle), 5)
+    assert_equal [["ab c", style], ["d", style(fg: :red)]], runs(label(spans, wrap: false), 5)
+  end
+
+  test "a cluster made of two spans looks as it starts" do
+    node = label([["e", { fg: :red }], ["\u0301x", { fg: :blue }]])
+    assert_equal [["e\u0301", style(fg: :red)], ["x", style(fg: :blue)]], runs(node, 2)
+  end
+
+  test "a label keeps the spans it was made with, and leaves the array alone" do
+    colour = +"#ff0000"
+    text = +"ab"
+    look = { fg: colour }
+    spans = [[text, look].freeze, "c"].freeze
+    node = label(spans)
+    colour.replace("#00ff00")
+    text << "z"
+    look[:bold] = true
+    assert_equal [["ab", style(fg: "#ff0000")], ["c", style]], runs(node, 3)
+
+    mine = ["a"]
+    node = label(mine)
+    mine << "b"
+    assert_equal ["a"], lines(node, 2, 1)
+  end
+
+  test "nil in a span's style is not given, and a link is cleaned" do
+    assert_equal [["a", style(fg: :red)]], runs(label([["a", { fg: nil }]], fg: :red), 1)
+    assert_equal [["a", style(link: "http://x")]], runs(label([["a", { link: "http://\ex" }]]), 1)
+  end
 end

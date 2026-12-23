@@ -13,10 +13,7 @@ module Kudamono
 
       def initialize(content, align: :left, wrap: true, **options)
         super(**options)
-        text = content.to_s
-        @content = Width.clean(text)
-        # Most text is its own clean form, which a comparison tells without allocating.
-        @runs = Ansi.parse(text) if text != @content && Width.decode(text).match?(/[\e\u009B]/)
+        content.is_a?(Array) ? take_spans(content) : take_text(content.to_s)
         @align = ALIGNMENTS.fetch(align.nil? ? :left : align) { raise ArgumentError, "unknown align #{align.inspect}" }
         @cut = wrap if CUTS.include?(wrap)
         if !@cut && (wrap.is_a?(Symbol) || wrap.is_a?(String))
@@ -30,6 +27,39 @@ module Kudamono
       end
 
       private
+
+      def take_text(text)
+        @content = Width.clean(text)
+        # Most text is its own clean form, which a comparison tells without allocating.
+        @runs = Ansi.parse(text) if text != @content && Width.decode(text).match?(/[\e\u009B]/)
+      end
+
+      # Spans become runs like those of text with colours, so that all else is shared.
+      def take_spans(spans)
+        @runs = spans.flat_map { |span| span_runs(span) }
+        @content = @runs.map(&:first).join
+      end
+
+      def span_runs(span)
+        text, look = span.is_a?(Array) ? parts_of(span) : [span, {}]
+        Ansi.parse(text.to_s).map { |piece, colours| [piece, look.merge(colours)] }
+      end
+
+      def parts_of(span)
+        text, styles = span
+        styles = {} if span.size == 1
+        return text, span_look(styles) if span.size.between?(1, 2) && !text.is_a?(Array) && styles.is_a?(Hash)
+
+        raise ArgumentError, "a span is a text or [text, style hash], not #{span.inspect}"
+      end
+
+      # The one place where the style hash of a span turns into styles.
+      def span_look(styles)
+        unknown = styles.keys - Style.members
+        raise ArgumentError, "unknown style #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+
+        Style.overrides(styles)
+      end
 
       def content_width(max)
         @longest ||= lines.map { |line| Width.of(line) }.max || 0
