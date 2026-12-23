@@ -49,10 +49,14 @@ module Kudamono
     end
 
     # The block runs on Enter with the value. A multiline one takes several lines.
+    # With `in:` it edits that field of another object than the state. `name:` is
+    # what `focus` calls it.
     def input(key, multiline: false, **options, &block)
-      Widgets::Node.refuse(options.keys & %i[state memory on_enter])
+      Widgets::Node.refuse(options.keys & %i[state field memory on_enter])
       widget = multiline ? Widgets::MultilineInput : Widgets::Input
-      kudamono.add(widget.new(key, **kudamono.binding_for(self, key, block), **options))
+      # `in` is a keyword, so it can't be a parameter; nor is `in: nil` the same as none.
+      binding = kudamono.binding_for(self, key, block, options.slice(:in, :name))
+      kudamono.add(widget.new(binding.delete(:key), **binding, **options.except(:in, :name)))
     end
   end
 end

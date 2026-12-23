@@ -560,3 +560,127 @@ class InputCursorTest < AppTestCase
   end
 
 end
+
+class BoundInputTest < AppTestCase
+  Todo = Struct.new(:title)
+
+  test "in: edits a field of another object" do
+    todo = Todo.new("milk")
+    hash = { "title" => "a" }
+    names = %w[x y]
+    start do
+      view do
+        input :title, in: todo
+        input "title", in: hash
+        input 1, in: names
+      end
+    end.press("!", :tab, "b", :tab, "z")
+    assert_equal "milk!", todo.title
+    assert_equal({ "title" => "ab" }, hash)
+    assert_equal %w[x yz], names
+  end
+
+  test "a missing hash key reads as empty and is written by typing" do
+    hash = {}
+    ui = start(width: 10, height: 1) { view { input :note, in: hash, placeholder: "new" } }
+    assert_equal "new", ui.to_s.rstrip
+    ui.press("a")
+    assert_equal({ note: "a" }, hash)
+  end
+
+  test "in: nil and what has no such field raise when the view is built" do
+    [nil, Data.define(:title).new("a"), Object.new].each do |target|
+      error = assert_raise(ArgumentError) do
+        start { state title: ""; view { input :title, in: target } }
+      end
+      assert_include error.message, "title="
+    end
+  end
+
+  test "the object never gets the string the widget keeps" do
+    hash = { title: "a" }
+    ui = start(width: 10, height: 1) { view { input :title, in: hash } }
+    ui.press("b")
+    hash[:title] << "c"
+    ui.press("d")
+    assert_equal "abcd", hash[:title]
+  end
+
+  test "submits the value with a block" do
+    sent = []
+    hash = { title: "a" }
+    start { view { input(:title, in: hash) { |value| sent << value } } }.press(:enter)
+    assert_equal ["a"], sent
+  end
+
+  test "name: is what focus and focused? call an input" do
+    ui = start(width: 20, height: 3) do
+      state a: "", b: ""
+      on(:f1) { focus(:second) }
+      view do
+        input :a
+        input :b, name: "second"
+        label "second" if focused?(:second)
+      end
+    end
+    ui.press(:f1, "x")
+    assert_equal "x", ui.state.b
+    assert_include ui.to_s, "second"
+  end
+
+  test "a bound input can be named too, and keeps focus when the object is replaced" do
+    app = Kudamono.app do
+      state todo: { title: "" }, other: ""
+      on(:f1) { state.todo = state.todo.dup }
+      view do
+        input :other
+        input :title, in: state.todo, name: :title
+      end
+    end
+    assert_equal "ab", start(app).press(:tab, "a", :f1, "b").state.todo[:title]
+  end
+
+  # One input for each todo, in a counted list.
+  LIST = Kudamono.app do
+    state todos: [Todo.new("one"), Todo.new("two"), Todo.new("six")], seen: nil
+    on(:f1) { state.todos = state.todos.reverse }
+    on(:f2) { state.todos = state.todos.drop(1) }
+    on(change: :todos) { |todos| state.seen = todos.map(&:title) }
+    view do
+      vertical(count: state.todos.size) { |i| input :title, in: state.todos[i] }
+    end
+  end
+
+  def titles(ui) = ui.state.todos.map(&:title)
+
+  test "focus and cursor follow the record when the list is reordered" do
+    ui = start(LIST).press(:tab, :home, :right, :f1, "X")
+    assert_equal ["six", "tXwo", "one"], titles(ui)
+  end
+
+  test "focus is settled when the record goes away" do
+    ui = start(LIST).press(:f2, "!")
+    assert_equal ["two!", "six"], titles(ui)
+  end
+
+  test "on(change:) sees edits made in an object of the state" do
+    assert_equal ["one!", "two", "six"], start(LIST).press("!").state.seen
+  end
+
+  test "an editable table in a grid, over an array of hashes" do
+    ui = start(width: 30, height: 4) do
+      state rows: [{ name: "a", qty: "1" }, { name: "b", qty: "2" }]
+      on(:f1) { state.rows = state.rows.reverse }
+      view do
+        grid columns: 2 do
+          state.rows.each do |row|
+            input :name, in: row
+            input :qty, in: row
+          end
+        end
+      end
+    end
+    ui.press(:tab, "0", :tab, "c", :f1, "d")
+    assert_equal [{ name: "bcd", qty: "2" }, { name: "a", qty: "10" }], ui.state.rows
+  end
+end

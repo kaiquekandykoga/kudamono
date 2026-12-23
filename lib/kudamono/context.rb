@@ -2,6 +2,7 @@
 
 require_relative "delay"
 require_relative "error"
+require_relative "field"
 require_relative "help"
 require_relative "keys"
 require_relative "state"
@@ -388,12 +389,13 @@ module Kudamono
       end
     end
 
-    def binding_for(app, key, block)
-      raise ArgumentError, "input needs the name of a state, not #{key.inspect}" unless key.respond_to?(:to_sym)
-
+    # What an input is built with. `source` holds the `in:` and `name:` it was given.
+    def binding_for(app, key, block, source)
+      bound = source.key?(:in) ? { state: Field.new(source[:in], key) } : state_binding(key)
+      id = key_for(source[:name]) || (source.key?(:in) ? bound[:state].identity : bound[:field])
       on_enter = block && ->(*args) { run_block(app, block, *args) }
-      @used << key.to_sym
-      { state: state, memory: (@memory[key.to_sym] ||= {}), on_enter: on_enter }
+      @used << id
+      { key: id, **bound, memory: (@memory[id] ||= {}), on_enter: on_enter }
     end
 
     # Drops what is remembered about inputs and lists the latest build didn't have.
@@ -419,6 +421,12 @@ module Kudamono
       @containers = []
       @aside = false
       @used, @placed, @positions, @memory, @occurrences = kept
+    end
+
+    def state_binding(key)
+      raise ArgumentError, "input needs the name of a state, not #{key.inspect}" unless key.respond_to?(:to_sym)
+
+      { state: state, field: key.to_sym }
     end
 
     # Of lists with the same name, only the first has one.

@@ -14,14 +14,15 @@ module Kudamono
 
       # `memory` outlives the widget, which is rebuilt after every event, for as long
       # as the input stays in the view.
-      def initialize(key, state:, memory:, on_enter: nil, placeholder: "", mask: nil, **options)
-        super(key.to_sym, **options)
+      def initialize(key, state:, memory:, field: key, on_enter: nil, placeholder: "", mask: nil, **options)
+        super(key.is_a?(String) ? key.to_sym : key, **options)
         @state = state
+        @field = field
         @memory = memory
         @on_enter = on_enter
         @placeholder = Width.clean(placeholder || "").tr("\n", " ")
         @mask = mask && mask_glyph(mask)
-        @value = Width.clean(@state[@key])
+        @value = Width.clean(@state[@field])
         split_value(@value)
         # The cursor belongs to the text it was left in: the app has changed it.
         forget_cursor unless @memory[:value] == @value
@@ -81,7 +82,7 @@ module Kudamono
 
       # The app may have changed the state since this widget was made.
       def take_over_changes
-        value = Width.clean(@state[@key])
+        value = Width.clean(@state[@field])
         return if value == @value
 
         @value = value
@@ -116,7 +117,7 @@ module Kudamono
       def replace(text)
         # The app may change the string it is given in place.
         @value = text.dup
-        @state[@key] = text
+        @state[@field] = text
         split_value(text)
       end
 
