@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "app_helper"
 require "widget_helper"
 require "timeout"
 
@@ -607,5 +608,388 @@ class LayoutTest < WidgetTestCase
     assert_equal 1, vertical.natural_height(3)
     horizontal = tree(W::Horizontal.new, label("x", height: 0, grow: 3), label("a", grow: 1))
     assert_equal 1, horizontal.natural_width(20)
+  end
+end
+
+class LayoutFocusTest < AppTestCase
+  Files = Kudamono.app do
+    state log: []
+    view do
+      button("top", name: :top) { state.log << :top }
+      vertical name: :files, fg: (:cyan if focused?(:files)) do
+        label "file"
+        button("open", name: :open) { state.log << :open }
+      end
+    end
+  end
+
+  test "a named layout is a tab stop before what is inside it" do
+    screen = start(Files)
+    seen = 4.times.map do
+      focused = %i[top files open].find { |name| screen.app.focused?(name) }
+      screen.press(:tab)
+      focused
+    end
+    assert_equal %i[top files open top], seen
+  end
+
+  test "the first focusable named layout has the focus and is told so while building" do
+    screen = start do
+      view { vertical(name: "list") { label "x", reverse: focused?(:list) } }
+    end
+    assert_true screen.app.focused?(:list)
+    assert_true screen.style_at("x").reverse
+  end
+
+  test "every layout takes a name, and a hidden one is out of reach" do
+    screen = start do
+      view do
+        vertical(name: :gone, height: 0) { label "x" }
+        horizontal(name: :row) { label "a" }
+        grid(name: :cells, columns: 1) { label "b" }
+        overlay(name: :stack) { label "c" }
+        vertical(name: nil) { label "d" }
+      end
+    end
+    seen = 4.times.map do
+      focused = %i[gone row cells stack].find { |name| screen.app.focused?(name) }
+      screen.press(:tab)
+      focused
+    end
+    assert_equal %i[row cells stack row], seen
+  end
+
+  Chain = Kudamono.app do
+    state log: [], field: ""
+    on("a", "b", "c", "d") { |key| state.log << [:app, key] }
+    on(:paste) { |text| state.log << [:app, text] }
+    view do
+      outer = ->(text) { state.log << [:outer, text] }
+      vertical keys: { %w[a b c] => outer, paste: outer } do
+        vertical name: :list, keys: { %w[a b] => ->(key) { state.log << [:list, key] } } do
+          input :field
+        end
+        button("other", name: :other) {}
+      end
+    end
+  end
+
+  test "keys go from the focused widget out through the layouts to the app" do
+    screen = start(Chain)
+    screen.press(:tab) # the input
+    screen.press("a")
+    assert_equal ["a", []], [screen.state.field, screen.state.log]
+    screen.app.focus(:list)
+    screen.deliver
+    screen.press(%w[a b c d])
+    assert_equal [[:list, "a"], [:list, "b"], [:outer, "c"], [:app, "d"]], screen.state.log
+    screen.state.log.clear
+    screen.app.focus(:other)
+    screen.deliver
+    screen.press("a", "d")
+    assert_equal [[:outer, "a"], [:app, "d"]], screen.state.log
+  end
+
+  test "a focused input takes a paste before the layouts do" do
+    screen = start(Chain)
+    screen.press(:tab)
+    screen.paste("zz")
+    assert_equal ["zz", []], [screen.state.field, screen.state.log]
+    screen.press(:shift_tab)
+    screen.paste("yy")
+    assert_equal [[:outer, "yy"]], screen.state.log
+  end
+
+  test "no layout's keys run while nothing has the focus" do
+    screen = start(Chain)
+    screen.app.focus(nil)
+    screen.deliver
+    screen.press("a")
+    screen.paste("p")
+    assert_equal [[:app, "a"], [:app, "p"]], screen.state.log
+  end
+
+  test "keys take what on takes, later ones win and nil or false leave a key unbound" do
+    app = Kudamono.app do
+      state log: []
+      on { |key| state.log << [:app, key] }
+      view do
+        vertical keys: { (1..3) => ->(key) { state.log << key }, 2 => nil, "3" => false,
+                         "enter" => -> { state.log << :enter }, :ctrl_h => -> { state.log << :back },
+                         Set[%i[up k]] => -> { state.log << :up },
+                         "q" => -> { state.log << 1 }, ["q"] => -> { state.log << 2 } } do
+          button("x", name: :x) {}
+        end
+      end
+    end
+    screen = start(app)
+    screen.press("1", "2", "3", :enter, :backspace, :up, "k", "q")
+    assert_equal ["1", [:app, "2"], [:app, "3"], :back, :up, :up, 2], screen.state.log
+  end
+
+  test "key blocks may be procs, lambdas, methods and names of methods" do
+    app = Kudamono.app do
+      state log: []
+      define_method(:delete) { |key| state.log << [:delete, key] }
+      define_method(:bare) { state.log << :bare }
+      define_method(:secret) { state.log << :secret }
+      private :secret
+      view do
+        vertical keys: { "a" => proc { |key| state.log << key }, "b" => -> { state.log << :lambda },
+                         "c" => method(:delete), "d" => :delete, "e" => :bare, "f" => :secret,
+                         "g" => ->(*keys) { state.log << keys } } do
+          button("x", name: :x) {}
+        end
+      end
+    end
+    screen = start(app)
+    screen.press(%w[a b c d e f g])
+    assert_equal ["a", :lambda, [:delete, "c"], [:delete, "d"], :bare, :secret, ["g"]], screen.state.log
+  end
+
+  test "keys refuses what is not a hash of blocks, in every layout" do
+    [{ keys: 5 }, { keys: false }, { keys: [["a", -> {}]] }, { keys: { "a" => 5 } }, { keys: { "a" => true } },
+     { keys: { (1..) => -> {} } }].each do |options|
+      %i[vertical horizontal overlay].each do |word|
+        assert_raise(ArgumentError, "#{word} #{options}") { start { view { public_send(word, **options) } } }
+      end
+      assert_raise(ArgumentError) { start { view { grid(columns: 1, **options) } } }
+    end
+    error = assert_raise(ArgumentError) { start { view { vertical(keys: { "a" => 5 }) } } }
+    assert_equal "keys needs blocks, not 5", error.message
+  end
+
+  test "keys without a name does not make a layout focusable, and works around buttons" do
+    app = Kudamono.app do
+      state open: true
+      view do
+        grid columns: 1, keys: { esc: -> { state.open = false } } do
+          button("Yes", name: :yes) {} if state.open
+          label "closed" unless state.open
+        end
+      end
+    end
+    screen = start(app)
+    assert_true screen.app.focused?(:yes)
+    screen.press(:esc)
+    assert_false screen.state.open
+    screen.press(:esc)
+    assert_match "closed", screen.to_s
+  end
+
+  test "a key block may quit or remove its layout" do
+    app = Kudamono.app do
+      state gone: false
+      view do
+        horizontal keys: { "q" => :quit } do
+          vertical(name: :list, keys: { "x" => -> { state.gone = true } }) { label "list" } unless state.gone
+          button("ok", name: :ok) {}
+        end
+      end
+    end
+    screen = start(app)
+    screen.press("x")
+    assert_true screen.app.focused?(:ok)
+    screen.press("q")
+    assert_false screen.running?
+  end
+
+  test "a dialog covers a named list and gives it the focus back" do
+    app = Kudamono.app do
+      state dialog: false, log: []
+      view do
+        overlay do
+          vertical name: :list, keys: { "d" => -> { state.dialog = true } } do
+            button("row", name: :row) {}
+          end
+          if state.dialog
+            vertical(title: "Sure?", keys: { esc: -> { state.dialog = false } }) { button("yes", name: :yes) {} }
+          end
+        end
+      end
+    end
+    screen = start(app)
+    screen.press("d")
+    assert_true screen.app.focused?(:yes)
+    screen.press("d")
+    screen.press(:esc)
+    assert_true screen.app.focused?(:list)
+  end
+
+  test "of layouts and inputs with the same name the first has the focus" do
+    app = Kudamono.app do
+      state q: "", log: []
+      view do
+        vertical(name: :q, keys: { "a" => -> { state.log << :outer } }) do
+          vertical(name: :inner, keys: { "a" => -> { state.log << :inner } }) { input :q }
+        end
+      end
+    end
+    screen = start(app)
+    screen.press("a")
+    screen.press(:tab, "a")
+    assert_equal [%i[outer inner], ""], [screen.state.log, screen.state.q]
+    screen.press(:tab)
+    assert_true screen.app.focused?(:q)
+  end
+end
+
+class CountedListTest < AppTestCase
+  # Heights of the rows, in a cycle: fixed or natural, never less than 1.
+  HEIGHTS = [[1], [2, 1, 3], [1, 1, 7]].freeze
+
+  Lists = Kudamono.app do
+    state counted: false, count: 12, scroll: nil, heights: [1], fixed: false, gap: 0, padding: 0, border: nil, height: 5
+
+    define_method(:row) do |index|
+      lines = state.heights[index % state.heights.size]
+      text = Array.new(lines) { |line| "#{index}.#{line}" }.join("\n")
+      state.fixed ? label(text, height: lines) : label(text)
+    end
+
+    view do
+      options = { gap: state.gap, padding: state.padding, border: state.border, scroll_to: state.scroll,
+                  height: state.height }
+      if state.counted
+        vertical(count: state.count, **options) { |index| row(index) }
+      else
+        vertical(**options) { state.count.times { |index| row(index) } }
+      end
+    end
+  end
+
+  test "a counted list looks just like the whole one" do
+    screen = start(Lists, width: 12, height: 6)
+    scrolls = [nil, -3, 0, 1, 2.7, 5, 9, 11, 40, Float::NAN, Float::INFINITY]
+    shapes = [0, 1, 4, 12].product([0, 1], [0, 1], [nil, :single], [1, 4, 6, nil])
+    different = shapes.each_with_index.filter_map do |(count, gap, padding, border, height), number|
+      state = screen.state
+      state.count = count
+      state.gap = gap
+      state.padding = padding
+      state.border = border
+      state.height = height
+      state.heights = HEIGHTS[number % 3]
+      state.fixed = (number % 2).zero?
+      wrong = scrolls.reject { |scroll| drawn(screen, scroll, false) == drawn(screen, scroll, true) }
+      [count, gap, padding, border, height, state.heights, state.fixed, wrong] unless wrong.empty?
+    end
+    assert_equal [], different
+  end
+
+  test "a long list builds only what can be in sight" do
+    app = Kudamono.app do
+      state calls: [], selected: 0
+      view do
+        vertical(count: 1_000_000, scroll_to: state.selected) do |index|
+          state.calls << index
+          label "item #{index}"
+        end
+      end
+    end
+    screen = start(app, width: 20, height: 5)
+    assert_operator screen.state.calls.size, :<=, 10
+    screen.state.calls.clear
+    screen.state.selected = 500_000
+    screen.deliver
+    assert_equal (499_996..500_004).to_a, screen.state.calls
+    assert_match "item 500000", screen.to_s
+  end
+
+  test "count is an Integer of 0 or more, and only for vertical" do
+    [-1, 1.5, "3", false].each do |count|
+      assert_raise(ArgumentError, count.inspect) { start { view { vertical(count: count) { label "x" } } } }
+    end
+    %i[horizontal overlay].each do |word|
+      error = assert_raise(ArgumentError) { start { view { public_send(word, count: 1) } } }
+      assert_match "unknown option :count", error.message
+    end
+    assert_equal "", start { view { vertical(count: 0) { |i| label i } } }.to_s.strip
+    assert_equal "nil", start { view { vertical(count: nil) { |i| label i.inspect } } }.to_s.strip
+  end
+
+  test "each call adds exactly one widget" do
+    none = proc { view { vertical(count: 3) { |_| nil } } }
+    two = proc { view { vertical(count: 3) { |i| 2.times { label i } } } }
+    { 0 => none, 2 => two }.each do |added, app|
+      error = assert_raise(Kudamono::Error) { start(&app) }
+      assert_match(/index 0 added #{added}\b/, error.message)
+    end
+  end
+
+  test "a symbol block names a method, which only gets the index it needs" do
+    screen = start do
+      define_method(:row) { |index| label "row #{index}" }
+      define_method(:dash) { label "-" }
+      view do
+        vertical(count: 2, &:row)
+        vertical(count: 2, &:dash)
+        vertical(count: 1, &-> { label "lambda" })
+      end
+    end
+    assert_equal "row 0\nrow 1\n-\n-\nlambda", screen.to_s.rstrip
+  end
+
+  test "a failed row leaves the containers in order" do
+    screen = start do
+      view do
+        begin
+          vertical(count: 3) { |_| vertical { raise "no" } }
+        rescue RuntimeError
+          label "after"
+        end
+      end
+    end
+    assert_equal "after", screen.to_s.strip
+  end
+
+  test "rows have buttons, inputs and keys, nested in other layouts" do
+    app = Kudamono.app do
+      state log: [], selected: 0, a: "", b: ""
+      view do
+        overlay do
+          horizontal do
+            vertical(count: 2, name: :list, grow: 1, keys: { "x" => -> { state.log << :list } }) do |i|
+              horizontal(keys: { "y" => -> { state.log << i } }) do
+                button("go#{i}", name: :"go#{i}") { state.log << :"go#{i}" }
+                input(%i[a b][i])
+              end
+            end
+          end
+        end
+      end
+    end
+    screen = start(app)
+    screen.press(:tab, :enter, "x", "y", :tab, "z")
+    assert_equal [:go0, :list, 0], screen.state.log
+    screen.press(:tab, "y")
+    assert_equal ["z", 1], [screen.state.a, screen.state.log.last]
+  end
+
+  test "an unnamed button stays the same one as the rows built move" do
+    app = Kudamono.app do
+      state selected: 50, log: []
+      on(:down) { state.selected += 1 }
+      view do
+        vertical(count: 100, scroll_to: state.selected) do |i|
+          button(i.to_s) { state.log << i }
+        end
+      end
+    end
+    screen = start(app, height: 4)
+    3.times { screen.press(:tab) }
+    screen.press(:enter)
+    screen.press(:down, :down)
+    screen.press(:enter)
+    assert_equal screen.state.log.first, screen.state.log.last
+  end
+
+  private
+
+  def drawn(screen, scroll, counted)
+    screen.state.scroll = scroll
+    screen.state.counted = counted
+    screen.deliver
+    screen.to_s
   end
 end

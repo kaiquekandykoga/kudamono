@@ -278,4 +278,42 @@ class TestingTest < AppTestCase
   test "press composes a decomposed character" do
     assert_equal ["é"], pressed("e\u0301")
   end
+
+  test "style_at gives the style of a cell or of the first place of a text" do
+    screen = start(width: 12, height: 3) do
+      view do
+        label "ab Save", fg: :red
+        label "日本 Go Save", bold: true
+      end
+    end
+    assert_equal :red, screen.style_at(0, 0).fg
+    assert_equal :red, screen.style_at("Save").fg
+    assert_true screen.style_at("Go").bold
+    assert_true screen.style_at("本").bold
+    assert_true screen.style_at(1, 1).bold
+    assert_equal Kudamono::Style.new, screen.style_at(0, 2)
+  end
+
+  test "style_at finds a text behind wide characters at its column" do
+    screen = start(width: 10, height: 1) do
+      view do
+        horizontal do
+          label "日本", width: 4
+          label "x", fg: :red
+        end
+      end
+    end
+    assert_equal :red, screen.style_at("x").fg
+    assert_equal :red, screen.style_at(4, 0).fg
+    assert_nil screen.style_at(3, 0).fg
+  end
+
+  test "style_at refuses places outside of the screen and text that is not there" do
+    screen = start(width: 4, height: 2) { view { label "ab cd" } }
+    [[-1, 0], [4, 0], [0, 2], [0, -1], [0, nil], [0.5, 0]].each do |x, y|
+      assert_raise(ArgumentError, "#{x}, #{y}") { screen.style_at(x, y) }
+    end
+    error = assert_raise(ArgumentError) { screen.style_at("ab cd") }
+    assert_match "ab cd", error.message
+  end
 end

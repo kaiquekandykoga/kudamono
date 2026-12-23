@@ -36,6 +36,15 @@ module Kudamono
         canvas.clip(rect) { draw(canvas, rect) }
       end
 
+      # What tells a widget that can have focus from the others; nil for the rest.
+      def key = nil
+
+      # Takes a key pressed on it or inside it; false lets it go further out.
+      def handle(_key) = false
+
+      # The widgets from this one down to `node`; nil if it isn't in here.
+      def path_to(node) = ([self] if equal?(node))
+
       # Depth-first walk over this widget and everything inside it.
       def each(&block) = yield(self)
 

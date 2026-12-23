@@ -270,7 +270,7 @@ module Kudamono
     # recently covered that is uncovered again, then to where it was before a
     # request that can't be met, or else to the first one.
     def resolve_focus
-      present = @root.enum_for(:each).grep(Widgets::Focusable).map(&:key)
+      present = @root.enum_for(:each).filter_map(&:key)
       @context.drop_missing_requests(present)
       # A request for a name the view lacks leaves a blur as it was.
       @context.blurred = true if @context.previously_blurred? && !present.include?(@context.focus)
@@ -334,7 +334,7 @@ module Kudamono
     end
 
     def dispatch(key)
-      return if @focusables.find(&:focused)&.handle(key)
+      return if taken?(key)
       return dispatch_paste(key.text) if key.is_a?(Keys::Paste)
 
       if (binding = @bindings[key])
@@ -347,6 +347,13 @@ module Kudamono
       elsif @catch_all
         @context.run_block(app, @catch_all, key)
       end
+    end
+
+    # Offers the key to the focused widget, then to the layouts around it, the
+    # innermost first.
+    def taken?(key)
+      focused = @focusables.find(&:focused) or return false
+      @root.path_to(focused).reverse_each.any? { |widget| widget.handle(key) }
     end
 
     # A paste is not a key, so it has no defaults and no catch-all.

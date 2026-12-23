@@ -88,6 +88,20 @@ module Kudamono
       @clip = previous
     end
 
+    def style_at(x, y) = @rows[y][x].style
+
+    # The column and row where `text` first is, from the top; nil if it is nowhere.
+    def find(text)
+      @rows.each_with_index do |row, y|
+        line, columns = searchable(row)
+        at = -1
+        while (at = line.index(text, at + 1))
+          return [columns[at], y] if columns[at]
+        end
+      end
+      nil
+    end
+
     def to_s
       @rows.map { |row| row.map(&:char).join.rstrip }.join("\n")
     end
@@ -157,6 +171,19 @@ module Kudamono
     attr_reader :rows
 
     private
+
+    # The row as one string, and the column of each cell by where it starts in it.
+    def searchable(row)
+      line = +""
+      columns = {}
+      row.each_with_index do |cell, x|
+        next if cell.char.empty?
+
+        columns[line.length] = x
+        line << cell.char
+      end
+      [line, columns]
+    end
 
     # The columns a cluster takes on a terminal that draws its characters apart.
     def spread(char)

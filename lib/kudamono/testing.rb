@@ -61,12 +61,27 @@ module Kudamono
         self
       end
 
+      # The style of the cell at a column and row, or where a text on the screen starts.
+      def style_at(x_or_text, y = nil)
+        x, y = y.nil? && x_or_text.is_a?(String) ? place_of(x_or_text) : [x_or_text, y]
+        return @canvas.style_at(x, y) if inside?(x, @canvas.width) && inside?(y, @canvas.height)
+
+        raise ArgumentError, "no cell at #{x.inspect}, #{y.inspect} on the screen"
+      end
+
       def app = @runtime.app
       def to_s = @canvas.to_s
       def state = app.state
       def running? = @runtime.running?
 
       private
+
+      def inside?(position, size) = position.is_a?(Integer) && position >= 0 && position < size
+
+      # The column and row where `text` first is on the screen.
+      def place_of(text)
+        @canvas.find(text) or raise ArgumentError, "#{text.inspect} is not on the screen"
+      end
 
       # A string of several characters that names no key stays as it is.
       def meant(key)

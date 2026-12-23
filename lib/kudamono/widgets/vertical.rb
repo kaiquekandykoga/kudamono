@@ -12,6 +12,17 @@ module Kudamono
         @scroll_to = scroll_to && child_index(scroll_to)
       end
 
+      # Which of `count` children can be in sight on a screen of `rows` rows, each
+      # child taking at least one. Only those are then added, so scroll_to becomes
+      # the place among them.
+      def window(count, rows)
+        target = @scroll_to && count.positive? ? @scroll_to.clamp(0, count - 1).floor : 0
+        built = [target - rows + 1, 0].max...[target + rows, count].min
+        @scroll_to &&= target - built.begin
+        @partial = built.size < count
+        built
+      end
+
       private
 
       def child_index(value)
@@ -45,11 +56,15 @@ module Kudamono
       # so that it can scroll or close its border itself.
       def heights_within(rect)
         heights = share(rect.height, :height) { |child| height_of(child, rect.width) }
-        return limit(heights, rect.height, @gap, children.map(&:height)) unless @scroll_to
+        return limit(heights, rect.height, @gap, fixed_heights) unless @scroll_to
 
         # An endless height, the child's own or from inside it, means the visible area.
         heights.map { |height| height.finite? ? height : rect.height }
       end
+
+      # The heights to keep room for. Children that were not built can't be, and a
+      # list too long for its area keeps room for none, so neither does part of one.
+      def fixed_heights = @partial ? [] : children.map(&:height)
 
       # How far to move the children up to show the one asked for, from its start
       # if it is taller than the area.

@@ -12,6 +12,10 @@ module Kudamono
       }.freeze
 
       attr_reader :children
+      # Set for a named layout, which can have focus like any widget with a key.
+      attr_accessor :key, :focused
+      # By key, as `on` has them: what to call with the key or the pasted text.
+      attr_writer :keys
 
       def initialize(gap: 0, border: nil, title: nil, padding: 0, **options)
         super(**options)
@@ -29,12 +33,36 @@ module Kudamono
         self
       end
 
+      def handle(key)
+        return false unless @keys
+
+        name, argument = key.is_a?(Keys::Paste) ? [:paste, key.text] : [key, key]
+        action = @keys[name] or return false
+        action.call(argument)
+        true
+      end
+
+      def path_to(node)
+        return super if equal?(node)
+
+        children.each do |child|
+          path = child.path_to(node)
+          return path.unshift(self) if path
+        end
+        nil
+      end
+
       def each(&block)
         yield self
         children.each { |child| child.each(&block) }
       end
 
-      def focusables = hidden? ? [] : shown_focusables
+      # A named layout comes before what is inside it.
+      def focusables
+        return [] if hidden?
+
+        key ? [self, *shown_focusables] : shown_focusables
+      end
 
       private
 
