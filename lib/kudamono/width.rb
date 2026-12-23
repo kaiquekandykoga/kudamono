@@ -83,9 +83,8 @@ module Kudamono
     # Words also end at a zero width space, which is there to allow a break.
     TOKENS = /[#{SPACE}]+|[^#{SPACE}\u200B]*\u200B|[^#{SPACE}\u200B]+/
     BLANK = /\A[#{SPACE}]*\z/
-    # The lookbehind keeps it linear: only the start of a run of spaces is tried.
-    TRAILING = /(?<![#{SPACE}])[#{SPACE}]+\z/
-    private_constant :SPACE, :TOKENS, :BLANK, :TRAILING
+    SOLID = /[^#{SPACE}]/
+    private_constant :SPACE, :TOKENS, :BLANK, :SOLID
     # Widths of clusters longer than one byte, which are slow to work out.
     WIDTHS = {}
     MAX_CACHED_WIDTHS = 4096
@@ -225,7 +224,7 @@ module Kudamono
       return if fits?(line, columns)
 
       room = columns - 1
-      return [leading(line, room).sub(TRAILING, ""), ""] unless middle
+      return [trim(leading(line, room)), ""] unless middle
 
       head = leading(line, room - (room / 2))
       [head, trailing(line, room - of(head))]
@@ -256,6 +255,9 @@ module Kudamono
       clusters(text).to_a.reverse_each.take_while { |c| (used += of_cluster(c)) <= columns }.reverse.join
     end
 
+    # Without the spaces at its end. Found from there, which takes no backtracking.
+    def trim(text) = text[0, (text.rindex(SOLID) || -1) + 1]
+
     def wrap(string, columns)
       return [] if columns <= 0
 
@@ -277,7 +279,7 @@ module Kudamono
         elsif token.match?(BLANK)
           broken = !current.match?(BLANK)
         else
-          lines << current.sub(TRAILING, "") unless current.match?(BLANK)
+          lines << trim(current) unless current.match?(BLANK)
           *full, current = chop(token, columns)
           lines.concat(full)
           used = of(current)
