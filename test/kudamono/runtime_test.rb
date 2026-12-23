@@ -938,7 +938,7 @@ class RuntimeTest < AppTestCase
     app.run(terminal: terminal, clock: -> { 0.0 }, inline: true)
     assert_equal({ inline: true }, terminal.modes)
     out = terminal.output.first
-    assert out.start_with?("\e[?25l\e[?2004h\e[?2026h\e[0m\r\e[J\r\n\e[1A"), out.inspect
+    assert out.start_with?("\e[?25l\e[?2004h\e[?2026h\e[0m#{" " * 10}\r\e[J\r\n\e[1A"), out.inspect
     assert_not_match(/\?1049|\e\[2J/, out)
   end
 

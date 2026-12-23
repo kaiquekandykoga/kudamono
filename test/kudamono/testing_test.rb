@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "app_helper"
+require "timeout"
 
 class TestingTest < AppTestCase
   Clock = Kudamono.app do
@@ -228,6 +229,14 @@ class TestingTest < AppTestCase
     assert_equal 1, ui.advance(1).state.ticks
   end
 
+  test "advance refuses what is no finite number of seconds" do
+    ui = start(Clock)
+    [Float::NAN, Float::INFINITY, "1", nil, Complex(1, 1)].each do |seconds|
+      assert_raise(ArgumentError, seconds.inspect) { Timeout.timeout(2) { ui.advance(seconds) } }
+    end
+    assert_equal 1, ui.advance(0).advance(0.5).advance(Rational(1, 2)).state.ticks
+  end
+
   test "type and paste take what is no string" do
     ui = start do
       state text: ""
@@ -279,6 +288,10 @@ class TestingTest < AppTestCase
     assert_equal %i[f9 f10 f11 f12], pressed(:f9..:f12)
     assert_equal %i[ctrl_g ctrl_k], pressed(:ctrl_g..:ctrl_k)
     assert_raise_message(/endless/) { pressed("a"..) }
+  end
+
+  test "press takes the name of alt with a character of several code points" do
+    assert_equal [:alt_👍🏽], pressed("alt_👍🏽")
   end
 
   test "press composes a decomposed character" do
@@ -379,6 +392,16 @@ class TestingTest < AppTestCase
     assert_raise(ArgumentError) { ui.scroll("ab", :left) }
     assert_raise(ArgumentError) { ui.scroll("ab") }
     assert_raise(ArgumentError) { ui.scroll(0, 0) }
+  end
+
+  test "click, scroll and style_at take a text in another encoding" do
+    ui = start(width: 10, height: 1) { view { label "é", bold: true } }
+    ["é".encode("ISO-8859-1"), "é".b, "é".encode("UTF-16LE")].each do |text|
+      assert_true ui.style_at(text).bold, text.encoding.name
+      assert_same ui, ui.click(text).scroll(text, :up)
+    end
+    error = assert_raise(ArgumentError) { ui.click("ü".b) }
+    assert_match "is not on the screen", error.message
   end
 
   test "click and scroll do nothing after quit" do

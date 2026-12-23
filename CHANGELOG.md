@@ -35,6 +35,21 @@ and the project uses [Semantic Versioning](https://semver.org/).
   have more, and `NO_COLOR` turns colours off.
 - Each paint is written as one synchronized update, which avoids flicker.
 
+### Fixed
+
+- A child of a `vertical` or a `horizontal` that is hidden with a size of 0 leaves no gap.
+  Before, there were two gaps in its place.
+- Alt+Ctrl+[ is `:alt_esc` in terminals that send it as `ESC [ 91 ; 7 u` or
+  `ESC [ 27 ; 7 ; 91 ~`. Before, it lost its Alt.
+- Alt with a character of several code points is one key. Before, its accent was typed.
+- `on` takes characters that Unicode normalization replaces, such as `on("\u0958")` of the
+  Devanagari script or `on("\u2126")`. Before, their blocks never ran.
+- Sequences that programs in tmux pass on to the terminal outside are removed from text whole.
+- `advance` in `Kudamono::Testing` raises an error for what is no finite number. Before,
+  `Float::NAN` stopped the timers and `Float::INFINITY` hung.
+- The last line of the dashboard example and the help of the counter example keep to one row on
+  narrow terminals.
+
 ## [0.3.2]
 
 ### Fixed

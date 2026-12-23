@@ -79,10 +79,18 @@ Files = Kudamono.app do
     return unless File.file?(path)
 
     editor = ENV["EDITOR"].to_s.strip.empty? ? "vi" : ENV["EDITOR"]
-    ran = suspend { system(*Shellwords.split(editor), path) }
+    ran = run_editor(editor)
     show
     state.line = state.line.clamp(0, [state.lines.size - 1, 0].max)
     state.status = "cannot run #{editor}" if ran.nil?
+  end
+
+  # nil if the editor cannot be run, as `system` says.
+  def run_editor(editor)
+    words = Shellwords.split(editor)
+    suspend { system(*words, path) }
+  rescue ArgumentError # an unmatched quote
+    nil
   end
 
   # The rows of a pane, inside its border and above the status line.
@@ -101,9 +109,12 @@ Files = Kudamono.app do
   # The selected row is reversed, and dimmer in a pane without the focus.
   def marked(chosen, pane) = { reverse: chosen, dim: chosen && !focused?(pane) }
 
+  # A name or a path may hold a line break, which would give it a second row.
+  def one_row(text) = text.scrub.gsub(/\R/, " ")
+
   def name_label(name, **look)
     folder = name.end_with?("/")
-    label " #{name}", wrap: false, fg: (:blue if folder), bold: folder, **look
+    label " #{one_row(name)}", wrap: false, fg: (:blue if folder), bold: folder, **look
   end
 
   def text_row(index)
@@ -135,7 +146,7 @@ Files = Kudamono.app do
       end
     end
     horizontal gap: 2 do
-      label state.status || path, wrap: false, grow: 1
+      label one_row(state.status || path), wrap: false, grow: 1
       label "tab: pane  enter: open  e: edit  y: copy  q: quit", wrap: false, dim: true
     end
   end

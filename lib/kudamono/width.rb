@@ -31,13 +31,19 @@ module Kudamono
     # which keeps matching linear on hostile text.
     BODY = "\\e\\n\\u0090\\u0098\\u009C-\\u009F"
     private_constant :BODY
-    # A whole escape sequence: CSI; OSC; a DCS, SOS, PM or APC string ended by ST, as is
-    # the window title of tmux and screen; one with intermediate bytes such as "\e(B"; or
-    # two bytes such as "\e7", whose second is not one of the introducers. The first three
-    # also come as one 8-bit character in place of ESC and a byte, and so does ST.
+    # What tmux passes on to the terminal, with every ESC in it doubled. Not starting after
+    # an ESC, or unfinished ones would each be searched through all that follow.
+    TMUX = "(?<!\\e)\\ePtmux;(?:[^\\e\\n]|\\e\\e)*+\\e\\\\"
+    private_constant :TMUX
+    # A whole escape sequence: CSI; OSC; tmux's passthrough; a DCS, SOS, PM or APC string
+    # ended by ST, as is the window title of tmux and screen; one with intermediate bytes
+    # such as "\e(B"; or two bytes such as "\e7", whose second is not one of the
+    # introducers. CSI, OSC and the strings also come as one 8-bit character in place of
+    # ESC and a byte, and so does ST.
     SEQUENCE = Regexp.new([
       "(?:\\e\\[|\\u009B)[0-?]*[ -/]*[@-~]",
       "(?:\\e\\]|\\u009D)[^\\a#{BODY}]*(?:\\a|\\e\\\\|\\u009C)",
+      TMUX,
       "(?:\\e[PX^_k]|[\\u0090\\u0098\\u009E\\u009F])[^#{BODY}]*(?:\\e\\\\|\\u009C)",
       "\\e(?:[ -/]+[0-~]|[0-OQ-WYZ\\\\`-~])"
     ].join("|"))

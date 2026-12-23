@@ -105,7 +105,8 @@ module Kudamono
       raise ArgumentError, "#{word} can't take the endless #{keys.inspect}"
     end
 
-    # As the parser has typed text: UTF-8, with accents composed.
+    # As the parser has typed text: UTF-8, with accents composed. It leaves a single
+    # code point as typed, though NFC changes a few, so only clusters are composed.
     def self.composed(text)
       return text if text.ascii_only?
 
@@ -114,7 +115,8 @@ module Kudamono
              else
                text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
              end
-      utf8.scrub.unicode_normalize(:nfc)
+      utf8 = utf8.scrub
+      utf8.grapheme_clusters.size < utf8.length ? utf8.unicode_normalize(:nfc) : utf8
     end
     private_class_method :composed, :lower_control, :cluster?, :each_in_range, :numbered, :numbered_name,
                          :refuse_endless

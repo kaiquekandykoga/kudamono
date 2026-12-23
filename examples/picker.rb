@@ -21,10 +21,18 @@ Picker = Kudamono.app do
 
   # The characters of the query in order. Each skips what is not it, so a line is read only once.
   def search
-    wanted = state.query.scan(/[^[:space:]]/).map { |char| Regexp.escape(char) }
+    wanted = plain(state.query).scan(/[^[:space:]]/).map { |char| Regexp.escape(char) }
     pattern = Regexp.new("\\A#{wanted.map { |char| "[^#{char}]*#{char}" }.join}", Regexp::IGNORECASE)
-    state.found = state.items.grep(pattern)
+    state.found = state.items.select { |item| pattern.match?(plain(item)) }
     state.selected = 0
+  end
+
+  # What is seen of a line: no colour sequences, and one spelling for each accented letter.
+  # Most lines are plain ASCII and are taken as they are, so a long list stays fast.
+  def plain(text)
+    return text if text.ascii_only? && !text.include?("\e")
+
+    text.gsub(/(?:\e\[|\u009B)[0-?]*[ -\/]*[@-~]/, "").unicode_normalize(:nfc)
   end
 
   def move(step)

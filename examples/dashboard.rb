@@ -44,9 +44,9 @@ Dashboard = Kudamono.app do
     vertical title: "Services", grow: 1 do
       table %w[name port status], [["web", 80, "up"], ["database", 5432, "up"], ["cache", 6379, "idle"]]
     end
-    horizontal do
-      label "Up #{state.ticks}s", grow: 1
-      label "q: quit", dim: true
+    horizontal gap: 1 do
+      label "Up #{state.ticks}s", wrap: false, grow: 1
+      label "q: quit", wrap: false, dim: true
     end
   end
 end

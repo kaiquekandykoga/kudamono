@@ -961,6 +961,18 @@ class AppTest < AppTestCase
     assert_equal 1, bound_app("e\u0301").press("é").state.hits
   end
 
+  test "a key of one code point that NFC would change runs when it is typed" do
+    ["\u0958", "\u2126", "\u212B"].each do |char|
+      assert_equal 1, bound_app(char).type(char).state.hits, char.dump
+    end
+    assert_equal 1, bound_app(:"alt_\u212B").type("\e\u212B").state.hits
+    assert_equal 3, bound_app("\u0958".."\u095A").type("\u0958\u0959\u095A").state.hits
+  end
+
+  test "a key written with alt and a decomposed character runs when the composed one is typed" do
+    assert_equal 1, bound_app(:"alt_e\u0301").type("\e\u00E9").state.hits
+  end
+
   test "a key that the terminal sends as another one stands for that one" do
     {
       ctrl_i: :tab, ctrl_j: :enter, ctrl_m: :enter, ctrl_h: :backspace, "ctrl_m" => :enter,

@@ -9,12 +9,13 @@ module Kudamono
       private
 
       def inner_width(max)
-        naturals = children.map do |child|
+        parts = placed(:width)
+        naturals = parts.map do |child|
           width = width_of(child, max)
           width.finite? ? width : max
         end
         # Sharing never asks for more than there is, unlike the children themselves.
-        [[shared_size(naturals, :width) + gaps, max].min, naturals.sum + gaps].max
+        [[shared_size(naturals, :width) + gaps(parts), max].min, naturals.sum + gaps(parts)].max
       end
 
       # Its own width, which a hidden child keeps as a spacer.
@@ -22,17 +23,17 @@ module Kudamono
 
       def inner_height(width)
         # A child with no width is not drawn, so its border takes no rows either.
-        children.zip(widths(width)).map { |child, w| w.positive? ? child.natural_height(w) : 0 }.max || 0
+        placed(:width).zip(widths(width)).map { |child, w| w.positive? ? child.natural_height(w) : 0 }.max || 0
       end
 
       def widths(total)
         sizes = share(total, :width) { |child| width_of(child, total) }
-        limit(sizes, total, @gap, children.map(&:width))
+        limit(sizes, total, @gap, placed(:width).map(&:width))
       end
 
       def draw_children(canvas, rect)
         left = rect.x
-        children.zip(widths(rect.width)) do |child, width|
+        placed(:width).zip(widths(rect.width)) do |child, width|
           height = [child.height || rect.height, rect.height].min
           child.render(canvas, Rect.new(left, rect.y, width, height))
           left += width + @gap

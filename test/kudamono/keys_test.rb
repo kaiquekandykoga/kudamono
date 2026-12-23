@@ -182,6 +182,27 @@ class KeysTest < Test::Unit::TestCase
     assert_equal %i[alt_x alt_X alt_é alt_space alt_enter alt_backspace], feed("\ex\eX\eé\e \e\r\e\x7F")
   end
 
+  test "alt with a character of several code points is one key" do
+    assert_equal [:"alt_\u00E9"], feed("\ee\u0301")
+    assert_equal %i[alt_👍🏽 alt_🇧🇷], feed("\e👍🏽\e🇧🇷")
+  end
+
+  test "alt takes no more than its own character" do
+    assert_equal [:alt_a, "b", :alt_a, "é", :alt_space, "\u0301", :alt_tab, "\u0301"],
+                 feed("\eab\eaé\e \u0301\e\t\u0301")
+  end
+
+  test "endless accents are not joined to an alt key for ever" do
+    first, *rest = feed("\ex#{"\u0301" * 200}")
+    assert_operator first.name.bytesize, :<, 140
+    assert_false rest.empty?
+  end
+
+  test "the name of alt with a character of several code points is one the parser gives" do
+    assert_true Kudamono::Keys.name?(:alt_👍🏽)
+    assert_false Kudamono::Keys.name?(:alt_ab)
+  end
+
   test "a lone escape resolves on flush" do
     assert_equal [], feed("\e")
     assert_equal [:esc], keys.flush
@@ -745,5 +766,10 @@ class KeysTest < Test::Unit::TestCase
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
     ["\x9D".b, "\xC2\x90".b, "\u0301".b].each { |unit| Kudamono::Keys.new.feed(unit * 8000) }
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 0.5
+  end
+
+  test "alt stays with Ctrl and a character whose control byte is that of escape" do
+    assert_equal %i[alt_esc alt_esc alt_esc], feed("\e[91;7u\e[27;7;91~\e[51;7u")
+    assert_equal %i[esc esc esc], feed("\e[91;5u\e[27;5;91~\e[51;5u")
   end
 end

@@ -44,8 +44,9 @@ module Kudamono
       def inner_width(max) = children.map { |child| shown_width(child, max) }.max || 0
 
       def inner_height(width)
-        naturals = children.map { |child| height_of(child, width) }
-        shared_size(naturals, :height) + gaps
+        parts = placed(:height)
+        naturals = parts.map { |child| height_of(child, width) }
+        shared_size(naturals, :height) + gaps(parts)
       end
 
       # Its own height, which a hidden child keeps as a spacer.
@@ -57,7 +58,7 @@ module Kudamono
         # would leave no number to draw at.
         gap = @scroll_to ? [@gap, rect.height].min : @gap
         top = rect.y - scroll(heights, rect.height, gap)
-        children.zip(heights) do |child, height|
+        placed(:height).zip(heights) do |child, height|
           child.render(canvas, Rect.new(rect.x, top, within(child.width, rect.width), height))
           top += height + gap
         end
@@ -75,18 +76,31 @@ module Kudamono
 
       # The heights to keep room for. Children that were not built can't be, and a
       # list too long for its area keeps room for none, so neither does part of one.
-      def fixed_heights = @partial ? [] : children.map(&:height)
+      def fixed_heights = @partial ? [] : placed(:height).map(&:height)
 
       # How far to move the children up to show the one asked for, from its start
       # if it is taller than the area.
       def scroll(heights, visible, gap)
-        return 0 unless @scroll_to && !children.empty?
+        return 0 unless @scroll_to && !heights.empty?
 
-        index = @scroll_to.clamp(0, children.size - 1).floor
-        top = heights.take(index).sum + between(index + 1, gap)
-        needed = (top + heights[index] - visible).clamp(0, top)
+        top, height = target_span(heights, gap)
+        needed = (top + height - visible).clamp(0, top)
         @position ? resume(heights, visible, gap, needed..top) : needed
       end
+
+      # Where the child asked for starts, and its height. One that takes no part is
+      # where the child before it ends.
+      def target_span(heights, gap)
+        target = @scroll_to.clamp(0, children.size - 1).floor
+        index = placed_before(target)
+        above = heights.take(index).sum
+        return [above + between(index, gap), 0] if left_out?(children[target], :height)
+
+        [above + between(index + 1, gap), heights[index]]
+      end
+
+      # How many of the children before the one at `index` take part.
+      def placed_before(index) = children.take(index).count { |child| !left_out?(child, :height) }
 
       # As near to where the last draw left the list as `range`, the offsets that
       # show the target, allows without leaving room below the last child.
@@ -104,9 +118,10 @@ module Kudamono
         first = @position[:first] or return
         index = first - @first
         return 0 if index.negative?
-        return Float::INFINITY if index >= heights.size
+        return Float::INFINITY if index >= children.size
 
-        heights.take(index).sum + between(index + 1, gap) + @position[:cut]
+        above = placed_before(index)
+        heights.take(above).sum + between(above + 1, gap) + @position[:cut]
       end
 
       def remember(heights, gap, offset)
@@ -115,7 +130,8 @@ module Kudamono
           start += heights[index] + gap
           index += 1
         end
-        @position[:first] = @first + index
+        # The index among all children, so that hiding others does not change it.
+        @position[:first] = @first + children.index(placed(:height)[index])
         @position[:cut] = offset - start
       end
     end

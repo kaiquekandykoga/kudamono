@@ -633,4 +633,121 @@ class ExamplesTest < AppTestCase
       end
     end
   end
+
+  test "files says it cannot run an editor with an unmatched quote, and goes on" do
+    browsing do |screen|
+      editor = ENV.fetch("EDITOR", nil)
+      ENV["EDITOR"] = "vim 'x"
+      select(screen, "a.txt")
+      screen.press("e")
+      assert_include screen.to_s, "cannot run vim 'x"
+      assert_true screen.running?
+    ensure
+      ENV["EDITOR"] = editor
+    end
+  end
+
+  LINE_BREAKS = ["\n", "\v", "\f", "\r", "\u0085", "\u2028", "\u2029"].freeze
+
+  test "files gives a name with a line break one row in both panes" do
+    browsing do |screen, dir|
+      Dir.mkdir(File.join(dir, "odd"))
+      LINE_BREAKS.each_with_index { |char, i| File.write(File.join(dir, "odd", "n#{i}#{char}l.txt"), "") }
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "odd/")
+      LINE_BREAKS.each_index { |i| assert_include screen.to_s, "n#{i} l.txt" }
+      screen.press(:enter)
+      LINE_BREAKS.each_index { |i| assert_match(/│ n#{i} l\.txt +│/, screen.to_s) }
+    end
+  end
+
+  test "files keeps its status line to one row for a path with a line break" do
+    browsing do |screen, dir|
+      File.write(File.join(dir, "nl\nname.txt"), "inside\n")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "nl\nname.txt")
+      assert_match(/\A╰.*╯\z/, rows(screen)[-2])
+      assert_include screen.to_s, "1 inside"
+      screen.press("y")
+      assert_equal File.join(dir, "nl\nname.txt"), screen.copied
+      assert_match(/\A╰.*╯\z/, rows(screen)[-2])
+      assert_match(/\Acopied /, rows(screen).last)
+    end
+  end
+
+  test "files opens and edits an entry with a line break in its name" do
+    browsing do |screen, dir|
+      editor = ENV.fetch("EDITOR", nil)
+      ENV["EDITOR"] = "#{RbConfig.ruby} -e 'File.write(ARGV[0], %(edited))'"
+      Dir.mkdir(File.join(dir, "d\ne"))
+      File.write(File.join(dir, "d\ne", "f\ng"), "old")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "d\ne/")
+      screen.press(:enter)
+      select(screen, "f\ng")
+      screen.press("e")
+      assert_equal "edited", File.read(File.join(dir, "d\ne", "f\ng"))
+    ensure
+      ENV["EDITOR"] = editor
+    end
+  end
+
+  test "files shows a name that is not valid UTF-8" do
+    browsing do |screen|
+      screen.app.state.entries = ["bad\xFF\nname"]
+      screen.app.state.selected = 0
+      screen.deliver
+      assert_include screen.to_s, "bad\uFFFD name"
+    end
+  end
+
+  test "picker finds accents written as separate characters, and picks the item as it was" do
+    ["\u00E9", "e\u0301"].each do |query|
+      screen = picker("cafe\u0301", "caf\u00E9", "cafe")
+      screen.app.state.query = query
+      screen.app.search
+      assert_equal ["cafe\u0301", "caf\u00E9"], screen.state.found
+      screen.press(:enter)
+      assert_equal "cafe\u0301", screen.state.picked
+    end
+  end
+
+  test "picker matches only what is seen of a coloured item, and shows and picks it as read" do
+    red = "\e[31mred\e[0m"
+    screen = picker(red, "\u009B1;32mgreen\u009Bm\e[K")
+    ["3", "m", "[", "K"].each do |query|
+      screen.press(:ctrl_u)
+      screen.type(query)
+      assert_empty screen.state.found, query
+    end
+    screen.press(:ctrl_u)
+    screen.type("gn")
+    assert_equal 1, screen.state.found.size
+    screen.press(:ctrl_u)
+    screen.type("rd")
+    assert_equal [red], screen.state.found
+    assert_equal :red, screen.style_at("red").fg
+    screen.press(:enter)
+    assert_equal red, screen.state.picked
+  end
+
+  test "dashboard keeps its bottom line to one row, its two labels apart" do
+    [8, 10, 14].each do |width|
+      screen = start(Dashboard, width: width, height: 20)
+      screen.app.post { state.ticks = 120 }
+      screen.deliver
+      assert_match(/\A└/, rows(screen)[-2], width.to_s)
+      assert_match(/ q: quit\z/, rows(screen).last, width.to_s)
+    end
+  end
+
+  test "counter keeps its bottom line to one row on a narrow terminal" do
+    screen = start(Counter, width: 20, height: 6)
+    below = rows(screen).drop(3).reject(&:empty?)
+    assert_equal 1, below.size
+    assert_match(/\A\[ - \] \[ \+ \] q to/, below.first)
+  end
 end

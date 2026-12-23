@@ -38,6 +38,9 @@ module Kudamono
       end
 
       def advance(seconds)
+        unless seconds.is_a?(Numeric) && seconds.real? && seconds.finite?
+          raise ArgumentError, "advance needs a finite number of seconds, not #{seconds.inspect}"
+        end
         raise ArgumentError, "advance can't go back in time: #{seconds}" if seconds.negative?
 
         target = @now + seconds
@@ -99,7 +102,9 @@ module Kudamono
 
       # The column and row where `text` first is on the screen.
       def place_of(text)
-        @canvas.find(text) or raise ArgumentError, "#{text.inspect} is not on the screen"
+        sought = utf8(text)
+        sought = sought.dup.force_encoding(Encoding::UTF_8) if sought.encoding == Encoding::BINARY
+        @canvas.find(sought) or raise ArgumentError, "#{text.inspect} is not on the screen"
       end
 
       # A string of several characters that names no key stays as it is.

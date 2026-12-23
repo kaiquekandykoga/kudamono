@@ -50,8 +50,12 @@ module Kudamono
       cells = canvas.diff(shown, colours: @colours, relative: true)
       return cells.empty? ? cells : "#{NO_WRAP}#{cells}#{WRAP}" if shown
 
-      "\e[0m\r\e[J#{room(canvas.height)}#{NO_WRAP}#{cells}#{WRAP}"
+      "\e[0m#{fresh_row(screen) unless @last}\r\e[J#{room(canvas.height)}#{NO_WRAP}#{cells}#{WRAP}"
     end
+
+    # Leaves unfinished text above the region, without asking where the cursor is:
+    # a screenful of spaces wraps to the next row from any column but the first.
+    def fresh_row(screen) = " " * screen.width
 
     # Scrolls, if need be, until the region fits below the cursor.
     def room(height) = height > 1 ? "#{"\r\n" * (height - 1)}\e[#{height - 1}A" : ""

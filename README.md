@@ -336,7 +336,7 @@ Every layout and widget takes:
 - `width:`, `height:`: a fixed size in cells, rounded down. When space is short, a
   fixed size is kept and the other widgets get what is left, as long as all the fixed
   ones fit. The same goes for the fixed columns and rows of a grid. A size of 0 hides the
-  widget: it takes no space, and nothing in it can have the focus.
+  widget: it takes no space and no gap, and nothing in it can have the focus.
 - `grow:`: a weight for sharing the leftover space of a `vertical` or
   `horizontal`. A growing widget starts from zero size; a fixed size wins over
   `grow`. Cells of a grid ignore it, and in an `overlay` it means to fill it.
@@ -416,7 +416,7 @@ A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
 | ------- | ------------ |
-| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:ctrl_w` or `:alt_backspace` (delete the word before the cursor), `:ctrl_left` and `:ctrl_right` or with Alt, `:alt_b` and `:alt_f` (move by a word), `:enter` (with a block), pasted text |
+| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:ctrl_w`, `:alt_backspace` or `:ctrl_backspace` (delete the word before the cursor), `:ctrl_left` and `:ctrl_right` or with Alt, `:alt_b` and `:alt_f` (move by a word), `:enter` (with a block), pasted text |
 | `input` with `multiline: true` | Also `:up` and `:down`, except on the first and the last row, `:enter`, `:alt_enter`, `:shift_enter`; `:home`, `:end` and `:ctrl_u` stay on the line |
 | `button` | `:enter`, `" "` |
 

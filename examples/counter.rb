@@ -17,7 +17,7 @@ Counter = Kudamono.app do
     horizontal gap: 1 do
       button("-") { state.count -= 1 }
       button("+") { state.count += 1 }
-      label "q to quit", dim: true
+      label "q to quit", wrap: false, dim: true
     end
   end
 end

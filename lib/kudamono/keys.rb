@@ -155,7 +155,7 @@ module Kudamono
       base = key.name.delete_prefix("alt_")
       return PLAIN_NAMES.include?(key) if base == key.name
 
-      base.length == 1 || ALT_NAMES.include?(base.to_sym)
+      base.grapheme_clusters.size == 1 || ALT_NAMES.include?(base.to_sym)
     end
 
     def initialize
@@ -221,10 +221,26 @@ module Kudamono
     end
 
     def join(previous, key)
-      return unless previous.is_a?(String) && key.is_a?(String) && !key.ascii_only?
-      return if previous.bytesize >= LONGEST_CLUSTER
+      return unless key.is_a?(String) && !key.ascii_only?
 
-      text = previous + key
+      case previous
+      when String then cluster_of(previous, key)
+      when Symbol then alt_cluster(previous, key)
+      end
+    end
+
+    def alt_cluster(previous, key)
+      char = previous.name.delete_prefix("alt_")
+      return if char == previous.name
+
+      text = cluster_of(char, key) and :"alt_#{text}"
+    end
+
+    # The two as one character, if that is what they are.
+    def cluster_of(start, rest)
+      return if start.bytesize >= LONGEST_CLUSTER
+
+      text = start + rest
       text.unicode_normalize(:nfc) if text.grapheme_clusters.size == 1
     end
 
@@ -408,7 +424,7 @@ module Kudamono
     def control_key(code, held)
       byte = control_byte(code, held) or return
       # The byte of Escape, as for Ctrl+[, is no `control` byte.
-      return :esc if byte == 0x1B
+      return held.anybits?(ALT) ? :alt_esc : :esc if byte == 0x1B
 
       key = control(byte).last
       held.anybits?(ALT) ? :"alt_#{key}" : key

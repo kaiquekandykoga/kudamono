@@ -69,6 +69,23 @@ class InlinePainterTest < Test::Unit::TestCase
     assert_equal @above.size - @terminal.scrollback.size, @terminal.row, "and on the first row"
   end
 
+  test "a first paint keeps a line that was left unfinished" do
+    ["", "C", "Choose: ", "0123456789"].each do |text|
+      [["one"], %w[one two three four five six]].each do |above|
+        painter = Kudamono::Painter.new(inline: true, colours: :full)
+        terminal = ScreenEmulator.new(10, 6)
+        terminal.feed(above.map { |line| "#{line}\r\n" }.join + text)
+        2.times do
+          terminal.feed(painter.paint(canvas("ab", "cd"), Kudamono::Rect.new(0, 0, 10, 6), ""))
+          painter.forget
+        end
+        kept = text.empty? ? above : [*above, text.rstrip]
+        # The second one, after `forget`, starts in column 0 and so takes no row.
+        assert_equal [*kept, "ab", "cd"], terminal.history, "#{text.inspect} after #{above.size} rows"
+      end
+    end
+  end
+
   test "an inline paint draws below what is there, with relative moves only" do
     out = paint(canvas("ab", "cd"))
     assert_shows "ab", "cd"

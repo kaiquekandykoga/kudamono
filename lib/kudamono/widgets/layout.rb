@@ -96,7 +96,13 @@ module Kudamono
       # A child's own size limits it, but never takes it out of its cell.
       def within(own, cell) = own ? [own, cell].min : cell
 
-      def gaps = between(children.size, @gap)
+      # The children that take part along the axis `own`, :height or :width: all but
+      # the hidden ones that have no size of their own there to keep as a spacer.
+      def placed(own) = children.reject { |child| left_out?(child, own) }
+
+      def left_out?(child, own) = child.hidden? && !child.public_send(own)&.positive?
+
+      def gaps(parts) = between(parts.size, @gap)
 
       # The gaps between `count` things. Not multiplied for one, as an endless gap times
       # none is no number.
@@ -149,11 +155,12 @@ module Kudamono
       # Sizes along the main axis: fixed or natural first, then the leftover
       # goes to the growing children in proportion to their weights.
       def share(total, fixed)
-        growing = children.map { |child| weight(child, fixed) }
-        sizes = children.zip(growing).map do |child, weight|
+        parts = placed(fixed)
+        growing = parts.map { |child| weight(child, fixed) }
+        sizes = parts.zip(growing).map do |child, weight|
           child.public_send(fixed) || (weight.positive? ? 0 : yield(child))
         end
-        distribute(sizes, growing, total - gaps)
+        distribute(sizes, growing, total - gaps(parts))
       end
 
       # Weights as exact numbers, so that float ones never lose a cell. Endless
@@ -173,7 +180,7 @@ module Kudamono
       # The size at which each growing child's share holds all of its content, or
       # what the children take side by side if that is more.
       def shared_size(naturals, own)
-        weights = exact(children.map { |child| weight(child, own) })
+        weights = exact(placed(own).map { |child| weight(child, own) })
         sum = weights.sum
         growing, rigid = naturals.zip(weights).partition { |_, weight| weight.positive? }
         needed = growing.map { |natural, weight| natural.finite? ? (natural * sum / weight).ceil : natural }

@@ -334,6 +334,15 @@ class IntegrationTest < Test::Unit::TestCase
     end
   end
 
+  test "an inline app keeps what was printed without a newline" do
+    app = 'print "Choose: "; Kudamono.run(inline: true) { on("q") { quit }; view { label "ready." } }'
+    session("sh", "-c", ruby(app)) do |writer|
+      await_screen("Choose:", "ready.")
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
+
   test "an inline region is erased when a handler raises" do
     session("sh", "-c", "echo before; #{ruby(TALL)}") do |writer|
       await_screen("before", *tall(2))

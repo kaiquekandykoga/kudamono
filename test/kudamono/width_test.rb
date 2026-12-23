@@ -234,6 +234,22 @@ class WidthTest < Test::Unit::TestCase
     end
   end
 
+  test "a sequence passed through tmux goes whole" do
+    assert_equal "abc", W.clean("\ePtmux;\e\e]8;;x\a\e\\abc")
+    assert_equal "abc", W.clean("\ePtmux;\e\e]52;c;eA==\e\e\\\e\\abc")
+    inner = "\ePtmux;\e\e]0;t\a\e\\"
+    assert_equal "ab", W.clean("a\ePtmux;#{inner.gsub("\e", "\e\e")}\e\\b")
+  end
+
+  test "clean stays quick on unfinished tmux passthroughs" do
+    ["\ePtmux;" * 50_000, "\ePtmux;#{"\e\e" * 50_000}", "\ePtmux;#{"a" * 100_000}",
+     "\ePtmux;\e\e]8;;" * 20_000, "\ePtmux;#{"\e\ePtmux;" * 50_000}"].each do |text|
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      W.clean(text)
+      assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2, text[0, 30].dump
+    end
+  end
+
   test "line and paragraph separators break lines" do
     assert_equal "one\ntwo\nthree", W.clean("one\u2028two\u2029three")
     assert_equal ["one", "two"], W.wrap("one\u2028two", 9)

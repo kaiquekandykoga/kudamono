@@ -134,6 +134,11 @@ class LabelTest < WidgetTestCase
     assert_equal Kudamono::Width.clean(text), Kudamono::Ansi.parse(text).map(&:first).join
   end
 
+  test "a sequence passed through tmux leaves nothing in a label" do
+    text = "\e[31ma\ePtmux;\e\e]52;c;eA==\e\e\\\e\\bc"
+    assert_equal [["abc", style(fg: :red)]], runs(label(text), 3)
+  end
+
   test "two byte sequences in a coloured text leave nothing behind" do
     text = "\e[31ma\e7b\e=c"
     assert_equal [["abc", style(fg: :red)]], runs(label(text), 3)

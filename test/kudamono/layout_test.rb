@@ -155,6 +155,19 @@ class LayoutTest < WidgetTestCase
     assert_equal %w[b c], scrolled(1, 2, label("a"), label("b\nc\nd"), label("e"))
   end
 
+  test "scroll_to counts hidden children in the index but gives them no gap" do
+    list = lambda do |index|
+      children = [label("a"), label("h", height: 0), label("b"), label("c"), label("g", height: 0)]
+      scrolled(index, 3, *children, gap: 1)
+    end
+    assert_equal ["a", "", "b"], list.(2)
+    assert_equal ["b", "", "c"], list.(3)
+    # A hidden target: the place where it would be.
+    assert_equal ["a", "", "b"], list.(1)
+    assert_equal ["b", "", "c"], list.(4)
+    assert_equal ["", "", ""], scrolled(1, 3, label("a", height: 0), label("b", height: 0), gap: 1)
+  end
+
   test "scroll_to clamps the index and accepts no children" do
     assert_equal %w[c d e], scrolled(99, 3, *abcde)
     assert_equal %w[a b c], scrolled(-4, 3, *abcde)
@@ -594,6 +607,33 @@ class LayoutTest < WidgetTestCase
     horizontal = tree(W::Horizontal.new, label("x", height: 0, width: 2), label("y"))
     assert_equal ["  y"], lines(horizontal, 4, 1)
     assert_equal 3, horizontal.natural_width(20)
+  end
+
+  test "a hidden child of a vertical gets no gap" do
+    hidden = -> { label("b", height: 0) }
+    [[label("a"), hidden.(), label("c")], [hidden.(), label("a"), label("c")],
+     [label("a"), label("c"), hidden.()], [label("a"), hidden.(), label("x", width: 0), label("c")]].each do |children|
+      vertical = tree(W::Vertical.new(gap: 1), *children)
+      assert_equal ["a", "", "c", ""], lines(vertical, 1, 4)
+      assert_equal 3, vertical.natural_height(1)
+    end
+    none = tree(W::Vertical.new(gap: 1), hidden.(), hidden.())
+    assert_equal 0, none.natural_height(1)
+    assert_equal [], lines(none, 1, 1)
+  end
+
+  test "a hidden child of a horizontal gets no gap" do
+    hidden = -> { label("b", width: 0) }
+    [[label("a"), hidden.(), label("c")], [hidden.(), label("a"), label("c")],
+     [label("a"), label("c"), hidden.()], [label("a"), hidden.(), label("x", height: 0), label("c")]].each do |children|
+      horizontal = tree(W::Horizontal.new(gap: 2), *children)
+      assert_equal ["a  c"], lines(horizontal, 5, 1)
+      assert_equal 4, horizontal.natural_width(20)
+      assert_equal 1, horizontal.natural_height(20)
+    end
+    none = tree(W::Horizontal.new(gap: 2), hidden.(), hidden.())
+    assert_equal 0, none.natural_width(20)
+    assert_equal [], lines(none, 1, 1)
   end
 
   test "a hidden child takes no share of the leftover space" do
@@ -1088,6 +1128,28 @@ class ListPositionTest < AppTestCase
     screen.type("x")
     assert_equal "abxc", screen.state.query
     assert_equal [6, 7, 8, 9], shown(screen)
+  end
+
+  test "a named list with hidden rows remembers its place and reports clicks among all rows" do
+    app = Kudamono.app do
+      state selected: 0, hidden: [1, 3, 5], clicked: nil
+      view do
+        vertical(name: :list, scroll_to: state.selected, keys: { click: ->(row) { state.clicked = row } }) do
+          20.times { |i| label "row #{i}", height: (0 if state.hidden.include?(i)) }
+        end
+      end
+    end
+    screen = start(app, height: 4)
+    shown = lambda do |**changes|
+      changes.each { |name, value| screen.state[name] = value }
+      screen.deliver.to_s.scan(/row (\d+)/).flatten.map(&:to_i)
+    end
+    assert_equal [6, 7, 8, 9], shown.(selected: 9)
+    assert_equal [6, 7, 8, 9], shown.(selected: 7)
+    # A row hidden above the list does not move it.
+    assert_equal [6, 7, 8, 9], shown.(hidden: [0, 1, 2, 3, 5])
+    screen.click("row 8")
+    assert_equal 8, screen.state.clicked
   end
 
   test "drawing again shows the same, and a click on a row in sight does not move the list" do
