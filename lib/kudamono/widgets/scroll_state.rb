@@ -28,14 +28,19 @@ module Kudamono
 
       # Takes the move only if it goes anywhere, so that a key can go further out.
       def take(move)
+        return false unless moves?(move)
+
+        push(move)
+        true
+      end
+
+      # Whether the move goes anywhere, by the last draw and the moves since.
+      def moves?(move)
         return false unless @room
 
         up, down, page = @room
         here = replay(@pending, 0, -up, down, page)
-        return false if replay([move], here, -up, down, page) == here
-
-        push(move)
-        true
+        replay([move], here, -up, down, page) != here
       end
 
       # The offset to draw at, of 0 to `max`, for a list that was left at `anchor`.

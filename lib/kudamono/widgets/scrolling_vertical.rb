@@ -37,6 +37,8 @@ module Kudamono
         built
       end
 
+      def takes?(key) = super || (ScrollState::KEYS.include?(key) && state.moves?(key))
+
       def handle(pressed, move = pressed) = super(pressed) || scroll(move)
 
       # Its own `keys:` see the wheel as the key, but it goes further than one.

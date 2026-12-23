@@ -537,4 +537,23 @@ class ScrollTest < AppTestCase
     screen.press(:down)
     assert_equal [1, 2, 0, 1], rows(screen)
   end
+
+  test "help leaves out the app's keys that the list takes, those that can move it" do
+    screen = start(height: 3) do
+      on(:up, help: "older") { nil }
+      on(:down, help: "newer") { nil }
+      on(:page_down, help: "more") { nil }
+      view do
+        vertical(name: :list, scroll: true, grow: 1, keys: { page_down: ->(_) { nil } }) do
+          9.times { |i| label "row #{i}" }
+        end
+      end
+    end
+    offered = -> { screen.deliver.app.help.map(&:last) }
+    assert_equal ["older"], offered.()
+    screen.press(:down)
+    assert_equal [], offered.()
+    screen.press(:end)
+    assert_equal ["newer"], offered.()
+  end
 end
