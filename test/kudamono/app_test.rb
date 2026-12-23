@@ -1186,4 +1186,69 @@ class AppTest < AppTestCase
     grandchild = Class.new(child) { on { state.got << :grandchild } }
     assert_equal [:grandchild], start(grandchild).press("a").state.got
   end
+  test "modified keys are bound by their names, as symbols, strings and ranges" do
+    ui = start do
+      state got: []
+      view { label "x" }
+      on("shift_up", :ctrl_left, :shift_f1..:shift_f12) { |key| state.got += [key] }
+    end
+    ui.press("shift_up", :ctrl_left, :shift_f1, :shift_f10, :shift_f12, :f2)
+    assert_equal %i[shift_up ctrl_left shift_f1 shift_f10 shift_f12], ui.state.got
+  end
+
+  def listener
+    start do
+      state got: [], draft: "ab", pressed: 0
+      view do
+        input :draft
+        button("go", name: :go) { state.pressed += 1 }
+      end
+      on(:up, :f1) { |key| state.got += [key] }
+      on(:ctrl_f1) { |key| state.got += [key] }
+      on { |key| state.got += [[:other, key]] }
+    end
+  end
+
+  test "a modified key that nothing takes is taken as its plain key, which the block gets" do
+    ui = listener
+    ui.press(:shift_up, :ctrl_f1, :alt_f1)
+    assert_equal %i[up ctrl_f1 f1], ui.state.got
+  end
+
+  test "the focused widget takes the plain key of a modified one" do
+    ui = listener
+    ui.press(:shift_left).type("x")
+    assert_equal "axb", ui.state.draft
+    ui.press(:tab, :shift_enter)
+    assert_equal 1, ui.state.pressed
+    assert_equal [], ui.state.got
+  end
+
+  test "a key that neither it nor its plain key takes reaches the catch-all once, as it was" do
+    ui = listener
+    ui.press(:shift_f5, :ctrl_down)
+    assert_equal [[:other, :shift_f5], [:other, :ctrl_down]], ui.state.got
+  end
+
+  test "modified tabs move the focus like their plain keys" do
+    ui = listener
+    ui.press(:ctrl_tab, :shift_enter)
+    assert_equal 1, ui.state.pressed
+    ui.press(:ctrl_shift_tab).type("c")
+    assert_equal "abc", ui.state.draft
+    ui.press(:alt_shift_tab, :enter)
+    assert_equal 2, ui.state.pressed
+  end
+
+  test "a dropped binding leaves the plain key to the rest of the chain" do
+    base = Kudamono.app do
+      state got: []
+      view { label "x" }
+      on(:shift_up, :up) { |key| state.got += [key] }
+    end
+    ui = start(Class.new(base) { on(:shift_up) })
+    ui.press(:shift_up)
+    assert_equal [:up], ui.state.got
+  end
+
 end

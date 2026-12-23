@@ -13,17 +13,16 @@ Search = Kudamono.app do
     state.found = fruits.grep(/#{Regexp.escape(wanted)}/i)
     state.selected = 0
   end
-  on(:up) { choose state.selected - 1 }
-  on(:down) { choose state.selected + 1 }
-  on(:esc) { state.picked ? state.picked = nil : quit }
+  on(:esc) { quit }
 
   def choose(index)
-    state.selected = index.clamp(0, [state.found.size - 1, 0].max) unless state.picked
+    state.selected = index.clamp(0, [state.found.size - 1, 0].max)
   end
 
   view do
     overlay grow: 1 do
-      vertical title: "Search", border: :round, fg: :cyan, grow: 1 do
+      moves = { up: -> { choose state.selected - 1 }, down: -> { choose state.selected + 1 } }
+      vertical title: "Search", border: :round, fg: :cyan, grow: 1, keys: moves do
         input(:query, placeholder: "Type a fruit") { state.picked = state.found[state.selected] }
         vertical grow: 1, scroll_to: state.selected do
           state.found.each_with_index do |fruit, index|
@@ -32,7 +31,7 @@ Search = Kudamono.app do
         end
       end
       if state.picked
-        vertical title: "Picked", padding: 1, gap: 1 do
+        vertical title: "Picked", padding: 1, gap: 1, keys: { esc: -> { state.picked = nil } } do
           label "You picked #{state.picked}."
           button("OK") { state.picked = nil }
         end

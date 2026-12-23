@@ -126,8 +126,12 @@ module Kudamono
     # or a Blur. `reachable` is what could be focused when focus was last settled.
     attr_reader :state, :posts, :covered
     attr_accessor :focus, :blurred, :reachable, :quit, :redraw
+    # The text last copied, as UTF-8.
+    attr_reader :copied
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
+    # Gives the terminal back around a block; nil without a terminal.
+    attr_writer :suspender
 
     def initialize(defaults)
       @state = State.new(defaults)
@@ -140,8 +144,13 @@ module Kudamono
       @redraw = false
       @posts = Queue.new
       @wake = nil
+      @suspender = nil
+      @copied = @unsent = nil
       @memory = {}
       @used = Set.new
+      # Where named lists are scrolled to, apart from the inputs' memory.
+      @positions = {}
+      @placed = Set.new
       @containers = []
       @asked = []
       @occurrences = Hash.new(0)
@@ -157,6 +166,21 @@ module Kudamono
       wake = @wake
       wake&.call
       nil
+    end
+
+    def suspend(&block) = @suspender ? @suspender.call(&block) : yield
+
+    def copy(text)
+      text = text.to_s
+      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+      @copied = @unsent = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub.freeze
+    end
+
+    # What has been copied since the last call, or nil.
+    def take_unsent
+      text = @unsent
+      @unsent = nil
+      text
     end
 
     def finish_run
@@ -219,13 +243,19 @@ module Kudamono
       @blurred = @focus.nil?
     end
 
-    def anonymous_key(site) = Anonymous.new(site, @occurrences[site] += 1)
+    # In a counted list the row tells widgets apart, as the rows built change.
+    def anonymous_key(site)
+      site = [*site, @row] if @row
+      Anonymous.new(site, @occurrences[site] += 1)
+    end
 
     # Collects the widgets the block adds.
     def build(root)
       @containers = [root]
       @occurrences.clear
       @used.clear
+      @placed.clear
+      @row = nil
       yield
       root
     ensure
@@ -238,7 +268,10 @@ module Kudamono
       node
     end
 
-    def nest(app, node, &block)
+    def nest(app, node, name: nil, keys: nil, &block)
+      node.key = key_for(name) if name
+      node.keys = key_actions(app, keys) unless keys.nil?
+      node.position = position_of(node.key) if node.remembers_position?
       add(node)
       @containers.push(node)
       begin
@@ -250,6 +283,17 @@ module Kudamono
       node
     end
 
+    # Nests only the children of `list` that can be in sight, out of `count`.
+    def repeat(app, list, count, name:, keys:, &block)
+      unless count.is_a?(Integer) && !count.negative?
+        raise ArgumentError, "count needs an Integer of 0 or more, not #{count.inspect}"
+      end
+
+      nest(app, list, name: name, keys: keys) do
+        list.window(count, screen.height).each { |index| add_row(app, list, index, block) } if block
+      end
+    end
+
     def binding_for(app, key, block)
       raise ArgumentError, "input needs the name of a state, not #{key.inspect}" unless key.respond_to?(:to_sym)
 
@@ -258,10 +302,48 @@ module Kudamono
       { state: state, memory: (@memory[key.to_sym] ||= {}), on_enter: on_enter }
     end
 
-    # Drops what is remembered about inputs the latest build didn't have.
-    def forget_unused = @memory.select! { |key, _| @used.include?(key) }
+    # Drops what is remembered about inputs and lists the latest build didn't have.
+    def forget_unused
+      @memory.select! { |key, _| @used.include?(key) }
+      @positions.select! { |key, _| @placed.include?(key) }
+    end
 
     private
+
+    # Of lists with the same name, only the first has one.
+    def position_of(key)
+      @positions[key] ||= {} if @placed.add?(key)
+    end
+
+    def add_row(app, list, index, block)
+      outer = @row
+      @row = [outer, index]
+      before = list.children.size
+      symbol_block?(block) ? run_block(app, block, index) : block.call(*fitting(block, [index]))
+      added = list.children.size - before
+      return if added == 1
+
+      raise Error, "each call of a count block must add one widget; index #{index} added #{added}"
+    ensure
+      @row = outer
+    end
+
+    # A layout's `keys:` as it looks them up, with blocks ready to be called.
+    def key_actions(app, keys)
+      raise ArgumentError, "keys needs a hash, not #{keys.inspect}" unless keys.is_a?(Hash)
+
+      keys.each_with_object({}) do |(names, block), actions|
+        action = block && key_action(app, block)
+        Context.each_of(names, "keys") { |name| actions[Context.binding_key(name)] = action }
+      end
+    end
+
+    def key_action(app, block)
+      block = block.to_proc if block.is_a?(Symbol) || block.is_a?(Method)
+      raise ArgumentError, "keys needs blocks, not #{block.inspect}" unless block.is_a?(Proc)
+
+      ->(argument) { run_block(app, block, argument) }
+    end
 
     # A lambda is as strict as a method, so it only gets as many as it can take.
     def fitting(block, args)

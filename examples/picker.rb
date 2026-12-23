@@ -1,0 +1,56 @@
+# frozen_string_literal: true
+
+# A fuzzy picker for pipes: `choice=$(ls | ruby examples/picker.rb)`.
+require_relative "../lib/kudamono"
+
+Picker = Kudamono.app do
+  title "Pick"
+  fruits = %w[apple apricot banana blueberry cherry grape lemon mango orange peach pear plum].freeze
+  state items: fruits, found: fruits, query: "", selected: 0, picked: nil
+
+  # The lines of a pipe or a file, which need not be valid text.
+  def self.lines(input) = input.binmode.read.force_encoding(Encoding::UTF_8).scrub.lines(chomp: true)
+
+  on(change: :query) { search }
+  on(:esc) { quit }
+
+  def offer(items)
+    state.items = items
+    search
+  end
+
+  # The characters of the query in order. Each skips what is not it, so a line is read only once.
+  def search
+    wanted = state.query.scan(/[^[:space:]]/).map { |char| Regexp.escape(char) }
+    pattern = Regexp.new("\\A#{wanted.map { |char| "[^#{char}]*#{char}" }.join}", Regexp::IGNORECASE)
+    state.found = state.items.grep(pattern)
+    state.selected = 0
+  end
+
+  def move(step)
+    state.selected = (state.selected + step).clamp(0, [state.found.size - 1, 0].max)
+  end
+
+  def pick
+    state.picked = state.found[state.selected]
+    quit if state.picked
+  end
+
+  view do
+    vertical keys: { %i[up ctrl_p] => -> { move(-1) }, %i[down ctrl_n] => -> { move(1) } } do
+      input(:query, placeholder: "Type to filter") { pick }
+      shown = [state.found.size, 10].min
+      vertical count: state.found.size, scroll_to: state.selected, height: shown do |index|
+        label state.found[index], wrap: false, reverse: index == state.selected
+      end
+      label "#{state.found.size}/#{state.items.size}", dim: true
+    end
+  end
+end
+
+if $PROGRAM_NAME == __FILE__
+  app = Picker.new
+  app.offer(Picker.lines($stdin)) unless $stdin.tty?
+  app.run(inline: true)
+  app.state.picked ? puts(app.state.picked) : exit(1)
+end

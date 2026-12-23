@@ -295,4 +295,114 @@ class TerminalTest < Test::Unit::TestCase
     assert_include received, "\e[999;1H\e[K\e[?1049l"
   end
 
+  test "an inline run has no alternate screen, and erases its region on leaving" do
+    @terminal.open(inline: true) do
+      assert_equal "\e[22;0t\e[?25l\e[?2004h", received
+      @terminal.resume
+      assert_equal "\e[?25l\e[?2004h", received
+    end
+    assert_equal "\e[?2026l\e[0m\r\e[J\e[?2004l\e[?25h\e[23;0t", received
+  end
+
+  test "leaving ends synchronized output" do
+    @terminal.open { nil }
+    assert_include received, "\e[?2026l"
+  end
+
+  test "colours come from the environment" do
+    { {} => 256, { "TERM" => "xterm-256color" } => 256,
+      { "COLORTERM" => "TrueColor" } => :full, { "COLORTERM" => "24BIT" } => :full,
+      { "COLORTERM" => "yes" } => 256, { "WT_SESSION" => "1" } => :full,
+      { "NO_COLOR" => "1", "COLORTERM" => "truecolor" } => :none, { "NO_COLOR" => "" } => 256 }.each do |env, colours|
+      assert_equal colours, Kudamono::Terminal.new(env: env).colours, env.inspect
+    end
+    %w[xterm-direct foo-truecolor xterm-kitty xterm-ghostty alacritty wezterm].each do |term|
+      assert_equal :full, Kudamono::Terminal.new(env: { "TERM" => term }).colours, term
+    end
+  end
+
+  test "leave_screen goes back to the main screen" do
+    @terminal.open do
+      received
+      @terminal.leave_screen
+      assert_equal "\e[?1049l", received
+    end
+  end
+
+  test "suspend leaves the terminal as it was before open, and takes it back" do
+    @terminal.open do
+      received
+      result = @terminal.suspend do
+        assert_true @slave.echo?
+        assert_equal "\e[?2026l\e[0m\e[?2004l\e[?25h\e[999;1H\e[K\e[?1049l\e[23;0t", received
+        :done
+      end
+      assert_equal :done, result
+      assert_false @slave.echo?
+      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}", received
+    end
+  end
+
+  test "suspend takes the terminal back after an exception" do
+    @terminal.open(inline: true) do
+      received
+      assert_raise(RuntimeError) { @terminal.suspend { raise "boom" } }
+      assert_false @slave.echo?
+      assert_equal "\e[?2026l\e[0m\r\e[J\e[?2004l\e[?25h\e[23;0t\e[22;0t\e[?25l\e[?2004h", received
+    end
+  end
+
+  test "suspending twice over, or a run that ends within, writes nothing more" do
+    @terminal.open do
+      @terminal.suspend do
+        received
+        @terminal.suspend { nil }
+        @terminal.resume
+        @terminal.leave_screen
+        assert_equal "", received
+        assert_true @slave.echo?
+      end
+    end
+  end
+
+  test "a run inside another gives back the mode from before the first one" do
+    @terminal.open do
+      inner = Kudamono::Terminal.new(input: @slave, output: @slave)
+      inner.open { inner.suspend { assert_true @slave.echo? } }
+      assert_false @slave.echo?
+    end
+  end
+
+  test "stop_job goes on by itself when the job can't be stopped" do
+    reader, writer = IO.pipe
+    child = fork do
+      Signal.trap(:TSTP, "IGNORE")
+      @terminal.stop_job
+      writer << "on"
+      exit!
+    end
+    writer.close
+    assert_equal "on", reader.read
+    Process.wait(child)
+  ensure
+    reader&.close
+  end
+
+  test "a run with a mouse reports clicks until it ends" do
+    @terminal.open(mouse: true) do
+      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[?1000h\e[?1006h", received
+      @terminal.resume
+      assert_include received, "\e[?1000h\e[?1006h"
+      @terminal.suspend { assert_include received, "\e[?1006l\e[?1000l" }
+      assert_include received, "\e[?1000h\e[?1006h"
+      @terminal.mouse_off
+      assert_equal "\e[?1006l\e[?1000l", received
+    end
+    assert_include received, "\e[?1006l\e[?1000l"
+  end
+
+  test "a run without a mouse says nothing about it" do
+    @terminal.open { nil }
+    assert_not_match(/\?100[06]/, received)
+  end
 end

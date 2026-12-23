@@ -37,16 +37,15 @@ module Kudamono
     # An SS3 key with modifiers, such as ESC O 2 P or ESC O 1 ; 5 A.
     MODIFIED_SS3 = /\A\eO(?:\d{1,2};)?(\d{1,2})([A-Za-z])/n
     # A special key after one more ESC, which is how some terminals send Alt with it.
-    ESC_PREFIXED = /\A\e\e(?:\[\[([A-E])|\[([\d;]{0,30})([A-Za-dh~$^@])|O(?:\d{1,2}(?:;\d{1,2})?)?([A-Za-d]))/n
+    ESC_PREFIXED = /\A\e\e(?:\[\[([A-E])|\[([\d;]{0,30})([A-Za-dh~$^@])|O(?:(?:\d{1,2};)?(\d{1,2}))?([A-Za-d]))/n
     # A keypad key after one more ESC, which is Alt with it.
     ALT_KEYPAD = /\A\e\eO([j-yX])/n
     # The 8-bit forms of CSI and SS3, as a byte or in UTF-8.
     INTRODUCER = /\A\xC2?([\x8F\x9B])/n
     SEVEN_BIT = { "\x9B".b => "\e[", "\x8F".b => "\eO" }.freeze
-    # Character codes of the keys that modifyOtherKeys and CSI u report by number, and
-    # their names with Alt. Terminals use these to send Shift+Enter and the like.
+    # Character codes of the keys that modifyOtherKeys and CSI u report by number.
+    # Terminals use these to send Shift+Enter and the like.
     CODES = { 13 => :enter, 9 => :tab, 27 => :esc, 127 => :backspace, 8 => :backspace, 32 => " " }.freeze
-    ALT_CODES = { enter: :alt_enter, tab: :alt_tab, backspace: :alt_backspace }.freeze
     # The control bytes that terminals send for Ctrl with these, as in kitty's table.
     LEGACY_CONTROL = {
       "2" => 0x00, "3" => 0x1B, "4" => 0x1C, "5" => 0x1D, "6" => 0x1E, "7" => 0x1F, "8" => 0x7F,
@@ -71,6 +70,8 @@ module Kudamono
     SHIFT = 1
     ALT = 2
     CTRL = 4
+    # What the last byte of an rxvt editing key says is held.
+    RXVT_FINALS = { "$" => SHIFT, "^" => CTRL, "@" => CTRL | SHIFT }.freeze
     # Super, hyper and meta: a character key held with one of these types nothing.
     COMMAND = 8 | 16 | 32
     LONGEST_SEQUENCE = 32
@@ -98,14 +99,59 @@ module Kudamono
     # Text pasted into the terminal.
     Paste = Data.define(:text)
 
+    # A click or a turn of the wheel at a cell, counted from 0.
+    Mouse = Data.define(:action, :x, :y)
+
+    # ESC [ < button ; column ; row, then M for a press and m for a release.
+    SGR_MOUSE = /\A<(\d{1,3});(\d{1,5});(\d{1,5})\z/
+    # The left button and the wheel; motion, other buttons and a sideways wheel are none.
+    MOUSE_BUTTONS = { 0 => :click, 64 => :up, 65 => :down }.freeze
+    # The bits of the button that say which modifiers are held.
+    MOUSE_HELD = 4 | 8 | 16
+    # Further out than any screen, so a report there is garbled.
+    FARTHEST_CELL = 10_000
+    private_constant :SGR_MOUSE, :MOUSE_BUTTONS, :MOUSE_HELD, :FARTHEST_CELL
+
     CONTROL_NAMES = ("a".."z").map { |letter| :"ctrl_#{letter}" } | CONTROL.values.grep(/\Actrl_/)
     # The symbols for keys without Alt, and those that Alt goes with besides characters.
     PLAIN_NAMES = (CSI.values | TILDE.values | CONTROL_NAMES | %i[enter tab backspace esc]).freeze
     ALT_NAMES = (CONTROL_NAMES | %i[enter tab backspace space]).freeze
     private_constant :CONTROL_NAMES, :PLAIN_NAMES, :ALT_NAMES
+    # The keys that are named with every modifier held with them.
+    SPECIAL = [
+      *%i[up down left right home end page_up page_down insert delete enter backspace esc tab],
+      *(1..12).map { |number| :"f#{number}" }
+    ].freeze
+    MODIFIED = /\A(alt_)?(ctrl_)?(shift_)?(#{SPECIAL.join("|")})\z/
+    private_constant :SPECIAL, :MODIFIED
+
+    # The key with these modifiers too, if it is a special one.
+    def self.modified(key, held)
+      found = key.is_a?(Symbol) && MODIFIED.match(key.name) or return key
+
+      alt = "alt_" if found[1] || held.anybits?(ALT)
+      ctrl = "ctrl_" if found[2] || held.anybits?(CTRL)
+      shift = "shift_" if found[3] || held.anybits?(SHIFT)
+      :"#{alt}#{ctrl}#{shift}#{found[4]}"
+    end
+
+    # What a key with modifiers falls back to when nothing takes it: the key that
+    # it would be without the modifiers that have no other name. nil if it has none.
+    def self.plain(key)
+      found = key.is_a?(Symbol) && MODIFIED.match(key.name) or return
+
+      base = found[4].to_sym
+      plain = if base == :tab && found[3] then :shift_tab
+              elsif found[1] && %i[enter tab backspace].include?(base) then :"alt_#{base}"
+              else base
+              end
+      plain unless plain == key
+    end
 
     # Whether the parser can give this symbol.
     def self.name?(key)
+      return true if MODIFIED.match?(key.name)
+
       base = key.name.delete_prefix("alt_")
       return PLAIN_NAMES.include?(key) if base == key.name
 
@@ -220,9 +266,10 @@ module Kudamono
       keypad = ALT_KEYPAD.match(@buffer) and return [keypad[0].bytesize, :"alt_#{KEYPAD[keypad[1]]}"]
 
       found = ESC_PREFIXED.match(@buffer) or return
-      linux_final, params, final, ss3_final = found.captures
-      key = LINUX[linux_final] || (ss3_final ? ss3_key(ss3_final, ALT) : special(params, final))
-      [found[0].bytesize, key] if key
+      linux_final, params, final, ss3_held, ss3_final = found.captures
+      key = LINUX[linux_final] ||
+            (ss3_final ? ss3_key(ss3_final, held_keys(ss3_held.to_i)) : special(params, final))
+      [found[0].bytesize, Keys.modified(key, ALT)] if key
     end
 
     def csi
@@ -252,6 +299,8 @@ module Kudamono
     end
 
     def csi_key(params, final)
+      return mouse_report(params, final) if params.start_with?("<")
+
       found = EVENT.match(params)
       return if found && found[2] == RELEASE
 
@@ -267,18 +316,30 @@ module Kudamono
       case final
       when "~" then tilde(params)
       when "u" then csi_u(params)
-      when "$", "^", "@" then TILDE[params.to_i] if params.match?(/\A\d+\z/)
+      when "$", "^", "@" then rxvt_modified(params, RXVT_FINALS[final])
       # st sends Delete as a bare CSI P, which others never send for F1.
-      when "P" then params.empty? ? :delete : CSI[final]
+      when "P" then params.empty? ? :delete : csi_final(params, final)
       when "h" then :insert if params == "4" # st again
       # Two numbers that do not start with 1 report where the cursor is.
-      when "R" then CSI[final] unless params.match?(/\A(?!1;)\d+;\d+\z/)
-      else CSI[final] || ST["#{params}#{final}"]
+      when "R" then csi_final(params, final) unless params.match?(/\A(?!1;)\d+;\d+\z/)
+      else csi_final(params, final) || ST["#{params}#{final}"]
       end
     end
 
+    def csi_final(params, final)
+      shift = RXVT_ARROWS.key?(final) ? SHIFT : 0
+      Keys.modified(CSI[final], held_in(params) | shift)
+    end
+
+    def rxvt_modified(params, held)
+      Keys.modified(TILDE[params.to_i], held) if params.match?(/\A\d+\z/)
+    end
+
+    # The modifiers of parameters such as "1;5".
+    def held_in(params) = held_keys(params[/;(\d+)/, 1].to_i)
+
     def tilde(params)
-      found = OTHER_KEY.match(params) or return TILDE[params.to_i]
+      found = OTHER_KEY.match(params) or return Keys.modified(TILDE[params.to_i], held_in(params))
       numbered(found[2].to_i, held_keys(found[1].to_i))
     end
 
@@ -308,14 +369,14 @@ module Kudamono
 
     def kitty_key(code, held)
       key = KITTY_KEYPAD.fetch(code, code)
-      key.is_a?(Symbol) ? key : numbered(key, held)
+      key.is_a?(Symbol) ? Keys.modified(key, held) : numbered(key, held)
     end
 
     def held_keys(modifiers) = [modifiers - 1, 0].max
 
     def numbered(code, held)
       key = CODES[code]
-      return named(key, held) if key && key != " "
+      return Keys.modified(key, held) if key && key != " "
 
       character_key(code, held) unless held.anybits?(COMMAND)
     end
@@ -343,12 +404,6 @@ module Kudamono
       capital.length == 1 ? capital : char
     end
 
-    def named(key, held)
-      return :shift_tab if key == :tab && held.anybits?(SHIFT)
-
-      held.anybits?(ALT) ? ALT_CODES.fetch(key, key) : key
-    end
-
     # The key that the byte sent for Ctrl with this character stands for.
     def control_key(code, held)
       byte = control_byte(code, held) or return
@@ -370,7 +425,7 @@ module Kudamono
 
     def rxvt_shifted
       found = RXVT_SHIFTED.match(@buffer) or return
-      key = TILDE[found[1].to_i]
+      key = Keys.modified(TILDE[found[1].to_i], SHIFT)
       [found[0].bytesize, key] if key
     end
 
@@ -431,6 +486,17 @@ module Kudamono
       [key ? 4 : 3, key]
     end
 
+    def mouse_report(params, final)
+      found = SGR_MOUSE.match(params)
+      return unless found && final == "M"
+
+      button, column, row = found.captures.map(&:to_i)
+      action = MOUSE_BUTTONS[button & ~MOUSE_HELD]
+      return unless action && [column, row].all? { |number| number.between?(1, FARTHEST_CELL) }
+
+      Mouse.new(action, column - 1, row - 1)
+    end
+
     # An X10 mouse report, left on by a program that crashed: three bytes follow.
     def mouse
       [6, nil] if @buffer.bytesize >= 6
@@ -442,15 +508,14 @@ module Kudamono
       return modified_ss3(modified) if modified && SS3.key?(modified[2])
       return [2, :alt_O] unless final.between?(0x40, 0x7E)
 
-      [3, SS3[final.chr] || KEYPAD[final.chr]]
+      [3, ss3_key(final.chr, 0) || KEYPAD[final.chr]]
     end
 
     def modified_ss3(found) = [found[0].bytesize, ss3_key(found[2], held_keys(found[1].to_i))]
 
-    # Of the SS3 keys, only Enter has another name with Alt.
     def ss3_key(final, held)
-      key = SS3[final]
-      key == :enter ? named(key, held) : key
+      ctrl = RXVT_ARROWS.key?(final) ? CTRL : 0
+      Keys.modified(SS3[final], held | ctrl)
     end
 
     def string_reply(pattern)

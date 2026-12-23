@@ -2,16 +2,32 @@
 
 module Kudamono
   # The words available inside `view`. Each one adds a widget to the current container.
+  #
+  # Every layout takes `name:`, which makes it focusable, and `keys:`, a hash from keys
+  # to blocks that work while the focus is on it or inside it.
   module DSL
     def label(content, **options) = kudamono.add(Widgets::Label.new(content, **options))
 
-    def vertical(**options, &block) = kudamono.nest(self, Widgets::Vertical.new(**options), &block)
+    # With `count:`, the block is called with an index, once for each child that can
+    # be in sight, and adds that one child.
+    def vertical(count: nil, name: nil, keys: nil, **options, &block)
+      list = Widgets::Vertical.new(**options)
+      return kudamono.nest(self, list, name: name, keys: keys, &block) if count.nil?
 
-    def horizontal(**options, &block) = kudamono.nest(self, Widgets::Horizontal.new(**options), &block)
+      kudamono.repeat(self, list, count, name: name, keys: keys, &block)
+    end
 
-    def grid(**options, &block) = kudamono.nest(self, Widgets::Grid.new(**options), &block)
+    def horizontal(name: nil, keys: nil, **options, &block)
+      kudamono.nest(self, Widgets::Horizontal.new(**options), name: name, keys: keys, &block)
+    end
 
-    def overlay(**options, &block) = kudamono.nest(self, Widgets::Overlay.new(**options), &block)
+    def grid(name: nil, keys: nil, **options, &block)
+      kudamono.nest(self, Widgets::Grid.new(**options), name: name, keys: keys, &block)
+    end
+
+    def overlay(name: nil, keys: nil, **options, &block)
+      kudamono.nest(self, Widgets::Overlay.new(**options), name: name, keys: keys, &block)
+    end
 
     # The block runs on Enter or Space. Without a name the button is told apart by
     # where its block is written, the line that calls `button` (symbol blocks are
@@ -25,10 +41,11 @@ module Kudamono
       kudamono.add(Widgets::Button.new(label, key: key, on_press: on_press, **options))
     end
 
-    # The block runs on Enter with the value.
-    def input(key, **options, &block)
+    # The block runs on Enter with the value. A multiline one takes several lines.
+    def input(key, multiline: false, **options, &block)
       Widgets::Node.refuse(options.keys & %i[state memory on_enter])
-      kudamono.add(Widgets::Input.new(key, **kudamono.binding_for(self, key, block), **options))
+      widget = multiline ? Widgets::MultilineInput : Widgets::Input
+      kudamono.add(widget.new(key, **kudamono.binding_for(self, key, block), **options))
     end
   end
 end

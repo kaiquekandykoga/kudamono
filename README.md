@@ -7,6 +7,10 @@ A compact terminal UI framework for Ruby. You declare state, key bindings,
 timers and a view; Kudamono draws the view again after every event and writes
 only what changed. It has no runtime dependencies and needs Ruby 3.2 or newer.
 
+![A file browser made with Kudamono: a list of files on the left, the text of the selected one on the right](docs/screenshot.png)
+
+That is `examples/files.rb`, about 150 lines of Ruby.
+
 The view is made of seven primitives: the layouts `vertical`, `horizontal`,
 `grid` and `overlay`, and the widgets `label`, `input` and `button`. Everything
 else is a helper method that combines them.
@@ -57,6 +61,8 @@ More in `examples/`, run with `ruby -Ilib examples/todo.rb`:
 | `search.rb`    | A list filtered as you type with `on(change:)`, and a dialog in an `overlay` |
 | `dashboard.rb` | Panels, progress bars, a table and a timer                    |
 | `output.rb`    | The output of a command as it arrives: `post`, `screen` and `on(:paste)` |
+| `files.rb`     | Two panes with a focus and keys of their own, long lists, the mouse, `suspend` and `copy` |
+| `picker.rb`    | A fuzzy picker for pipes, drawn below the prompt: `ls \| ruby -Ilib examples/picker.rb` |
 
 ## Reference
 
@@ -75,7 +81,7 @@ and they may call widget words, which makes them components.
 | `on(change: :name) { \|value, before\| }` | Runs when `state.name` has changed; see Changes to the state |
 | `every(seconds) { }`       | Timer                                                         |
 | `view { }`                 | Describes the screen from the state                           |
-| `run`                      | Takes over the terminal until `quit`; returns the app, whose own `run` starts it again with its state |
+| `run(inline: false, mouse: false)` | Takes over the terminal until `quit`; returns the app, whose own `run` starts it again with its state; see Running |
 
 Subclasses inherit all of these. There, `on("q")` without a block drops an inherited binding,
 and `on` alone drops the inherited catch-all.
@@ -90,20 +96,62 @@ A block may also be a symbol that names a method of the app, private ones includ
 | `quit`          | Leave the app                                                   |
 | `redraw`        | Paint every cell next time, not only the ones that changed      |
 | `post { }`      | Run the block on the app's thread, then draw; see Background work |
-| `focus(:name)`  | Focus the input or button called `name`, if the view has it; `focus(nil)` blurs |
+| `suspend { }`   | Give the terminal back while the block runs, for example to an editor |
+| `copy(text)`    | Put the text on the clipboard, in terminals that allow it (OSC 52) |
+| `focus(:name)`  | Focus the input, button or layout called `name`, if the view has it; `focus(nil)` blurs |
 | `focused?(:name)` | Whether it has focus; `focused?(nil)` is whether nothing has  |
 
-If another program has written over the screen, `redraw` repairs it, for
-example from a key, or after an editor. It also puts the terminal back into the mode
-that the app needs, and sets its title again:
+To run another program, such as an editor, `suspend` the app. The terminal is as it was
+before the app while the block runs, and then the app is drawn again. `suspend` returns
+what the block does:
+
+```ruby
+on("e") { suspend { system("vim", "notes.txt") } }
+```
+
+If another program has written over the screen, `redraw` repairs it, for example from
+a key. It also puts the terminal back into the mode that the app needs, and sets its
+title again:
 
 ```ruby
 on(:ctrl_l) { redraw }
-on("e") { system("vim", "notes.txt"); redraw }
 ```
 
 A block may run another app, such as `on("e") { Editor.run }`. The first one waits,
 and is drawn again when the other has quit.
+
+### Running
+
+`run` fills the screen. With `inline: true` the app is drawn below the prompt instead,
+and takes only as many rows as its view needs, up to the height of the terminal. What
+was on the screen stays there. When the app quits its rows are erased, and what you
+print next takes their place:
+
+```ruby
+app = Picker.run(inline: true)
+puts app.state.picked
+```
+
+`screen` is still the size of the whole terminal. Give a long list a `height:`, or it
+takes all of it.
+
+An app also works in a pipe. If stdin or stdout is not a terminal, it uses the
+terminal that the command was started from, and leaves your data alone. So
+`$stdin.readlines` before `run` reads what is piped in, and what you print after it is
+what the next command gets:
+
+```sh
+git branch --format="%(refname:short)" | ruby picker.rb | xargs git switch
+```
+
+With `mouse: true`, a click focuses the input, button or layout under it. It also
+presses the button, or puts the cursor of the input there. The wheel is `:up` and `:down`
+for the layouts under the pointer, and then for your bindings. To know which child of a
+layout was clicked, see Focus and keys of a layout. While the mouse is on, most terminals
+select text only with Shift or Option held. An inline app has no mouse.
+
+Colours given as `"#rrggbb"` become the nearest of the 256 when `COLORTERM` or `TERM`
+don't say that the terminal has more. If `NO_COLOR` is set, there are none.
 
 ### State
 
@@ -149,7 +197,7 @@ The view itself is a `vertical` that fills the screen. Layouts nest freely.
 
 | Word | Meaning |
 | ---- | ------- |
-| `vertical(scroll_to: nil) { }` | Children top to bottom; `scroll_to: index` keeps that child in view when they don't all fit |
+| `vertical(scroll_to: nil, count: nil) { }` | Children top to bottom; `scroll_to: index` keeps that child in view when they don't all fit; `count:` is for long lists |
 | `horizontal { }` | Children side by side |
 | `grid(columns:, rows: []) { }` | Children in cells, left to right, then top to bottom |
 | `overlay(align: :center, valign: :center) { }` | Children on top of each other, the last one uppermost |
@@ -161,6 +209,7 @@ Every layout also takes:
 - `border:`: `:single`, `:round`, `:double` or `:thick`.
 - `title:`: text on the top border; the border is `:single` unless you choose one.
 - `padding:`: cells between the edge or border and the children, rounded down.
+- `name:` and `keys:`: see Focus and keys of a layout.
 
 A grid's `columns:` and `rows:` are either a number of equal parts or an array
 with one size for each:
@@ -196,18 +245,58 @@ end
   overlays to use several places at once.
 - `width:` and `height:` set the size of a child, and `grow: 1` makes one fill
   the overlay.
-- Focus stays in the uppermost child that has an input or a button, and goes back
-  to where it was when that child goes away. A child with only labels, such as a
-  notice, doesn't take it.
-- Your key bindings still run while a dialog is open; check the state in them if
-  they shouldn't.
+- Focus stays in the uppermost child that has an input, a button or a layout with a
+  `name:`, and goes back to where it was when that child goes away. A child with only
+  labels, such as a notice, doesn't take it.
+- The bindings made with `on` still run while a dialog is open. Those in the `keys:` of a
+  layout below it don't.
+
+#### Focus and keys of a layout
+
+With a `name:`, a layout can have the focus, as an input or a button can: Tab stops there,
+and `focus` and `focused?` take its name. It looks the same with it, so show it
+yourself. `keys:` are bindings that work while the focus is on the layout or on
+anything inside it:
+
+```ruby
+vertical name: :files, title: "Files", fg: (:cyan if focused?(:files)), scroll_to: state.file,
+         keys: { up: -> { choose(state.file - 1) }, down: -> { choose(state.file + 1) }, "d" => :delete } do
+  state.files.each_with_index { |file, index| label file, reverse: index == state.file }
+end
+```
+
+- The keys are those that `on` takes, also in arrays and ranges, and `:paste`. The values
+  are blocks, or symbols that name a method of the app. The block gets the key.
+- A `vertical` with a `name:` and `scroll_to:` remembers where it is scrolled to, and moves only
+  as far as it must to show that child. Without a name, a child further down is always the
+  last one in sight.
+- `keys:` without `name:` suits a dialog, whose buttons have the focus:
+  `keys: { esc: -> { state.confirming = false } }`.
+- `:click` runs when the mouse is clicked on the layout. Its block gets the index of the
+  child that was clicked, or `nil` if it was none: `keys: { click: ->(index) { choose(index) if index } }`.
+
+#### Long lists
+
+The view runs after every event, so a list of thousands of children makes each key slow.
+With `count:`, the block is called with an index, and only for the children that can be
+in sight:
+
+```ruby
+vertical count: state.lines.size, scroll_to: state.line, grow: 1 do |index|
+  label state.lines[index], wrap: false, reverse: index == state.line
+end
+```
+
+The block must add one widget each time, at least one cell high. The list scrolls by its own `scroll_to:`,
+not by that of a layout around it. Without a `width:` or `grow:` in a `horizontal`, it is as wide as the rows
+in sight.
 
 ### Widgets
 
 | Word | Meaning |
 | ---- | ------- |
 | `label value, align: :left, wrap: true` | Text; `align` is `:left`, `:center` or `:right` |
-| `input :name, placeholder: "", mask: nil { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
+| `input :name, placeholder: "", mask: nil, multiline: false { \|value\| }` | Text field editing `state.name`; `mask: true` or `"*"` hides it; the block runs on Enter |
 | `button value, name: nil { }` | Runs the block on Enter or Space; `name:` is for `focus` and `focused?` |
 
 The cursor of an `input` starts at the end of its text, also each time the input
@@ -216,6 +305,15 @@ to the end of the new one. Otherwise it stays where the user left it, also while
 another widget has the focus or an `overlay` covers the input. So an `on(change:)`
 block that rewrites what is being typed, for example to upcase it, moves the cursor
 to the end; one that leaves the text equal doesn't.
+
+With `multiline: true`, an `input` holds several lines, wraps them, and is as high as they
+are, unless it has a `height:` or `grow:`; then it scrolls. Enter starts a new line. If
+it has a block, Enter runs that, and Alt+Enter starts a new line, as does Shift+Enter in
+terminals that can tell it from Enter:
+
+```ruby
+input :message, multiline: true, height: 5
+```
 
 A `label` draws the colours in its text, so `label "\e[32mok\e[0m"` is a green "ok".
 They go on top of the label's own style, which `\e[0m` returns to, and each label
@@ -245,6 +343,7 @@ Every layout and widget takes:
 - `fg:`, `bg:`: `:black`, `:red`, `:green`, `:yellow`, `:blue`, `:magenta`,
   `:cyan`, `:white`, their `:bright_` forms, `0..255` or `"#rrggbb"`.
 - `bold:`, `dim:`, `italic:`, `underline:`, `reverse:`: `true` or `false`.
+- `link:`: a URL to open when the text is clicked, in terminals that support it (OSC 8).
 
 Children don't inherit the style of a layout: it colours the border and title,
 and `bg:` also fills the area behind the children.
@@ -265,7 +364,7 @@ end
 
 To push widgets apart, put `label "", grow: 1` between them. A selectable list is
 a `vertical` of labels, with `reverse:` on the selected one and `scroll_to:` its
-index; see `examples/todo.rb`. A table is a grid of `:auto` columns; see
+index; see `examples/todo.rb`, or `examples/files.rb` for lists that take the focus. A table is a grid of `:auto` columns; see
 `examples/dashboard.rb`.
 
 ### Keys
@@ -280,9 +379,14 @@ Printable keys are strings (`"a"`, `"+"`, `" "`). The others are symbols:
   `:ctrl_right_bracket`, `:ctrl_caret`, `:ctrl_underscore` (also Ctrl+/)
 - `:alt_x` and so on, including `:alt_enter`, `:alt_tab`, `:alt_space`, `:alt_backspace`
   and, with Ctrl too, `:alt_ctrl_x`
+- the special keys with `alt_`, `ctrl_` and `shift_`, in this order, such as `:shift_up`,
+  `:ctrl_left`, `:alt_shift_f3` or `:shift_enter`, if the terminal sends them
 
-Modifiers on arrows and other special keys are ignored. An emoji made of several code points,
-such as `"👍🏽"`, is one key.
+A special key with modifiers that nothing takes counts as the one without them: Shift+Up
+runs `on(:up)` if there is no `on(:shift_up)`. Only `on { |key| }` gets it as it is.
+Most terminals send the same for Enter with and without Shift or Ctrl.
+
+An emoji made of several code points, such as `"👍🏽"`, is one key.
 
 `on` also takes ranges, such as `on(:f1..:f12)`, a printable key as a symbol or a number,
 such as `on(:q)` or `on(1..9)`, the space as `:space`, and the others as strings, such as
@@ -304,14 +408,16 @@ second: that ends the paste, and keys work again.
 on(:paste) { |text| state.lines += text.lines(chomp: true) }
 ```
 
-A key goes to the focused widget first, then to your bindings, then to the
+A key goes to the focused widget first, then to the `keys:` of the layouts around it, the
+innermost first, then to your bindings, then to the
 defaults (Tab and Shift+Tab move focus, and so does `:alt_tab`, which is Shift+Tab on
-the Linux console; Ctrl+C quits), then to `on { |key| }`.
+the Linux console; Ctrl+C quits; Ctrl+Z suspends the app until `fg`), then to `on { |key| }`.
 A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
 | ------- | ------------ |
-| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:ctrl_w` (delete the word before the cursor), `:enter` (with a block), pasted text |
+| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:ctrl_w` or `:alt_backspace` (delete the word before the cursor), `:ctrl_left` and `:ctrl_right` or with Alt, `:alt_b` and `:alt_f` (move by a word), `:enter` (with a block), pasted text |
+| `input` with `multiline: true` | Also `:up` and `:down`, except on the first and the last row, `:enter`, `:alt_enter`, `:shift_enter`; `:home`, `:end` and `:ctrl_u` stay on the line |
 | `button` | `:enter`, `" "` |
 
 ### Background work
@@ -369,6 +475,12 @@ end
 The screen also has `type("text")`, `paste("text")`, `advance(seconds)` for
 timers, `resize(width, height)` and `running?`. `press` takes keys in every form that
 `on` does, such as `press("enter")` or `press("a".."c")`.
+
+`style_at("Save")` is the style of the first place that shows this text, such as
+`screen.style_at("Buy fruit").reverse` for a selected row. `click("Save")` clicks there, and
+`scroll("Save", :down)` turns the wheel. All three also take a column and a row, counted from 0:
+`click(3, 1)`. `copied` is the text that was last given to `copy`. Pass `inline: true` to
+`start` to get only the rows that an inline app takes.
 
 `app` returns the app, and `deliver` runs the posts that are waiting, then
 draws. Posts only run in `deliver`, so tests need no threads:

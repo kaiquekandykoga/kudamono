@@ -15,10 +15,10 @@ Output = Kudamono.app do
   end
 
   view do
-    shown = state.lines.last([screen.height - 3, 0].max)
-    # A line holding line breaks takes several rows, so scroll to keep the newest in sight.
-    vertical title: "Output", grow: 1, scroll_to: shown.size - 1 do
-      shown.each { |line| label line, wrap: false }
+    # Only the lines in sight are built, however many there are.
+    newest = state.lines.size - 1
+    vertical title: "Output", grow: 1, count: state.lines.size, scroll_to: newest do |index|
+      label state.lines[index], wrap: false
     end
     label "#{state.note} · q to quit", dim: true, wrap: false
   end

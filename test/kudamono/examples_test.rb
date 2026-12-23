@@ -7,6 +7,11 @@ require_relative "../../examples/dashboard"
 require_relative "../../examples/signup"
 require_relative "../../examples/output"
 require_relative "../../examples/search"
+require_relative "../../examples/picker"
+require_relative "../../examples/files"
+require "stringio"
+require "tmpdir"
+require "rbconfig"
 
 class ExamplesTest < AppTestCase
   test "counter counts up and down and quits" do
@@ -331,5 +336,301 @@ class ExamplesTest < AppTestCase
   test "dashboard keeps a percentage on one row in a narrow gauge" do
     screen = start(Dashboard, width: 10, height: 5)
     assert_match(/\A└/, rows(screen)[2])
+  end
+
+  def picker(*items, height: 16)
+    screen = Kudamono::Testing.start(Picker, width: 30, height: height, inline: true)
+    screen.app.offer(items) unless items.empty?
+    screen.deliver
+  end
+
+  test "picker shows its list, the first selected, and counts it" do
+    screen = picker
+    assert_match(/Type to filter/, screen.to_s)
+    assert_include screen.to_s, "\napple\n"
+    assert_include screen.to_s, "12/12"
+    assert screen.style_at("apple").reverse
+    assert_false screen.style_at("banana").reverse
+  end
+
+  test "picker matches the query's characters in order, ignoring case and spaces" do
+    screen = picker("Makefile", "lib/app.rb", "README.md", "a+b.[c]")
+    screen.type("L A R")
+    assert_equal ["lib/app.rb"], screen.state.found
+    assert_include screen.to_s, "1/4"
+    screen.press(:ctrl_u)
+    screen.type("+[]")
+    assert_equal ["a+b.[c]"], screen.state.found
+    screen.press(:ctrl_u)
+    screen.type("e")
+    assert_equal ["Makefile", "README.md"], screen.state.found
+  end
+
+  test "picker moves with up, down, ctrl+p and ctrl+n, and typing selects the first again" do
+    screen = picker("one", "two", "three")
+    screen.press(:down, :ctrl_n, :down, :down)
+    assert_equal 2, screen.state.selected
+    screen.press(:up, :ctrl_p, :ctrl_p)
+    assert_equal 0, screen.state.selected
+    screen.press(:down)
+    screen.type("t")
+    assert_equal 0, screen.state.selected
+  end
+
+  test "picker picks the selected item with enter and quits" do
+    screen = picker("one", "two")
+    screen.press(:down, :enter)
+    assert_equal "two", screen.state.picked
+    assert_false screen.running?
+  end
+
+  test "picker quits with esc without a pick, and enter on no match does nothing" do
+    screen = picker("one")
+    screen.type("zzz")
+    screen.press(:enter, :down, :up)
+    assert_true screen.running?
+    assert_include screen.to_s, "0/1"
+    screen.press(:esc)
+    assert_nil screen.state.picked
+    assert_false screen.running?
+  end
+
+  test "picker shows ten matches at most, and keeps the selected one in sight" do
+    screen = picker(*(1..10_000).map { |n| "item #{n}" })
+    assert_equal 12, rows(screen).size
+    screen.press(*[:down] * 30)
+    assert_include screen.to_s, "item 31"
+    assert_not_include screen.to_s, "item 21\n"
+    screen.type("9999")
+    assert_equal ["item 9999"], screen.state.found
+    assert_equal 3, rows(screen).size
+  end
+
+  test "picker reads lines from a pipe, whatever bytes they hold" do
+    assert_equal ["a", "b\uFFFDc", "", "d"], Picker.lines(StringIO.new("a\r\nb\xFFc\n\nd".b))
+    assert_equal [], Picker.lines(StringIO.new(""))
+  end
+
+  test "picker copes with nothing to pick from" do
+    screen = picker
+    screen.app.offer([])
+    screen.deliver
+    screen.type("a")
+    screen.press(:down, :enter)
+    assert_include screen.to_s, "0/0"
+    assert_true screen.running?
+  end
+
+  # A folder with two folders, two files and a hidden one, browsed on 80x12.
+  def browsing(height: 12)
+    Dir.mktmpdir do |dir|
+      dir = File.realpath(dir)
+      Dir.mkdir(File.join(dir, "src"))
+      Dir.mkdir(File.join(dir, "doc"))
+      File.write(File.join(dir, "src", "main.rb"), "puts 1\n")
+      File.write(File.join(dir, "b.txt"), (1..40).map { |n| "line #{n}\n" }.join)
+      File.write(File.join(dir, "a.txt"), "alpha\n\tindented\n")
+      File.write(File.join(dir, ".hidden"), "no")
+      screen = Kudamono::Testing.start(Files, width: 80, height: height)
+      screen.app.browse(dir)
+      yield screen.deliver, dir
+    end
+  end
+
+  # Moves the file pane's selection to the entry of that name.
+  def select(screen, name)
+    screen.press(:home, *[:down] * screen.state.entries.index(name))
+  end
+
+  test "files lists folders first, then files, without hidden ones" do
+    browsing do |screen|
+      assert_equal ["../", "doc/", "src/", "a.txt", "b.txt"], screen.state.entries
+      assert screen.app.focused?(:files)
+      assert screen.style_at("src/").bold
+      assert_equal :blue, screen.style_at("src/").fg
+      assert screen.style_at("../").reverse
+    end
+  end
+
+  test "files shows the selected file with line numbers, and a folder's entries" do
+    browsing do |screen|
+      select(screen, "src/")
+      assert_include screen.to_s, "main.rb"
+      select(screen, "a.txt")
+      assert_match(/1 alpha +│\n.*2     indented/, screen.to_s)
+      assert screen.style_at("1 alpha").dim
+    end
+  end
+
+  test "files opens folders with enter and goes back with left, to where it was" do
+    browsing do |screen, dir|
+      select(screen, "src/")
+      screen.press(:enter)
+      assert_equal File.join(dir, "src"), screen.state.folder
+      assert_equal ["../", "main.rb"], screen.state.entries
+      screen.press(:left)
+      assert_equal dir, screen.state.folder
+      assert_equal "src/", screen.state.entries[screen.state.selected]
+      select(screen, "../")
+      screen.press(:enter)
+      assert_equal File.dirname(dir), screen.state.folder
+      assert_equal "#{File.basename(dir)}/", screen.state.entries[screen.state.selected]
+    end
+  end
+
+  test "files moves to the text with enter or tab, and moves its current line" do
+    browsing do |screen|
+      select(screen, "b.txt")
+      screen.press(:enter)
+      assert screen.app.focused?(:text)
+      assert_equal :cyan, screen.style_at("b.txt ─").fg
+      screen.press(:down, :down)
+      assert_equal 2, screen.state.line
+      screen.press(:page_down)
+      assert_equal 11, screen.state.line
+      screen.press(:end)
+      assert_include screen.to_s, "40 line 40"
+      assert_not_include screen.to_s, " 1 line 1 "
+      screen.press(:page_up, :home, :up)
+      assert_equal 0, screen.state.line
+      screen.press(:tab, :down)
+      assert screen.app.focused?(:files)
+      assert_equal 0, screen.state.line
+    end
+  end
+
+  test "files says why there is no text" do
+    browsing do |screen, dir|
+      { "bin" => "a\0b", "empty" => "" }.each { |name, data| File.binwrite(File.join(dir, name), data) }
+      File.symlink("nowhere", File.join(dir, "broken"))
+      File.mkfifo(File.join(dir, "pipe"))
+      File.symlink("/dev/zero", File.join(dir, "zero"))
+      screen.app.browse(dir)
+      screen.deliver
+      { "bin" => "binary file", "empty" => "empty file", "broken" => "cannot be read",
+        "pipe" => "not a regular file", "zero" => "not a regular file" }.each do |name, note|
+        select(screen, name)
+        assert_include screen.to_s, note, name
+        screen.press(:enter, :down, :tab)
+      end
+    end
+  end
+
+  test "files copes with what vanishes and with what it may not read" do
+    omit "root may read everything" if Process.uid.zero?
+    browsing do |screen, dir|
+      File.delete(File.join(dir, "a.txt"))
+      select(screen, "a.txt")
+      assert_include screen.to_s, "cannot be read"
+      File.chmod(0, File.join(dir, "doc"), File.join(dir, "b.txt"))
+      select(screen, "b.txt")
+      assert_include screen.to_s, "cannot be read"
+      select(screen, "doc/")
+      assert_include screen.to_s, "cannot be read"
+      screen.press(:enter)
+      assert_equal ["../"], screen.state.entries
+    ensure
+      File.chmod(0o755, File.join(dir, "doc"))
+    end
+  end
+
+  test "files reads no more than the first 256 KB, of whatever bytes" do
+    browsing do |screen, dir|
+      File.binwrite(File.join(dir, "big"), "#{"x" * 1023}\n" * 300 + "\xFF")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "big")
+      assert_equal 256, screen.state.lines.size
+    end
+  end
+
+  test "files edits the file with $EDITOR and reads it again" do
+    browsing do |screen, dir|
+      editor = ENV.fetch("EDITOR", nil)
+      ENV["EDITOR"] = "#{RbConfig.ruby} -e 'File.write(ARGV[0], %(edited))'"
+      select(screen, "a.txt")
+      screen.press("e")
+      assert_equal "edited", File.read(File.join(dir, "a.txt"))
+      assert_include screen.to_s, "1 edited"
+      ENV["EDITOR"] = "no-such-editor"
+      screen.press("e")
+      assert_include screen.to_s, "cannot run no-such-editor"
+    ensure
+      ENV["EDITOR"] = editor
+    end
+  end
+
+  test "files copies the path of the selected entry and says so until it moves" do
+    browsing do |screen, dir|
+      select(screen, "a.txt")
+      screen.press("y")
+      assert_equal File.join(dir, "a.txt"), screen.copied
+      assert_include screen.to_s, "copied "
+      screen.press(:down)
+      assert_not_include screen.to_s, "copied "
+    end
+  end
+
+  # The file pane's rows as text, without the status line.
+  def file_pane(screen) = rows(screen)[0...-1].map { |row| row[0, 26] }
+
+  test "files selects the file that is clicked" do
+    browsing do |screen|
+      screen.click("a.txt")
+      assert_equal "a.txt", screen.state.entries[screen.state.selected]
+      assert screen.app.focused?(:files)
+      # Row 0 is the border, and the other pane has the name as its title.
+      assert screen.style_at(2, screen.state.selected + 1).reverse
+      assert_include screen.to_s, "1 alpha"
+    end
+  end
+
+  test "files does not move a long list when a file in sight is clicked" do
+    browsing do |screen, dir|
+      30.times { |n| File.write(File.join(dir, format("f%02d", n)), "") }
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "f20")
+      assert_not_include screen.to_s, "a.txt"
+      before = file_pane(screen)
+      screen.click("f15")
+      assert_equal "f15", screen.state.entries[screen.state.selected]
+      assert_equal before, file_pane(screen)
+      screen.press(:up)
+      assert_equal before, file_pane(screen)
+    end
+  end
+
+  test "files moves to the line of the text that is clicked" do
+    browsing do |screen|
+      select(screen, "b.txt")
+      screen.click("line 5")
+      assert screen.app.focused?(:text)
+      assert_equal 4, screen.state.line
+      assert screen.style_at("line 5").reverse
+    end
+  end
+
+  test "files scrolls the text with the wheel and leaves the focus on the files" do
+    browsing do |screen|
+      select(screen, "b.txt")
+      3.times { screen.scroll("line 3", :down) }
+      assert_equal 3, screen.state.line
+      screen.scroll("line 3", :up)
+      assert_equal 2, screen.state.line
+      assert screen.app.focused?(:files)
+      assert_equal "b.txt", screen.state.entries[screen.state.selected]
+    end
+  end
+
+  test "files quits with q or esc and keeps its status line on a narrow terminal" do
+    ["q", :esc].each do |key|
+      browsing do |screen|
+        screen.resize(30, 8)
+        assert_equal 8, rows(screen).size
+        screen.press(key)
+        assert_false screen.running?
+      end
+    end
   end
 end

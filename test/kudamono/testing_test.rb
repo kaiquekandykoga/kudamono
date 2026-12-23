@@ -263,7 +263,13 @@ class TestingTest < AppTestCase
     assert_equal %i[enter esc f1 f12 ctrl_x ctrl_a alt_x alt_é alt_enter alt_ctrl_a ctrl_space page_up shift_tab],
                  pressed(*names)
     assert_equal [" ", :tab], pressed("space", "ctrl_i")
-    assert_equal ["paste", "alt_up", "ctrl_1", "nope"], pressed("paste", "alt_up", "ctrl_1", "nope")
+    assert_equal ["paste", "shift_alt_up", "ctrl_1", "nope"], pressed("paste", "shift_alt_up", "ctrl_1", "nope")
+  end
+
+  test "press takes the names of modified keys" do
+    names = %w[shift_up alt_up ctrl_shift_end alt_ctrl_shift_delete shift_enter ctrl_tab alt_shift_f3]
+    assert_equal names.map(&:to_sym), pressed(*names)
+    assert_equal %i[shift_f1 shift_f2 shift_f9 shift_f10 shift_f11], pressed(:shift_f1..:shift_f2, :shift_f9..:shift_f11)
   end
 
   test "press takes ranges, arrays and sets of keys" do
@@ -277,5 +283,113 @@ class TestingTest < AppTestCase
 
   test "press composes a decomposed character" do
     assert_equal ["é"], pressed("e\u0301")
+  end
+
+  test "style_at gives the style of a cell or of the first place of a text" do
+    screen = start(width: 12, height: 3) do
+      view do
+        label "ab Save", fg: :red
+        label "日本 Go Save", bold: true
+      end
+    end
+    assert_equal :red, screen.style_at(0, 0).fg
+    assert_equal :red, screen.style_at("Save").fg
+    assert_true screen.style_at("Go").bold
+    assert_true screen.style_at("本").bold
+    assert_true screen.style_at(1, 1).bold
+    assert_equal Kudamono::Style.new, screen.style_at(0, 2)
+  end
+
+  test "style_at finds a text behind wide characters at its column" do
+    screen = start(width: 10, height: 1) do
+      view do
+        horizontal do
+          label "日本", width: 4
+          label "x", fg: :red
+        end
+      end
+    end
+    assert_equal :red, screen.style_at("x").fg
+    assert_equal :red, screen.style_at(4, 0).fg
+    assert_nil screen.style_at(3, 0).fg
+  end
+
+  test "style_at refuses places outside of the screen and text that is not there" do
+    screen = start(width: 4, height: 2) { view { label "ab cd" } }
+    [[-1, 0], [4, 0], [0, 2], [0, -1], [0, nil], [0.5, 0]].each do |x, y|
+      assert_raise(ArgumentError, "#{x}, #{y}") { screen.style_at(x, y) }
+    end
+    error = assert_raise(ArgumentError) { screen.style_at("ab cd") }
+    assert_match "ab cd", error.message
+  end
+
+  test "an inline app takes only the rows its view needs, of at least 1 and at most the screen's" do
+    app = Kudamono.app do
+      state rows: 2
+      on("+") { state.rows += 10 }
+      on("0") { state.rows = 0 }
+      view { state.rows.times { |i| label "row#{i} of #{screen.height}" } }
+    end
+    screen = Kudamono::Testing.start(app, width: 20, height: 5, inline: true)
+    assert_equal "row0 of 5\nrow1 of 5", screen.to_s
+    assert_equal 4, screen.press("+").to_s.count("\n")
+    assert_equal "", screen.press("0").to_s
+  end
+
+  test "a growing widget of an inline app gets no more than it needs" do
+    app = Kudamono.app do
+      view do
+        vertical(grow: 1, border: :single) { label "a" }
+        label "b"
+      end
+    end
+    screen = Kudamono::Testing.start(app, width: 5, height: 9, inline: true)
+    assert_equal "┌───┐\n│a  │\n└───┘\nb", screen.to_s
+  end
+
+  test "what was copied can be read, as UTF-8 and unchanged by later changes to the string" do
+    text = +"one"
+    app = Kudamono.app do
+      on("c") do
+        copy text
+        text << " changed"
+      end
+      on("n") { copy 2 }
+      view { label "x" }
+    end
+    screen = Kudamono::Testing.start(app)
+    assert_nil screen.copied
+    assert_equal "one", screen.press("c").copied
+    assert_equal "2", screen.press("n").copied
+    assert_equal "2", screen.press("z").copied
+  end
+
+  test "click and scroll take a place as style_at does, and return the screen" do
+    ui = start(width: 10, height: 2) { view { label "ab" } }
+    assert_same ui, ui.click("ab").click(9, 1).scroll("ab", :up).scroll(0, 0, :down)
+  end
+
+  test "click and scroll refuse a place off the screen and another direction" do
+    ui = start(width: 10, height: 2) { view { label "ab" } }
+    assert_raise(ArgumentError) { ui.click(10, 0) }
+    assert_raise(ArgumentError) { ui.click(0, -1) }
+    assert_raise(ArgumentError) { ui.click(1) }
+    assert_raise(ArgumentError) { ui.click("cd") }
+    assert_raise(ArgumentError) { ui.scroll(0, 2, :up) }
+    assert_raise(ArgumentError) { ui.scroll("ab", :left) }
+    assert_raise(ArgumentError) { ui.scroll("ab") }
+    assert_raise(ArgumentError) { ui.scroll(0, 0) }
+  end
+
+  test "click and scroll do nothing after quit" do
+    ui = start(width: 10, height: 2) do
+      state got: []
+      on("q") { quit }
+      on(:up) { state.got << :up }
+      view { button("Go") { state.got << :go } }
+    end
+    ui.press("q")
+    ui.click("Go").scroll("Go", :up)
+    assert_equal [], ui.state.got
   end
 end

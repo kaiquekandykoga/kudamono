@@ -5,7 +5,8 @@ require "app_helper"
 class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
-    attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes, :reclaims
+    attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes, :reclaims, :modes
+    attr_accessor :colours
 
     def initialize(*steps)
       @steps = steps
@@ -16,9 +17,11 @@ class RuntimeTest < AppTestCase
       @reclaims = 0
       @size = [10, 2]
       @now = 0.0
+      @colours = :full
     end
 
-    def open
+    def open(**modes)
+      @modes = modes
       @state = :open
       yield
     ensure
@@ -27,6 +30,16 @@ class RuntimeTest < AppTestCase
 
     def write(data) = @output << data
     def resume = @output << :resume
+    def leave_screen = @output << :left
+    def mouse_off = @output << :mouse_off
+    def stop_job = @output << :stopped
+
+    def suspend
+      @output << :given
+      yield
+    ensure
+      @output << :taken
+    end
     def reclaim
       @reclaims += 1
     end
@@ -151,6 +164,11 @@ class RuntimeTest < AppTestCase
       terminal = FakeTerminal.new([0, "\e[200~ab"], [5, marker[0, at]], [5, marker[at..]], [1, nil])
       assert_equal [["ab", 10.0]], pastes_and_keys(terminal), "split at #{at}"
     end
+  end
+
+  test "a modified enter counts as text inside a paste, like enter" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [0.5, "\e[27;2;13~"], [0.1, "\e[201~"])
+    assert_equal [["ab\e[27;2;13~", 0.6]], pastes_and_keys(terminal)
   end
 
   test "a second escape ends a paste that lost its end marker and is then a key" do
@@ -888,4 +906,272 @@ class RuntimeTest < AppTestCase
     assert_equal [:alt_tab], app.state.caught
   end
 
+  test "paints are synchronized, after the mode" do
+    terminal = FakeTerminal.new([0, "a"], [0, "a"])
+    run_app(terminal) do
+      state seen: ""
+      on("a") { state.seen = "a" }
+      view { label state.seen }
+    end
+    assert_equal 2, terminal.output.size
+    assert terminal.output.first.start_with?("#{Kudamono::Terminal::MODE}\e[?2026h\e[0m\e[2J")
+    assert terminal.output.all? { |out| out.end_with?("\e[?2026l") }
+    assert terminal.output.last.start_with?("\e[?2026h")
+  end
+
+  test "paints only in the colours the terminal shows" do
+    terminal = FakeTerminal.new
+    terminal.colours = 256
+    run_app(terminal) { view { label "x", fg: "#ff0000" } }
+    assert_include terminal.output.first, "\e[0;38;5;196mx"
+  end
+
+  test "an inline app opens the terminal as such and paints as high as its view" do
+    terminal = FakeTerminal.new
+    terminal.size.replace([10, 5])
+    app = Kudamono.app do
+      view do
+        label "a"
+        label "b"
+      end
+    end.new
+    app.run(terminal: terminal, clock: -> { 0.0 }, inline: true)
+    assert_equal({ inline: true }, terminal.modes)
+    out = terminal.output.first
+    assert out.start_with?("\e[?25l\e[?2004h\e[?2026h\e[0m\r\e[J\r\n\e[1A"), out.inspect
+    assert_not_match(/\?1049|\e\[2J/, out)
+  end
+
+  test "a full-screen app opens the terminal without options" do
+    terminal = FakeTerminal.new
+    run_app(terminal) { view { label "x" } }
+    assert_equal({}, terminal.modes)
+  end
+
+  test "Kudamono.run and App.run take inline:" do
+    app = Kudamono.app { view { label "x" } }
+    [-> (terminal) { app.run(terminal: terminal, inline: true) }].each do |run|
+      terminal = FakeTerminal.new
+      run.call(terminal)
+      assert_equal({ inline: true }, terminal.modes)
+    end
+  end
+
+  # What the outer terminal gets when an app of one kind runs one of another.
+  def outer_output(outer, inner)
+    app = Kudamono.app { view { label "inner" } }
+    terminal = FakeTerminal.new([0, "e"])
+    Kudamono.app do
+      on("e") { app.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }, inline: inner) }
+      view { label "outer" }
+    end.new.run(terminal: terminal, clock: -> { terminal.now }, inline: outer)
+    terminal.output
+  end
+
+  test "a full-screen app leaves its screen for an inline one, so that it draws below the prompt" do
+    output = outer_output(false, true)
+    assert_operator output.index(:left), :<, output.index(:resume)
+    [[false, false], [true, true], [true, false]].each do |outer, inner|
+      assert_not_include outer_output(outer, inner), :left, [outer, inner].inspect
+    end
+  end
+
+  test "suspend runs the block without the terminal and returns its value, then paints everything" do
+    terminal = FakeTerminal.new([0, "e"])
+    app = run_app(terminal) do
+      title "Demo"
+      state got: nil
+      on("e") do
+        state.got = suspend do
+          :value
+        end
+      end
+      view { label "x" }
+    end
+    assert_equal :value, app.state.got
+    assert_equal %i[given taken], terminal.output[1, 2]
+    assert terminal.output[3].start_with?(Kudamono::Terminal::MODE)
+    assert_include terminal.output[3], "\e[2J"
+    assert_equal %w[Demo Demo], terminal.titles
+  end
+
+  test "an error in the block takes the terminal back and paints" do
+    terminal = FakeTerminal.new([0, "e"])
+    run_app(terminal) do
+      on("e") do
+        suspend { raise "boom" }
+      rescue RuntimeError
+        # So that the app goes on.
+      end
+      view { label "x" }
+    end
+    assert_equal %i[given taken], terminal.output[1, 2]
+    assert_include terminal.output[3], "\e[2J"
+  end
+
+  test "without a run or in Testing suspend only runs the block" do
+    app = Kudamono.app { view { label "x" } }
+    assert_equal 1, app.new.suspend { 1 }
+    screen = Kudamono::Testing.start(app)
+    assert_equal 2, screen.app.suspend { 2 }
+    ran = app.new
+    ran.run(terminal: FakeTerminal.new, clock: -> { 0.0 })
+    assert_equal 3, ran.suspend { 3 }
+  end
+
+  test "suspend needs a block" do
+    app = Kudamono.app { view { label "x" } }.new
+    assert_raise(ArgumentError) { app.suspend }
+  end
+
+  test "ctrl+z stops the job while the terminal is given back, before any catch-all" do
+    terminal = FakeTerminal.new([0, "\x1A"])
+    app = run_app(terminal) do
+      state caught: []
+      on { |key| state.caught << key }
+      view { label "x" }
+    end
+    assert_equal %i[given stopped taken], terminal.output[1, 3]
+    assert_equal [], app.state.caught
+    assert_include terminal.output[4], "\e[2J"
+  end
+
+  test "a binding or the focused widget comes before ctrl+z's default" do
+    terminal = FakeTerminal.new([0, "\x1A"])
+    app = run_app(terminal) do
+      state got: []
+      on(:ctrl_z) { |key| state.got << key }
+      view { label "x" }
+    end
+    assert_equal [:ctrl_z], app.state.got
+    assert_not_include terminal.output, :stopped
+  end
+
+  test "in Testing ctrl+z does nothing, and is still handled" do
+    screen = start do
+      state caught: []
+      on { |key| state.caught << key }
+      view { label "x" }
+    end
+    screen.press(:ctrl_z)
+    assert_equal [], screen.state.caught
+    assert_true screen.running?
+  end
+
+  def osc52(text) = "\e]52;c;#{[text].pack("m0")}\a"
+
+  test "copy goes out right before the paint, the last of a step's only" do
+    terminal = FakeTerminal.new([0, "c"], [0, "x"])
+    result = :unset
+    run_app(terminal) do
+      state seen: ""
+      on("c") do
+        copy "first"
+        result = copy("h\u00e9llo\n" * 30)
+        state.seen = "c"
+      end
+      view { label state.seen }
+    end
+    assert_nil result
+    assert_equal osc52("h\u00e9llo\n" * 30), terminal.output[1]
+    assert_include terminal.output[2], "c"
+    assert_equal 3, terminal.output.size
+  end
+
+  test "copy goes out when the same block quits" do
+    terminal = FakeTerminal.new([0, "c"])
+    run_app(terminal) do
+      on("c") do
+        copy 42
+        quit
+      end
+      view { label "x" }
+    end
+    assert_equal osc52("42"), terminal.output.last
+  end
+
+  test "copy sends UTF-8, whatever the string is in" do
+    terminal = FakeTerminal.new([0, "a"], [0, "b"])
+    run_app(terminal) do
+      on("a") { copy "\u00e9".encode("UTF-16LE") }
+      on("b") { copy "\u00e9".b }
+      view { label "x" }
+    end
+    assert_equal [osc52("\u00e9")] * 2, terminal.output.drop(1)
+  end
+
+  test "copy when nothing runs does nothing" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.copy("before")
+    terminal = FakeTerminal.new
+    app.run(terminal: terminal, clock: -> { 0.0 })
+    assert_equal 1, terminal.output.size
+    assert_not_include terminal.output.first, "\e]52"
+  end
+
+  def run_with(**options)
+    terminal = FakeTerminal.new
+    Kudamono.app { view { label "x" } }.new.run(terminal: terminal, clock: -> { 0.0 }, **options)
+    terminal
+  end
+
+  test "mouse: true opens the terminal with the mouse on, but not inline" do
+    assert_equal({ mouse: true }, run_with(mouse: true).modes)
+    assert_include run_with(mouse: true).output.first, "\e[?1000h\e[?1006h"
+    assert_equal({ inline: true }, run_with(mouse: true, inline: true).modes)
+    assert_equal({}, run_with(mouse: false).modes)
+  end
+
+  test "an app without a mouse run from one with it has it off" do
+    [[true, false, true], [true, true, false], [false, true, false], [false, false, false]].each do |outer, inner, off|
+      app = Kudamono.app { view { label "inner" } }
+      terminal = FakeTerminal.new([0, "e"])
+      Kudamono.app do
+        on("e") { app.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }, mouse: inner) }
+        view { label "outer" }
+      end.new.run(terminal: terminal, clock: -> { terminal.now }, mouse: outer)
+      assert_equal off, terminal.output.include?(:mouse_off), [outer, inner].inspect
+    end
+  end
+
+  def clickable
+    Kudamono.app do
+      state got: [], b: ""
+      on(:up) { state.got << :up }
+      on { |key| state.got << key }
+      view do
+        button("Go") { state.got << :go }
+        input :b
+      end
+    end.new
+  end
+
+  # A left click on the input, one on the button, and a turn of the wheel.
+  CLICKS = "\e[<0;1;2M\e[<0;1;1M\e[<0;1;1m\e[<64;1;1M"
+
+  test "the mouse is ignored entirely unless the runtime has it on" do
+    terminal = FakeTerminal.new([0, CLICKS], [0, "x"])
+    app = clickable.run(terminal: terminal, clock: -> { terminal.now })
+    assert_equal ["x"], app.state.got
+    assert !app.focused?(:b)
+    assert_equal "", app.state.b
+  end
+
+  test "with the mouse on, its reports reach the view" do
+    terminal = FakeTerminal.new([0, CLICKS])
+    app = clickable
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: true).run(terminal)
+    assert_equal %i[go up], app.state.got
+  end
+
+  test "a mouse report during a paste doesn't end it" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [2, "\e[<0;1;1M"], [0, "cd\e[201~"])
+    app = Kudamono.app do
+      state got: []
+      on(:paste) { |text| state.got << text }
+      view { button("Go") { state.got << :go } }
+    end.new
+    Kudamono::Runtime.new(app, clock: -> { terminal.now }, mouse: true).run(terminal)
+    assert_equal ["ab\e[<0;1;1Mcd"], app.state.got
+  end
 end

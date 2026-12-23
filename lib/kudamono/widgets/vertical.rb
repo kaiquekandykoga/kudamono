@@ -6,13 +6,35 @@ module Kudamono
   module Widgets
     # Children stacked top to bottom.
     class Vertical < Layout
+      # Set for a named list that scrolls: where the last draw left it, as the index
+      # of the first child in sight and the number of its rows that were cut off.
+      attr_writer :position
+
       # `scroll_to` is the index of a child to keep in sight when the content overflows.
       def initialize(scroll_to: nil, **options)
         super(**options)
         @scroll_to = scroll_to && child_index(scroll_to)
+        # The index, among all of a counted list, of the first child that was built.
+        @first = 0
       end
 
+      # Which of `count` children can be in sight on a screen of `rows` rows, each
+      # child taking at least one. Only those are then added, so scroll_to becomes
+      # the place among them.
+      def window(count, rows)
+        target = @scroll_to && count.positive? ? @scroll_to.clamp(0, count - 1).floor : 0
+        built = [target - rows + 1, 0].max...[target + rows, count].min
+        @scroll_to &&= target - built.begin
+        @partial = built.size < count
+        @first = built.begin
+        built
+      end
+
+      def remembers_position? = !!(key && @scroll_to)
+
       private
+
+      def index_of(child) = @first + super
 
       def child_index(value)
         index = number(:scroll_to, value)
@@ -45,11 +67,15 @@ module Kudamono
       # so that it can scroll or close its border itself.
       def heights_within(rect)
         heights = share(rect.height, :height) { |child| height_of(child, rect.width) }
-        return limit(heights, rect.height, @gap, children.map(&:height)) unless @scroll_to
+        return limit(heights, rect.height, @gap, fixed_heights) unless @scroll_to
 
         # An endless height, the child's own or from inside it, means the visible area.
         heights.map { |height| height.finite? ? height : rect.height }
       end
+
+      # The heights to keep room for. Children that were not built can't be, and a
+      # list too long for its area keeps room for none, so neither does part of one.
+      def fixed_heights = @partial ? [] : children.map(&:height)
 
       # How far to move the children up to show the one asked for, from its start
       # if it is taller than the area.
@@ -58,7 +84,39 @@ module Kudamono
 
         index = @scroll_to.clamp(0, children.size - 1).floor
         top = heights.take(index).sum + between(index + 1, gap)
-        (top + heights[index] - visible).clamp(0, top)
+        needed = (top + heights[index] - visible).clamp(0, top)
+        @position ? resume(heights, visible, gap, needed..top) : needed
+      end
+
+      # As near to where the last draw left the list as `range`, the offsets that
+      # show the target, allows without leaving room below the last child.
+      def resume(heights, visible, gap, range)
+        content = heights.sum + between(heights.size, gap)
+        highest = [range.end, [content - visible, range.begin].max].min
+        offset = (remembered(heights, gap) || range.begin).clamp(range.begin, highest)
+        remember(heights, gap, offset)
+        offset
+      end
+
+      # The offset last left, nil for none. A child that was not built this time is
+      # before all the offsets that will do, or after them.
+      def remembered(heights, gap)
+        first = @position[:first] or return
+        index = first - @first
+        return 0 if index.negative?
+        return Float::INFINITY if index >= heights.size
+
+        heights.take(index).sum + between(index + 1, gap) + @position[:cut]
+      end
+
+      def remember(heights, gap, offset)
+        index = start = 0
+        while index < heights.size - 1 && start + heights[index] + gap <= offset
+          start += heights[index] + gap
+          index += 1
+        end
+        @position[:first] = @first + index
+        @position[:cut] = offset - start
       end
     end
   end

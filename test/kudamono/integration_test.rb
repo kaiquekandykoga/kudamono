@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "screen_emulator"
 require "io/console"
 require "io/wait"
 require "pty"
@@ -19,6 +20,7 @@ class IntegrationTest < Test::Unit::TestCase
     PTY.spawn("sh", "-c", script, chdir: ROOT) do |reader, writer, pid|
       @reader = reader
       @seen = +""
+      @everything = +""
       yield writer
     ensure
       stop(pid)
@@ -29,7 +31,9 @@ class IntegrationTest < Test::Unit::TestCase
   def receive(seconds)
     return false unless @reader.wait_readable(seconds)
 
-    @seen << @reader.readpartial(4096).force_encoding(Encoding::UTF_8)
+    data = @reader.readpartial(4096).force_encoding(Encoding::UTF_8)
+    @seen << data
+    @everything << data
     true
   rescue EOFError, Errno::EIO
     false
@@ -206,6 +210,311 @@ class IntegrationTest < Test::Unit::TestCase
       writer.write("q")
       expect(/\e\[\?1049l.*\e\[\?1049h\e\[\?25l\e\[\?2004h.*\e\[2J.*outer/m)
       writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
+
+  # Picks from the lines of stdin, if that is a pipe, and prints what was chosen.
+  PICKER = <<~'RUBY'
+    piped = $stdin.tty? ? "tty" : $stdin.read.split.join(",")
+    app = Kudamono.run do
+      state seen: ""
+      on("q") { quit }
+      on { |key| state.seen += key.to_s }
+      view { label "piped=#{piped} seen=#{state.seen}." }
+    end
+    puts "chosen:#{piped}:#{app.state.seen}"
+  RUBY
+
+  def ruby(app) = [RbConfig.ruby, "-w", "-Ilib", "-rkudamono", "-e", app].shelljoin
+
+  # Uses the picker once: a key arrives, and `result` shows after quitting.
+  def pick(command, piped:, result:)
+    session("sh", "-c", command) do |writer|
+      expect(/piped=#{piped} seen=\./)
+      writer.write("x")
+      expect(/x\./)
+      writer.write("q")
+      expect(result)
+      assert_restored(status: 0)
+    end
+  end
+
+  test "stdin may be a pipe" do
+    pick("printf 'a\\nb\\n' | #{ruby(PICKER)}", piped: "a,b", result: /chosen:a,b:x/)
+  end
+
+  test "stdout may be captured, and gets nothing of the interface" do
+    command = "choice=$(#{ruby(PICKER)}); echo \"got=[$choice]\""
+    pick(command, piped: "tty", result: /got=\[chosen:tty:x\]/)
+  end
+
+  test "stdin and stdout may both be pipes" do
+    command = "choice=$(echo a | #{ruby(PICKER)}); echo \"got=[$choice]\""
+    pick(command, piped: "a", result: /got=\[chosen:a:x\]/)
+  end
+
+  test "an app in a pipe can run again" do
+    app = <<~'RUBY'
+      app = Kudamono.app do
+        state runs: 0
+        on("q") { quit }
+        view { label "run#{state.runs += 1}." }
+      end.new
+      2.times { app.run }
+      puts "done"
+    RUBY
+    session("sh", "-c", "echo | #{ruby(app)} | cat") do |writer|
+      expect(/run1\./)
+      writer.write("q")
+      expect(/run2\./)
+      writer.write("q")
+      expect(/done/)
+      assert_restored(status: 0)
+    end
+  end
+
+  test "without a controlling terminal a piped app says that it needs one" do
+    # A session of its own has no controlling terminal.
+    detach = "Process.setsid; exec(*ARGV)"
+    app = [RbConfig.ruby, "-Ilib", "-rkudamono", "-e", 'Kudamono.run { view { label "x" } }']
+    reader, writer = IO.pipe
+    pid = Process.spawn(RbConfig.ruby, "-e", detach, "--", *app, chdir: ROOT, in: File::NULL, out: writer, err: writer)
+    writer.close
+    output = reader.read
+    Process.wait(pid)
+    assert_false $?.success?
+    assert_match(/Kudamono::Error|needs an interactive terminal/, output)
+    assert_not_include output, "\e["
+  end
+
+  # Reads until the screen, as the output so far leaves it, shows `rows`.
+  def await_screen(*rows)
+    loop do
+      screen = ScreenEmulator.new(40, 10).feed(@everything)
+      break screen if screen.lines == rows
+
+      flunk "#{screen.lines.inspect} is not #{rows.inspect}" unless receive(5)
+    end
+  end
+
+  # An app as high as the digit typed last.
+  TALL = <<~'RUBY'
+    Kudamono.run(inline: true) do
+      title "Tall"
+      state rows: 2
+      on("q") { quit }
+      on("x") { raise "boom" }
+      on("1".."9") { |key| state.rows = key.to_i }
+      view { state.rows.times { |i| label i.zero? ? "rows=#{state.rows}" : "row #{i}" } }
+    end
+    puts "after"
+  RUBY
+
+  def tall(rows) = ["rows=#{rows}", *(1...rows).map { |i| "row #{i}" }]
+
+  test "an inline app draws below what is there and erases itself when it quits" do
+    command = "for i in 1 2 3 4 5 6 7; do echo line$i; done; #{ruby(TALL)}"
+    before = (1..7).map { |i| "line#{i}" }
+    session("sh", "-c", command) do |writer|
+      await_screen(*before, *tall(2))
+      writer.write("6") # no room below, so the screen scrolls
+      screen = await_screen(*before.drop(3), *tall(6))
+      assert_equal before.take(3), screen.scrollback
+      writer.write("3")
+      await_screen(*before.drop(3), *tall(3))
+      writer.write("5")
+      await_screen(*before.drop(3), *tall(5))
+      writer.write("q")
+      expect(/status=0/)
+      nil while receive(1)
+      screen = ScreenEmulator.new(40, 10).feed(@everything.split("status=0").first)
+      assert_equal [*before, "after"], screen.history
+      assert_not_match(/\?1049|\e\[2J/, @everything)
+    end
+  end
+
+  test "an inline region is erased when a handler raises" do
+    session("sh", "-c", "echo before; #{ruby(TALL)}") do |writer|
+      await_screen("before", *tall(2))
+      writer.write("x")
+      expect(/status=1/)
+      nil while receive(1)
+      screen = ScreenEmulator.new(40, 10).feed(@everything)
+      assert_equal "before", screen.history[0]
+      assert_match(/\A-e:\d+:in .*boom/, screen.history.drop(1).join)
+      assert_restored_modes
+    end
+  end
+
+  def assert_restored_modes
+    assert_match(/(?<![-\w])icanon\b/, @everything)
+    assert_match(/(?<![-\w])echo\b/, @everything)
+    assert_include @everything, "\e[?25h"
+    assert_include @everything, "\e[23;0t"
+  end
+
+  test "an inline app follows the terminal to another size" do
+    session("sh", "-c", "echo before; #{ruby(TALL)}") do |writer|
+      await_screen("before", *tall(2))
+      writer.write("9")
+      await_screen("before", *tall(9))
+      @seen.clear
+      writer.winsize = [5, 40]
+      # Room for five rows, the whole of the smaller screen.
+      expect(/\e\[J(?:\r\n){4}\e\[4A.*\e\[\?2026l/m)
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
+
+  # An app of the given kind that runs another on "e".
+  def nesting(outer, inner)
+    <<~RUBY
+      inner = Kudamono.app { on("q") { quit }; view { label "inner" } }
+      Kudamono.run(inline: #{outer}) do
+        on("e") { inner.run(inline: #{inner}) }
+        on("q") { quit }
+        view { label "outer" }
+      end
+      puts "after"
+    RUBY
+  end
+
+  [[true, true], [true, false], [false, true], [false, false]].each do |outer, inner|
+    kinds = [outer, inner].map { |inline| inline ? "an inline" : "a full-screen" }
+    test "#{kinds[0]} app runs #{kinds[1]} one and goes on" do
+      session("sh", "-c", "echo before; #{ruby(nesting(outer, inner))}") do |writer|
+        expect(/outer/)
+        writer.write("e")
+        expect(/inner/)
+        writer.write("q")
+        expect(/outer/)
+        nil while receive(0.2)
+        inline_shows = ScreenEmulator.new(40, 10).feed(@everything).lines
+        assert_equal %w[before outer], inline_shows if outer && inner
+        writer.write("q")
+        expect(/status=0/)
+        nil while receive(1)
+        shown = ScreenEmulator.new(40, 10).feed(@everything.split("status=0").first).history
+        assert_equal %w[before after], shown if outer && inner
+        assert_restored_modes
+      end
+    end
+  end
+
+  # Runs an interactive shell, which has job control as `session` does not.
+  def shell
+    PTY.spawn({ "PS1" => "PROMPT> " }, "bash", "--norc", "--noprofile", "-i", chdir: ROOT) do |reader, writer, pid|
+      @reader = reader
+      @seen = +""
+      @everything = +""
+      writer.winsize = [10, 40]
+      expect(/PROMPT> /)
+      yield writer
+    ensure
+      Process.kill(:KILL, pid)
+      stop(pid)
+    end
+  end
+
+  STOPPABLE = <<~'RUBY'
+    Kudamono.run(inline: ARGV.first == "inline") do
+      state seen: ""
+      on("q") { quit }
+      on("v") do
+        suspend { system("stty -a; echo given.") }
+      end
+      on { |key| state.seen += key.to_s }
+      view { label "seen=#{state.seen}." }
+    end
+  RUBY
+
+  def assert_cooked(writer)
+    writer.write("stty -a; echo checked\n")
+    mode = expect(/(.*)\r\nchecked\r\n.*PROMPT> /m)[1]
+    assert_match(/(?<![-\w])icanon\b/, mode)
+    assert_match(/(?<![-\w])echo\b/, mode)
+  end
+
+  { "a full-screen" => ["", /\e\[\?1049h.*\e\[2J.*seen=/m], "an inline" => [" inline", /\e\[J.*seen=/m] }.each do |kind, (arg, painted)|
+    test "ctrl+z stops #{kind} app like any program, and fg brings it back" do
+      shell do |writer|
+        writer.write("#{ruby(STOPPABLE)} --#{arg}\n")
+        expect(/seen=\./)
+        writer.write("\x1A")
+        expect(/\e\[23;0t.*Stopped.*PROMPT> /m)
+        assert_cooked(writer)
+        nil while receive(1) # more than it waits to be stopped
+        assert_not_match(/seen=|\e\[\?2004h\e/, @seen)
+        writer.write("fg\n")
+        expect(painted)
+        writer.write("x")
+        expect(/x/)
+        writer.write("\x1A")
+        expect(/Stopped.*PROMPT> /m)
+        writer.write("fg\n")
+        expect(painted)
+        writer.write("q")
+        expect(/PROMPT> /)
+        assert_cooked(writer)
+      end
+    end
+  end
+
+  test "suspend lends a cooked terminal to another program and paints again" do
+    session("sh", "-c", ruby(STOPPABLE)) do |writer|
+      expect(/seen=\./)
+      writer.write("v")
+      mode = expect(/\e\[\?1049l(.*)given\./m)[1]
+      assert_match(/(?<![-\w])icanon\b/, mode)
+      assert_match(/(?<![-\w])echo\b/, mode)
+      expect(/\e\[\?1049h.*\e\[2J.*seen=\./m)
+      writer.write("x")
+      expect(/x/)
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
+
+  test "ctrl+z goes on by itself where there is no job control to stop for" do
+    session("sh", "-c", ruby(STOPPABLE)) do |writer|
+      expect(/seen=\./)
+      writer.write("\x1A")
+      expect(/\e\[\?1049l.*\e\[\?1049h.*\e\[2J.*seen=\./m)
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
+
+  test "the picker example picks a line of a pipe for the shell" do
+    picker = [RbConfig.ruby, "-w", "examples/picker.rb"].shelljoin
+    command = "choice=$(printf 'apple\\nbanana\\n' | #{picker}); echo \"got=[$choice]\""
+    session("sh", "-c", command) do |writer|
+      expect(/2\/2/)
+      writer.write("ba")
+      expect(/1\/2/)
+      writer.write("\r")
+      expect(/got=\[banana\]/)
+      assert_restored(status: 0)
+    end
+  end
+
+  test "the picker example fails when nothing is picked" do
+    command = "printf '' | #{[RbConfig.ruby, "-w", "examples/picker.rb"].shelljoin}"
+    session("sh", "-c", command) do |writer|
+      expect(/0\/0/)
+      writer.write("\e")
+      assert_restored(status: 1)
+    end
+  end
+
+  test "the files example runs with a mouse and turns it off again" do
+    session(RbConfig.ruby, "-w", "examples/files.rb", "examples") do |writer|
+      expect(/\e\[\?1000h\e\[\?1006h/)
+      expect(/counter\.rb/)
+      writer.write("q")
+      expect(/\e\[\?1006l\e\[\?1000l/)
       assert_restored(status: 0)
     end
   end

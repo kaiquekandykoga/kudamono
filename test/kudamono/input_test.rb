@@ -45,6 +45,38 @@ class InputTest < WidgetTestCase
     assert_equal "c", @state.draft
   end
 
+  # Where a typed "|" lands after the keys.
+  def landing(*keys, from: "one two-x  three")
+    @state.draft = from
+    press(*keys, "|")
+    @state.draft
+  end
+
+  test "ctrl_left, alt_left and alt_b move to the start of the word before" do
+    %i[ctrl_left alt_left alt_b].each do |key|
+      assert_equal "one two-x  |three", landing(key), key.to_s
+      assert_equal "one |two-x  three", landing(key, key), key.to_s
+      assert_equal "|one two-x  three", landing(key, key, key, key), key.to_s
+    end
+  end
+
+  test "ctrl_right, alt_right and alt_f move past the end of the next word" do
+    %i[ctrl_right alt_right alt_f].each do |key|
+      assert_equal "one| two-x  three", landing(:home, key), key.to_s
+      assert_equal "one two-x|  three", landing(:home, key, key), key.to_s
+      assert_equal "one two-x  three|", landing(:home, key, key, key, key), key.to_s
+    end
+    assert_equal "a  |", landing(:home, :ctrl_right, :ctrl_right, from: "a  ")
+  end
+
+  test "alt_backspace and ctrl_backspace delete the word before, like ctrl_w" do
+    %i[alt_backspace ctrl_backspace].each do |key|
+      @state.draft = "one two  "
+      assert_true press(key)
+      assert_equal "one ", @state.draft
+    end
+  end
+
   test "ctrl_w deletes the word before the cursor" do
     @state.draft = "foo bar-baz.rb"
     assert_true press(:ctrl_w)

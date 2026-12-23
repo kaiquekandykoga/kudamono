@@ -33,8 +33,33 @@ module Kudamono
         return if rect.width <= 0 || rect.height <= 0
         return if rect.y >= canvas.height || rect.y + rect.height <= 0
 
-        canvas.clip(rect) { draw(canvas, rect) }
+        canvas.clip(rect) do
+          canvas.mark(self, rect)
+          draw(canvas, rect)
+        end
       end
+
+      # What tells a widget that can have focus from the others; nil for the rest.
+      def key = nil
+
+      # Only a widget that can have focus ever has it.
+      def focused = false
+
+      # Takes a key pressed on it or inside it; false lets it go further out.
+      def handle(_key) = false
+
+      # Whether something in here takes the focus away from `child`.
+      def covers?(_child) = false
+
+      # Takes a mouse click on the cell at column `x`, row `y`; false if it does
+      # nothing with it.
+      def click(_x, _y) = false
+
+      # Takes a click that came to it, on `child` or, with nil, on no child of it.
+      def click_on(_child) = false
+
+      # The widgets from this one down to `node`; nil if it isn't in here.
+      def path_to(node) = ([self] if equal?(node))
 
       # Depth-first walk over this widget and everything inside it.
       def each(&block) = yield(self)
@@ -63,8 +88,8 @@ module Kudamono
       def draw(canvas, rect) = fill(canvas, rect)
 
       # The style the whole area is painted with, if it has to be. An underline is
-      # for the text, not for the space around it.
-      def backdrop = (style.with(underline: false) if style.bg || style.reverse)
+      # for the text, not for the space around it, and so is a link.
+      def backdrop = (style.with(underline: false, link: nil) if style.bg || style.reverse)
 
       def fill(canvas, rect)
         look = backdrop or return

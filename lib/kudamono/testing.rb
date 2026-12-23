@@ -5,13 +5,15 @@ require_relative "../kudamono"
 module Kudamono
   # Runs an app without a terminal, for tests.
   module Testing
-    def self.start(app_class, width: 80, height: 24) = Screen.new(app_class, width, height)
+    def self.start(app_class, width: 80, height: 24, inline: false)
+      Screen.new(app_class, width, height, inline)
+    end
 
     # A pretend terminal session around one app instance.
     class Screen
-      def initialize(app_class, width, height)
+      def initialize(app_class, width, height, inline)
         @now = 0.0
-        @runtime = Runtime.new(app_class.new, clock: -> { @now })
+        @runtime = Runtime.new(app_class.new, clock: -> { @now }, inline: inline, mouse: true)
         resize(width, height)
       end
 
@@ -61,12 +63,44 @@ module Kudamono
         self
       end
 
+      # Clicks at a column and row, or where a text on the screen starts.
+      def click(x_or_text, y = nil) = send_keys([Keys::Mouse.new(:click, *cell(x_or_text, y))])
+
+      # Turns the wheel :up or :down at a place given as for `click`.
+      def scroll(x_or_text, y_or_direction, direction = nil)
+        y = y_or_direction
+        y, direction = nil, y_or_direction if direction.nil?
+        raise ArgumentError, "can't scroll #{direction.inspect}" unless %i[up down].include?(direction)
+
+        send_keys([Keys::Mouse.new(direction, *cell(x_or_text, y))])
+      end
+
+      # The style of the cell at a column and row, or where a text on the screen starts.
+      def style_at(x_or_text, y = nil) = @canvas.style_at(*cell(x_or_text, y))
+
       def app = @runtime.app
       def to_s = @canvas.to_s
       def state = app.state
       def running? = @runtime.running?
+      # The text the app copied last, or nil.
+      def copied = app.kudamono.copied
 
       private
+
+      # The column and row that a test names, which has to be on the screen.
+      def cell(x_or_text, y)
+        x, y = y.nil? && x_or_text.is_a?(String) ? place_of(x_or_text) : [x_or_text, y]
+        return [x, y] if inside?(x, @canvas.width) && inside?(y, @canvas.height)
+
+        raise ArgumentError, "no cell at #{x.inspect}, #{y.inspect} on the screen"
+      end
+
+      def inside?(position, size) = position.is_a?(Integer) && position >= 0 && position < size
+
+      # The column and row where `text` first is on the screen.
+      def place_of(text)
+        @canvas.find(text) or raise ArgumentError, "#{text.inspect} is not on the screen"
+      end
 
       # A string of several characters that names no key stays as it is.
       def meant(key)

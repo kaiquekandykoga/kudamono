@@ -21,6 +21,8 @@ module Kudamono
         true
       end
 
+      def click(_x, _y) = handle(:enter)
+
       private
 
       def content_width(max) = [Width.of(@label) + 4, max].min

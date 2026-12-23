@@ -9,9 +9,10 @@ require_relative "kudamono/ansi"
 require_relative "kudamono/rect"
 require_relative "kudamono/canvas"
 require_relative "kudamono/keys"
+require_relative "kudamono/painter"
 require_relative "kudamono/terminal"
 require_relative "kudamono/state"
-%w[node label layout vertical horizontal grid overlay focusable input button].each do |widget|
+%w[node label layout vertical horizontal grid overlay focusable input input_rows multiline_input button].each do |widget|
   require_relative "kudamono/widgets/#{widget}"
 end
 require_relative "kudamono/context"

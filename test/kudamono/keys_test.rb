@@ -7,6 +7,14 @@ class KeysTest < Test::Unit::TestCase
 
   def feed(bytes) = keys.feed(bytes)
 
+  def plain(keys) = keys.map { |key| Kudamono::Keys.plain(key) || key }
+
+  def assert_keys(names, plain_names, bytes)
+    keys = feed(bytes)
+    assert_equal names, keys, bytes.inspect
+    assert_equal plain_names, plain(keys), bytes.inspect
+  end
+
   test "printable characters are strings" do
     assert_equal ["a", "B", " ", "é", "世"], feed("aB é世")
   end
@@ -40,7 +48,7 @@ class KeysTest < Test::Unit::TestCase
     assert_equal %i[f1 f2 f3 f4], feed("\e[11~\e[12~\e[13~\e[14~")
     assert_equal %i[f5 f6 f7 f8 f9 f10 f11 f12],
                  feed("\e[15~\e[17~\e[18~\e[19~\e[20~\e[21~\e[23~\e[24~")
-    assert_equal %i[f1], feed("\e[1;2P")
+    assert_keys %i[shift_f1], %i[f1], "\e[1;2P"
   end
 
   test "Linux console function keys" do
@@ -60,8 +68,57 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [:up], feed("\e[[\e[A")
   end
 
-  test "modifiers on special keys are ignored" do
-    assert_equal %i[up delete], feed("\e[1;5A\e[3;2~")
+  test "modifiers on special keys are part of their names" do
+    assert_keys %i[ctrl_up shift_delete], %i[up delete], "\e[1;5A\e[3;2~"
+  end
+
+  test "modified special keys are named with alt, ctrl and shift in that order" do
+    assert_equal %i[shift_up ctrl_left alt_down ctrl_shift_end alt_shift_f3 alt_ctrl_shift_delete],
+                 feed("\e[1;2A\e[1;5D\e[1;3B\e[1;6F\e[1;4R\e[3;8~")
+    assert_equal %i[ctrl_page_up shift_f5 alt_insert ctrl_home shift_f1],
+                 feed("\e[5;5~\e[15;2~\e[2;3~\e[1;5H\e[1;2P")
+  end
+
+  test "lock keys, super, hyper and meta do not count for special keys" do
+    assert_equal %i[up up delete shift_up], feed("\e[1;65A\e[1;9A\e[3;129~\e[1;66A")
+  end
+
+  test "plain is the key that a key with modifiers falls back to" do
+    { shift_up: :up, ctrl_shift_left: :left, alt_up: :up, shift_enter: :enter, ctrl_enter: :enter,
+      alt_shift_enter: :alt_enter, alt_ctrl_enter: :alt_enter, ctrl_shift_tab: :shift_tab,
+      alt_shift_tab: :shift_tab, ctrl_tab: :tab, alt_ctrl_tab: :alt_tab, alt_esc: :esc, ctrl_backspace: :backspace,
+      alt_ctrl_shift_f12: :f12 }.each do |key, plain|
+      assert_equal plain, Kudamono::Keys.plain(key), key.inspect
+    end
+  end
+
+  # Without modifiers only Alt changed the name of Enter, Tab and Backspace, and only
+  # Shift that of Tab, so that is what a new name has to fall back to.
+  test "every encoding with modifiers falls back to the key it was before" do
+    encodings = {
+      up: ["\e[1;%dA", "\eO%dA"], f1: ["\e[1;%dP", "\eO1;%dP", "\e[11;%d~"], delete: ["\e[3;%d~"],
+      enter: ["\e[13;%du", "\e[27;%d;13~", "\eO%dM"], tab: ["\e[9;%du", "\e[27;%d;9~"],
+      backspace: ["\e[127;%du", "\e[27;%d;127~"], esc: ["\e[27;%du", "\e[27;%d;27~"]
+    }
+    encodings.each do |key, forms|
+      forms.product((1..16).to_a).each do |form, modifiers|
+        held = modifiers - 1
+        old = if key == :tab && held.anybits?(1) then :shift_tab
+              elsif held.anybits?(2) && %i[enter tab backspace].include?(key) then :"alt_#{key}"
+              else key
+              end
+        now, = feed(format(form, modifiers))
+        assert_equal old, Kudamono::Keys.plain(now) || now, format(form, modifiers).inspect
+        assert_true Kudamono::Keys.name?(now), now.inspect
+      end
+    end
+  end
+
+  test "keys without modifiers, and those that had a name before, have no plain key" do
+    [:up, :enter, :tab, :f1, :alt_enter, :shift_tab, :alt_tab, :alt_backspace, :alt_ctrl_x, :alt_ctrl_h,
+     :alt_space, :ctrl_space, :ctrl_a, :alt_a, "a", " "].each do |key|
+      assert_nil Kudamono::Keys.plain(key), key.inspect
+    end
   end
 
   test "sequences split across feeds" do
@@ -71,8 +128,45 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [:page_up], feed("~")
   end
 
+  def mouse(action, x, y) = Kudamono::Keys::Mouse.new(action, x, y)
+
+  test "an SGR left press is a click, with the column and row from 0" do
+    assert_equal [mouse(:click, 0, 0), mouse(:click, 79, 23)], feed("\e[<0;1;1M\e[<0;80;24M")
+  end
+
+  test "the wheel goes up and down, whatever is held with it" do
+    assert_equal [mouse(:up, 1, 2), mouse(:down, 1, 2)], feed("\e[<64;2;3M\e[<65;2;3M")
+    assert_equal [mouse(:up, 0, 0), mouse(:down, 0, 0)], feed("\e[<68;1;1M\e[<93;1;1M")
+  end
+
+  test "a left press with a modifier is a click too" do
+    assert_equal [mouse(:click, 0, 0)] * 3, feed("\e[<4;1;1M\e[<8;1;1M\e[<16;1;1M")
+  end
+
+  test "releases, other buttons, motion and a sideways wheel give no key" do
+    reports = %w[<0;1;1m <64;1;1m <1;1;1M <2;1;1M <3;1;1M <32;1;1M <35;1;1M
+                 <66;1;1M <67;1;1M <96;1;1M <128;1;1M]
+    assert_equal ["a"], feed("#{reports.map { |report| "\e[#{report}" }.join}a")
+  end
+
+  test "a malformed mouse report or one far outside any screen gives no key" do
+    reports = %w[<0;0;1M <0;1;0M <0;99999;1M <0;1;99999M <0;1M <0;1;1;1M <;1;1M <0:0;1;1M <M <0;-1;1M
+                 <0;1;1~]
+    assert_equal ["a"], feed("#{reports.map { |report| "\e[#{report}" }.join}a")
+  end
+
+  test "a mouse report may arrive in pieces and with the 8-bit introducer" do
+    assert_equal [], feed("\e[<0;1")
+    assert_equal [mouse(:click, 11, 0)], feed("2;1M")
+    assert_equal [mouse(:click, 0, 0), mouse(:click, 0, 0)], feed("\x9B<0;1;1M\xC2\x9B<0;1;1M".b)
+  end
+
+  test "a mouse report in a paste is text" do
+    assert_equal [Kudamono::Keys::Paste.new("\e[<0;1;1M")], feed("\e[200~\e[<0;1;1M\e[201~")
+  end
+
   test "unknown sequences are consumed silently" do
-    assert_equal ["a"], feed("\e[99~\e[?1;2c\e[<0;1;1M\eOza")
+    assert_equal ["a"], feed("\e[99~\e[?1;2c\e[<2;1;1M\eOza")
   end
 
   test "a broken sequence does not swallow what follows" do
@@ -197,22 +291,23 @@ class KeysTest < Test::Unit::TestCase
     ["\e", "x"].each { |bytes| assert_false keys.continues_paste_end?(bytes), bytes.inspect }
   end
 
-  test "modifiers on SS3 keys are ignored" do
-    assert_equal %i[f1 up f4 f2], feed("\eO2P\eO5A\eO1;5S\eO12Q")
+  test "modifiers on SS3 keys are part of their names" do
+    assert_keys %i[shift_f1 ctrl_up ctrl_f4 alt_shift_f2], %i[f1 up f4 f2], "\eO2P\eO5A\eO1;5S\eO12Q"
     assert_equal [:alt_O, "2", "z"], feed("\eO2z")
     assert_equal [:alt_O, "1", "2", "3", "P"], feed("\eO123P")
     assert_equal [:alt_O, "2"], feed("\eO2")
   end
 
-  test "an escape before a special key is a modifier, and ignored" do
-    assert_equal %i[up up delete shift_tab up f1], feed("\e\e[A\e\eOA\e\e[3~\e\e[Z\e\e[1;3A\e\eO3P")
+  test "an escape before a special key is alt" do
+    assert_keys %i[alt_up alt_up alt_delete alt_shift_tab alt_up alt_f1], %i[up up delete shift_tab up f1],
+                "\e\e[A\e\eOA\e\e[3~\e\e[Z\e\e[1;3A\e\eO3P"
     assert_false keys.pending_escape?
   end
 
   test "an escape before anything else is still a key" do
     assert_equal [:esc, :"alt_["], feed("\e\e[") + keys.flush
     assert_equal [:esc], feed("\e\e[1;")
-    assert_equal [:up], feed("3A")
+    assert_keys %i[alt_up], %i[up], "3A"
     assert_equal [:esc, paste("x")], feed("\e\e[200~x\e[201~")
     assert_equal [:esc, :alt_a], feed("\e\ea")
     assert_equal [:esc], feed("\e\e[99~")
@@ -223,21 +318,24 @@ class KeysTest < Test::Unit::TestCase
     assert_equal ["z"], feed("\e[#{"1;" * 20}\rz").last(1)
   end
 
-  test "an escape before a Linux console function key is ignored" do
-    assert_equal %i[f1 f5], feed("\e\e[[A\e\e[[E")
+  test "an escape before a Linux console function key is alt" do
+    assert_keys %i[alt_f1 alt_f5], %i[f1 f5], "\e\e[[A\e\e[[E"
   end
 
-  test "rxvt shifted arrows are arrows" do
-    assert_equal %i[up down right left up left], feed("\e[a\e[b\e[c\e[d\e\e[a\e\e[d")
+  test "rxvt shifted arrows are shifted arrows" do
+    assert_keys %i[shift_up shift_down shift_right shift_left alt_shift_up alt_shift_left],
+                %i[up down right left up left], "\e[a\e[b\e[c\e[d\e\e[a\e\e[d"
   end
 
-  test "rxvt control arrows are arrows" do
-    assert_equal %i[up down right left up left], feed("\eOa\eOb\eOc\eOd\e\eOa\e\eOd")
+  test "rxvt control arrows are control arrows" do
+    assert_keys %i[ctrl_up ctrl_down ctrl_right ctrl_left alt_ctrl_up alt_ctrl_left],
+                %i[up down right left up left], "\eOa\eOb\eOc\eOd\e\eOa\e\eOd"
   end
 
   test "rxvt modified editing keys end in a dollar, caret or at sign" do
-    assert_equal [:delete, "a", "b"], feed("\e[3$ab")
-    assert_equal %i[delete home insert delete], feed("\e[3^\e[7@\e[2$\e\e[3$")
+    assert_keys [:shift_delete, "a", "b"], [:delete, "a", "b"], "\e[3$ab"
+    assert_keys %i[ctrl_delete ctrl_shift_home shift_insert alt_shift_delete], %i[delete home insert delete],
+                "\e[3^\e[7@\e[2$\e\e[3$"
   end
 
   test "a dollar after anything but one known number is part of a longer sequence" do
@@ -245,15 +343,19 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "xterm modifyOtherKeys sequences are the keys they stand for" do
-    assert_equal %i[enter tab esc backspace backspace ctrl_space],
-                 feed([13, 9, 27, 127, 8, 32].map { |code| "\e[27;5;#{code}~" }.join)
-    assert_equal %i[alt_enter shift_tab], feed("\e[27;2;13~\e[27;3;13~\e[27;2;9~").last(2)
-    assert_equal %i[alt_tab esc alt_space alt_backspace], feed("\e[27;3;9~\e[27;3;27~\e[27;3;32~\e[27;3;127~")
+    assert_keys %i[ctrl_enter ctrl_tab ctrl_esc ctrl_backspace ctrl_backspace ctrl_space],
+                %i[enter tab esc backspace backspace ctrl_space],
+                [13, 9, 27, 127, 8, 32].map { |code| "\e[27;5;#{code}~" }.join
+    assert_keys %i[shift_enter alt_enter shift_tab], %i[enter alt_enter shift_tab],
+                "\e[27;2;13~\e[27;3;13~\e[27;2;9~"
+    assert_keys %i[alt_tab alt_esc alt_space alt_backspace], %i[alt_tab esc alt_space alt_backspace],
+                "\e[27;3;9~\e[27;3;27~\e[27;3;32~\e[27;3;127~"
     assert_equal [:ctrl_c, "a"], feed("\e[27;5;99~\e[27;5~\e[27~a")
   end
 
   test "CSI u sequences are the keys they stand for" do
-    assert_equal [:enter, :tab, :backspace, " ", :shift_tab], feed("\e[13;2u\e[9;5u\e[127;5u\e[32;2u\e[9;2u")
+    assert_keys [:shift_enter, :ctrl_tab, :ctrl_backspace, " ", :shift_tab],
+                [:enter, :tab, :backspace, " ", :shift_tab], "\e[13;2u\e[9;5u\e[127;5u\e[32;2u\e[9;2u"
     assert_equal %i[enter esc alt_enter], feed("\e[13u\e[27u\e[13;3u")
     assert_equal [:ctrl_c, "a"], feed("\e[99;5u\e[u\e[?1u\e[13;2:3u\e[13;2;1ua")
   end
@@ -284,7 +386,7 @@ class KeysTest < Test::Unit::TestCase
 
   test "a late cursor position report is no f3" do
     assert_equal [], feed("\e[24;80R\e[2;1R")
-    assert_equal %i[f3 f3 f3], feed("\e[R\e[1;5R\e[1;80R")
+    assert_keys %i[f3 ctrl_f3 alt_ctrl_shift_f3], %i[f3 f3 f3], "\e[R\e[1;5R\e[1;80R"
     assert_equal [:esc], feed("\e\e[24;80R")
   end
 
@@ -322,16 +424,16 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [:esc, :"alt_[", :enter], feed("\e\e[\r")
   end
 
-  test "the keypad's tab in application mode is tab" do
-    assert_equal %i[tab tab], feed("\eOI\e\eOI")
+  test "the keypad's tab in application mode is tab, and alt tab after an escape" do
+    assert_equal %i[tab alt_tab], feed("\eOI\e\eOI")
   end
 
   test "st's delete key, a CSI P without parameters, is delete and not f1" do
-    assert_equal %i[delete delete f1 f1], feed("\e[P\e\e[P\e[1;2P\eOP")
+    assert_keys %i[delete alt_delete shift_f1 f1], %i[delete delete f1 f1], "\e[P\e\e[P\e[1;2P\eOP"
   end
 
   test "st's insert key is insert, and other h finals are ignored" do
-    assert_equal %i[insert insert], feed("\e[4h\e\e[4h")
+    assert_keys %i[insert alt_insert], %i[insert insert], "\e[4h\e\e[4h"
     assert_equal ["a"], feed("\e[h\e[2h\e[?4h\e[4;1ha")
   end
 
@@ -401,7 +503,7 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [*"0".."9", ".", "/", "*", "-", "+", :enter, "=", ","], feed(typed)
     moves = (57417..57426).map { |code| "\e[#{code}u" }.join
     assert_equal %i[left right up down page_up page_down home end insert delete], feed(moves)
-    assert_equal [:alt_1, :alt_enter, :up], feed("\e[57400;3u\e[57414;3u\e[57419;5u")
+    assert_keys %i[alt_1 alt_enter ctrl_up], %i[alt_1 alt_enter up], "\e[57400;3u\e[57414;3u\e[57419;5u"
     assert_equal [], feed("\e[57400;9u\e[57427u\e[27;1;57400~")
   end
 
@@ -487,7 +589,7 @@ class KeysTest < Test::Unit::TestCase
     assert_equal %i[ctrl_c ctrl_c alt_ctrl_c], feed("\e[1089:1057:99;5u\e[1089:1057:99;6u\e[1089::99;7u")
     assert_equal %i[ctrl_a ctrl_a], feed("\e[97::113;5u\e[97:65:113;6u")
     assert_equal [:alt_ф, "ф"], feed("\e[1092::97;3u\e[1092::97u")
-    assert_equal [:enter], feed("\e[13::99;5u")
+    assert_keys %i[ctrl_enter], %i[enter], "\e[13::99;5u"
   end
 
   test "a sequence that never ends is dropped as it comes, and takes little time" do
@@ -596,11 +698,12 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "an escape before the keypad's enter in application mode is alt enter" do
-    assert_equal %i[alt_enter tab], feed("\e\eOM\e\eOI")
+    assert_equal %i[alt_enter alt_tab], feed("\e\eOM\e\eOI")
   end
 
   test "an SS3 enter with the alt modifier is alt enter" do
-    assert_equal %i[alt_enter alt_enter enter enter], feed("\eO3M\eO1;3M\eO2M\eO5M")
+    assert_keys %i[alt_enter alt_enter shift_enter ctrl_enter], %i[alt_enter alt_enter enter enter],
+                "\eO3M\eO1;3M\eO2M\eO5M"
   end
 
   test "st's shift home is home" do

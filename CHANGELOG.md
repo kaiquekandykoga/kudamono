@@ -5,6 +5,36 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Layouts take `name:`, with which they can have the focus, and `keys:`, bindings that work
+  while the focus is on the layout or inside it. A `vertical` with a name also remembers
+  where it is scrolled to.
+- `vertical(count: 10_000) { |index| }` for long lists: only the children that can be in sight
+  are made.
+- `run(inline: true)` draws the app below the prompt instead of filling the screen.
+- Apps work in pipes, such as `ls | ruby picker.rb` or `choice=$(ruby picker.rb)`.
+- `run(mouse: true)`: clicks focus and press, the wheel is `:up` and `:down`, and the
+  `keys:` of a layout take `:click`.
+- `input` takes `multiline: true`.
+- An `input` moves by words with Ctrl or Alt and the arrows, or with Alt+B and Alt+F, and
+  Alt+Backspace deletes a word.
+- Special keys with modifiers, such as `:shift_up` and `:ctrl_left`.
+- `suspend { }` gives the terminal back while the block runs, and Ctrl+Z suspends the app
+  until `fg`.
+- `copy(text)` puts text on the clipboard, and `link:` makes a widget a link.
+- `Kudamono::Testing` has `style_at`, `click`, `scroll`, `copied` and `start(inline: true)`.
+- The examples `files.rb` and `picker.rb`.
+
+### Changed
+
+- `on { |key| }` gets special keys with their modifiers, such as `:shift_up` where it got
+  `:up`. A binding for the plain key still runs for those that have none of their own.
+- `on { |key| }` no longer gets `:ctrl_z`; bind it with `on(:ctrl_z)`.
+- `"#rrggbb"` colours become the nearest of the 256 in terminals that don't say that they
+  have more, and `NO_COLOR` turns colours off.
+- Each paint is written as one synchronized update, which avoids flicker.
+
 ## [0.3.2]
 
 ### Fixed

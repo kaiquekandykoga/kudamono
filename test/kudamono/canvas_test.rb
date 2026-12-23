@@ -333,4 +333,20 @@ class CanvasTest < Test::Unit::TestCase
       assert_equal painted("\e[0m#{char}"), c.diff(nil), char.dump
     end
   end
+
+  test "at is the last thing marked over a cell, clipped as drawn" do
+    canvas = Kudamono::Canvas.new(10, 3, marking: true)
+    canvas.mark(:under, Kudamono::Rect.new(0, 0, 10, 3))
+    canvas.clip(Kudamono::Rect.new(0, 0, 4, 2)) { canvas.mark(:over, Kudamono::Rect.new(2, 1, 6, 2)) }
+    assert_equal %i[over over under under], [[2, 1], [3, 1], [4, 1], [2, 2]].map { |x, y| canvas.at(x, y) }
+  end
+
+  test "at is nil where nothing is marked, and on a canvas that doesn't mark" do
+    canvas = Kudamono::Canvas.new(10, 3, marking: true)
+    canvas.clip(Kudamono::Rect.new(0, 0, 2, 2)) { canvas.mark(:off, Kudamono::Rect.new(5, 0, 1, 1)) }
+    assert_nil canvas.at(5, 0)
+    plain = Kudamono::Canvas.new(10, 3)
+    plain.mark(:node, Kudamono::Rect.new(0, 0, 10, 3))
+    assert_nil plain.at(0, 0)
+  end
 end
