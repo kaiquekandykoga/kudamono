@@ -21,7 +21,7 @@ Steps = Kudamono.app do
   def work(steps = plan, &run)
     run ||= ->(seconds) { sleep seconds }
     state.total = steps.size
-    state.working = true
+    state.working = !steps.empty?
     @worker = Thread.new do
       steps.each do |name, seconds|
         post { state.current = name }
@@ -30,6 +30,8 @@ Steps = Kudamono.app do
         took = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
         post { finish(name, took) }
       end
+      # Else it is `finish` that quits, after the last step.
+      post { quit } if steps.empty?
     end
   end
 

@@ -13,8 +13,9 @@ Chat = Kudamono.app do
   on(:page_up, :page_down, help: "scroll") { |key| scroll :messages, key }
 
   def send_message(text)
-    message = text.strip
-    return if message.empty?
+    # Without the spaces around it, Unicode ones too; nil if that is all there is.
+    message = text[/[^[:space:]](?:.*[^[:space:]])?/m]
+    return unless message
 
     state.messages << ["You", message]
     state.draft = ""

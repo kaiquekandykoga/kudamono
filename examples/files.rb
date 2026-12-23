@@ -139,14 +139,19 @@ Files = Kudamono.app do
     end
   end
 
+  # The column of the divider, kept where both panes are on the screen.
+  def on_screen(column) = column.clamp(10, [screen.width - 20, 10].max)
+
   def footer = help.map { |keys, text| "#{keys.first}: #{text}" }.join("  ")
 
   view do
-    resize = ->(x, _) { state.split = x.clamp(10, [screen.width - 20, 10].max) }
+    resize = ->(x, _) { state.split = on_screen(x) }
+    # The stored column stays, so that widening the terminal brings it back.
+    split = state.split && on_screen(state.split)
     horizontal grow: 1, keys: { drag: resize } do
       moves = list_keys(state.selected, state.entries.size) { |row| state.selected = row }
       # A third of the screen up to 30 columns, until it has been dragged.
-      vertical name: :files, width: state.split, grow: 1, max_width: state.split || 30,
+      vertical name: :files, width: split, grow: 1, max_width: split || 30,
                title: File.basename(state.folder), **frame(:files), count: state.entries.size, scroll_to: state.selected,
                keys: moves.merge(enter: -> { open_entry }, left: -> { leave }),
                help: { tab: "pane", enter: "open" } do |index|

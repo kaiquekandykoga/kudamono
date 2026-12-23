@@ -39,6 +39,9 @@ Picker = Kudamono.app do
     state.selected = (state.selected + step).clamp(0, [state.found.size - 1, 0].max)
   end
 
+  # A line may hold a form feed or the like, which would give it a second row.
+  def one_row(text) = text.scrub.gsub(/\R/, " ")
+
   def pick
     state.picked = state.found[state.selected]
     quit if state.picked
@@ -49,7 +52,7 @@ Picker = Kudamono.app do
       input(:query, placeholder: "Type to filter") { pick }
       shown = [state.found.size, 10].min
       vertical count: state.found.size, scroll_to: state.selected, height: shown do |index|
-        label state.found[index], wrap: false, reverse: index == state.selected
+        label one_row(state.found[index]), wrap: false, reverse: index == state.selected
       end
       label "#{state.found.size}/#{state.items.size}", dim: true
     end

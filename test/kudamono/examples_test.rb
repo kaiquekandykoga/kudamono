@@ -668,6 +668,21 @@ class ExamplesTest < AppTestCase
     end
   end
 
+  test "files keeps the divider on the screen when the terminal narrows, and the split for when it widens" do
+    browsing do |screen|
+      screen.resize(100, 12)
+      screen.drag("⋮", [79, 5])
+      assert_equal 79, rows(screen).first.index("╮") + 1
+      screen.resize(50, 12)
+      assert_equal 30, rows(screen).first.index("╮") + 1
+      assert_include screen.to_s, "⋮"
+      screen.resize(25, 12)
+      assert_equal 10, rows(screen).first.index("╮") + 1
+      screen.resize(100, 12)
+      assert_equal 79, rows(screen).first.index("╮") + 1
+    end
+  end
+
   test "files cuts long names in the middle, and long lines at their end" do
     browsing do |screen, dir|
       name = "a-#{"very-" * 10}long.txt"
@@ -767,6 +782,15 @@ class ExamplesTest < AppTestCase
     assert_equal red, screen.state.picked
   end
 
+  test "picker gives an item with a line break one row, and picks it as it was" do
+    items = ["\f", "\v", "\u0085", "\u2028", "\u2029"].map.with_index { |char, i| "n#{i}#{char}l" }
+    screen = picker(*items)
+    items.each_index { |i| assert_include screen.to_s, "n#{i} l\n" }
+    assert_equal items.size + 2, rows(screen).size
+    screen.press(:down, :enter)
+    assert_equal items[1], screen.state.picked
+  end
+
   test "dashboard keeps its bottom line to one row, its two labels apart" do
     [8, 10, 14].each do |width|
       screen = start(Dashboard, width: width, height: 20)
@@ -847,6 +871,19 @@ class NewExamplesTest < AppTestCase
     end
   end
 
+  test "chat ignores a message of Unicode spaces, and keeps the line breaks inside one" do
+    chatting do |screen|
+      screen.paste("\u3000\u00a0\n\u2003")
+      screen.press(:enter)
+      assert_equal 1, screen.state.messages.size
+      screen.press(:ctrl_u, :ctrl_u, :ctrl_u)
+      screen.app.state.draft = "\u3000one\n\ntwo\u3000"
+      screen.deliver
+      screen.press(:enter)
+      assert_equal "one\n\ntwo", screen.state.messages.last.last
+    end
+  end
+
   test "chat follows the newest message and page up goes back" do
     chatting do |screen|
       8.times do |n|
@@ -911,6 +948,41 @@ class NewExamplesTest < AppTestCase
     assert_false screen.running?
   end
 
+  test "table counts a number that is not finite as 0, in the total and in sorting" do
+    screen = stock
+    coffee, tea, sugar = screen.state.items
+    coffee.amount, coffee.price = "1e999", "0"
+    tea.amount = "-1e999"
+    screen.deliver
+    assert_include screen.to_s, "total 1.00"
+    screen.press(:ctrl_o, :ctrl_o)
+    assert_equal ["Coffee", "Tea", "Sugar"], names(screen)
+    assert_equal "4", sugar.amount
+  end
+
+  test "table counts a cost as 0 when it or the total would overflow" do
+    screen = stock
+    coffee, tea, = screen.state.items
+    coffee.amount = coffee.price = "1e200"
+    screen.deliver
+    assert_include screen.to_s, "total 11.50"
+    coffee.amount = tea.amount = "1e308"
+    coffee.price = tea.price = "1"
+    screen.deliver
+    assert_no_match(/total (Inf|NaN)/, screen.to_s)
+    assert_equal 1e308, screen.app.sum
+  end
+
+  test "table reads a number out of range without a warning" do
+    verbose, $VERBOSE = $VERBOSE, true
+    stderr, $stderr = $stderr, StringIO.new
+    assert_equal 0, Supply.number("1e999")
+    assert_equal "", $stderr.string
+    assert_equal true, $VERBOSE
+  ensure
+    $VERBOSE, $stderr = verbose, stderr
+  end
+
   def stepping
     screen = Kudamono::Testing.start(Steps, width: 40, height: 10, inline: true)
     yield screen
@@ -926,6 +998,18 @@ class NewExamplesTest < AppTestCase
       assert_equal [1, 2], done
       assert_match(/\A✓ Fetch \d+\.\ds\n✓ Build \d+\.\ds\z/, screen.said)
       assert_false screen.running?
+    end
+  end
+
+  test "steps quits when there are no steps" do
+    stepping do |screen|
+      thread = screen.app.work([])
+      assert_kind_of Thread, thread
+      thread.join
+      screen.deliver
+      assert_false screen.running?
+      assert_false screen.state.working
+      assert_equal "", screen.said
     end
   end
 

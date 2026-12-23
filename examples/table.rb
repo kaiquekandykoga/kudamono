@@ -5,7 +5,21 @@ require_relative "../lib/kudamono"
 
 # What is typed stays as text, so that "7." can be on its way to "7.5".
 Supply = Struct.new(:name, :amount, :price) do
-  def cost = (Float(amount, exception: false) || 0) * (Float(price, exception: false) || 0)
+  # What is typed as a number; 0 if it is none, or is too big to be one.
+  def self.number(text)
+    # Ruby warns of "1e999" on the screen that the app is drawing on.
+    verbose, $VERBOSE = $VERBOSE, nil
+    value = Float(text, exception: false)
+    value&.finite? ? value : 0
+  ensure
+    $VERBOSE = verbose
+  end
+
+  # Two finite numbers can still multiply to more than a number holds.
+  def cost
+    product = Supply.number(amount) * Supply.number(price)
+    product.finite? ? product : 0
+  end
 end
 
 Table = Kudamono.app do
@@ -39,7 +53,7 @@ Table = Kudamono.app do
     state.sorted = fields[state.sorted ? (fields.index(state.sorted) + 1) % fields.size : 0]
     state.items.sort_by! do |item|
       value = item[state.sorted]
-      state.sorted == :name ? value.downcase : Float(value, exception: false) || 0
+      state.sorted == :name ? value.downcase : Supply.number(value)
     end
   end
 
@@ -50,7 +64,15 @@ Table = Kudamono.app do
     end
   end
 
-  def total = format("%.2f", state.items.sum(&:cost))
+  # A cost that would take the sum beyond what a number holds counts as 0.
+  def sum
+    state.items.reduce(0) do |sum, item|
+      with_item = sum + item.cost
+      with_item.finite? ? with_item : sum
+    end
+  end
+
+  def total = format("%.2f", sum)
 
   def footer = help.map { |keys, text| "#{keys.first.to_s.sub("_", "+")}: #{text}" }.join("  ")
 
