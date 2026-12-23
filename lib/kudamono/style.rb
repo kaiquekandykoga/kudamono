@@ -2,12 +2,31 @@
 
 module Kudamono
   # Immutable text appearance. `to_s` is the escape sequence that selects it.
-  Style = Data.define(:fg, :bg, :bold, :dim, :italic, :underline, :reverse) do
-    def initialize(fg: nil, bg: nil, bold: false, dim: false, italic: false, underline: false, reverse: false)
+  Style = Data.define(:fg, :bg, :bold, :dim, :italic, :underline, :reverse, :link) do
+    def initialize(fg: nil, bg: nil, bold: false, dim: false, italic: false, underline: false, reverse: false,
+                   link: nil)
       fg = Style.own(fg || nil)
       bg = Style.own(bg || nil)
       [fg, bg].each { |colour| Style.check!(colour) }
-      super(fg:, bg:, bold:, dim:, italic:, underline:, reverse:)
+      link = link ? Style.url(link) : nil
+      super(fg:, bg:, bold:, dim:, italic:, underline:, reverse:, link:)
+    end
+
+    # A link as it can be sent to a terminal: ASCII without spaces or control
+    # characters, or nil if nothing is left of it.
+    def self.url(link)
+      text = utf8(link.to_s).scrub.gsub(/[\u0000-\u001F\u007F-\u009F]/, "")
+      text = text.gsub(/[^!-~]/) { |char| char.bytes.map { |byte| format("%%%02X", byte) }.join }
+      text.freeze unless text.empty?
+    end
+
+    # Bytes without an encoding are taken to be UTF-8.
+    def self.utf8(text)
+      return text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+
+      text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+    rescue Encoding::ConverterNotFoundError
+      text.dup.force_encoding(Encoding::UTF_8)
     end
 
     # A colour string as frozen UTF-8: the caller may change its own in place, which
@@ -41,17 +60,19 @@ module Kudamono
       with(**other.to_h.select { |_, value| value })
     end
 
-    def to_s
+    # `colours` is what the terminal can show: :full, 256 or :none.
+    def to_s(colours = :full)
       codes = [0]
       Style::ATTRIBUTES.each { |name, code| codes << code if public_send(name) }
-      codes.concat(colour_codes(fg, 30)) if fg
-      codes.concat(colour_codes(bg, 40)) if bg
+      codes.concat(colour_codes(fg, 30, colours)) if fg && colours != :none
+      codes.concat(colour_codes(bg, 40, colours)) if bg && colours != :none
       "\e[#{codes.join(";")}m"
     end
 
     private
 
-    def colour_codes(colour, base)
+    def colour_codes(colour, base, colours)
+      colour = Palette.nearest(colour) if colours == 256 && colour.is_a?(String)
       case colour
       when Symbol
         index = Style::COLOURS.index(colour)
@@ -61,6 +82,40 @@ module Kudamono
       end
     end
   end
+
+  # The nearest of the 256 colours to a "#rrggbb" one. The first 16 are left out, as
+  # terminals let their users change them.
+  module Palette
+    LEVELS = [0, 95, 135, 175, 215, 255].freeze
+    GREYS = (0..23).map { |i| 8 + (10 * i) }.freeze
+    MAX_CACHED = 4096
+    CACHE = {}
+    private_constant :LEVELS, :GREYS, :MAX_CACHED, :CACHE
+
+    def self.nearest(hex)
+      CACHE[hex] || begin
+        CACHE.clear if CACHE.size >= MAX_CACHED
+        CACHE[hex] = find(hex.delete("#").scan(/../).map(&:hex))
+      end
+    end
+
+    # Each channel is nearest on its own in the cube, and the nearest grey is the one
+    # nearest the mean.
+    def self.find(rgb)
+      cube = rgb.map { |value| nearest_index(LEVELS, value) }
+      grey = nearest_index(GREYS, rgb.sum / 3.0)
+      red, green, blue = cube
+      return 232 + grey if distance(rgb, [GREYS[grey]] * 3) < distance(rgb, LEVELS.values_at(*cube))
+
+      16 + (36 * red) + (6 * green) + blue
+    end
+
+    def self.nearest_index(values, value) = values.each_index.min_by { |i| (values[i] - value).abs }
+
+    def self.distance(one, other) = one.zip(other).sum { |a, b| (a - b)**2 }
+    private_class_method :find, :nearest_index, :distance
+  end
+  private_constant :Palette
 
   names = %i[black red green yellow blue magenta cyan white]
   Style::COLOURS = (names + names.map { |name| :"bright_#{name}" }).freeze

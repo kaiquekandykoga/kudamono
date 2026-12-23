@@ -7,39 +7,106 @@ require_relative "width"
 module Kudamono
   # The only object that touches the TTY.
   class Terminal
-    # Alternate screen, hidden cursor, bracketed paste.
-    MODE = "\e[?1049h\e[?25l\e[?2004h"
-    # Save the title and enter the mode; and the reverse.
-    ENTER = "\e[22;0t#{MODE}".freeze
-    # Without an alternate screen, such as on the Linux console, the shell goes on
-    # from the cursor, so it is left on a clear bottom row.
-    LEAVE = "\e[0m\e[?2004l\e[?25h\e[999;1H\e[K\e[?1049l\e[23;0t"
+    # What a run turns on: the alternate screen unless it is inline, a hidden cursor
+    # and bracketed paste.
+    def self.mode(inline: false) = "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h"
+
+    # And what undoes it, with any paint that was cut off. Without an alternate
+    # screen, such as on the Linux console, the shell goes on from the cursor, so
+    # it is left on a clear bottom row. An inline app's region is erased instead.
+    def self.unmode(inline: false)
+      return "\e[?2026l\e[0m\r\e[J\e[?2004l\e[?25h" if inline
+
+      "\e[?2026l\e[0m\e[?2004l\e[?25h\e[999;1H\e[K\e[?1049l"
+    end
+
+    # The mode of a full-screen run.
+    MODE = mode.freeze
+    # What names a terminal that shows 24 bit colours.
+    TRUE_COLOUR_TERMS = /direct|truecolor|kitty|ghostty|alacritty|wezterm/
+    # How long `stop_job` waits to be stopped and to go on again.
+    NAP = 0.01
+    STOP_NAPS = 50
     FALLBACK_SIZE = [80, 24].freeze
     # What a terminal that is gone raises: EIO on Linux, and macOS the others too.
     GONE = [Errno::EIO, Errno::ENOTTY, Errno::ENXIO, Errno::EBADF].freeze
 
-    def initialize(input: $stdin, output: $stdout)
-      @input = input
-      @output = output
+    # Without `input:` or `output:`, `open` takes $stdin or $stdout, or the
+    # controlling terminal in place of the one that is not a TTY.
+    def initialize(input: nil, output: nil, env: ENV)
+      @given_input = @input = input
+      @given_output = @output = output
+      @env = env
+      @modes = {}
     end
 
-    def open
-      unless @input.tty? && @output.tty?
+    # The colours to paint with: :full, 256, or :none if the user asked for none.
+    def colours
+      return :none unless @env["NO_COLOR"].to_s.empty?
+      return :full if %w[truecolor 24bit].include?(@env["COLORTERM"].to_s.downcase)
+      return :full if @env["WT_SESSION"] || TRUE_COLOUR_TERMS.match?(@env["TERM"].to_s)
+
+      256
+    end
+
+    # `modes` are those of `Terminal.mode`.
+    def open(**modes)
+      @modes = modes
+      @input = @given_input || terminal_for($stdin)
+      @output = @given_output || terminal_for($stdout)
+      unless @input&.tty? && @output&.tty?
         raise Error, "Kudamono needs an interactive terminal; stdin and stdout must be a TTY"
       end
 
-      in_raw_mode do
-        @wakes, @waker = IO.pipe
-        write(ENTER)
-        yield
-      ensure
-        restore
-        close_pipe
+      remembering_cooked_mode do
+        in_raw_mode do
+          @wakes, @waker = IO.pipe
+          write(enter)
+          yield
+        ensure
+          restore
+          close_pipe
+        end
       end
     end
 
+    # Gives the terminal back while the block runs, as it was before `open`.
+    def suspend
+      return yield if @suspended
+
+      begin
+        give_back
+        yield
+      ensure
+        take_again
+      end
+    end
+
+    # Stops the whole job, as Ctrl+Z does to a program in normal mode, and returns
+    # when it goes on.
+    def stop_job
+      continued = false
+      previous = Signal.trap(:CONT) do |number|
+        continued = true
+        previous.call(number) if previous.respond_to?(:call)
+      end
+      Process.kill(:TSTP, 0)
+      # The stop can come a moment after `kill` returns. Counting naps rather than
+      # time leaves out how long the job is stopped, and TSTP may be ignored.
+      STOP_NAPS.times { continued ? break : sleep(NAP) }
+    ensure
+      Signal.trap(:CONT, previous || "SYSTEM_DEFAULT")
+    end
+
     # Back to the mode `open` set, after another run has left it.
-    def resume = write(MODE)
+    def resume
+      write(Terminal.mode(**@modes)) unless @suspended
+    end
+
+    # Back to the main screen until `resume`, for an inline app run from a full-screen one.
+    def leave_screen
+      write("\e[?1049l") unless @suspended
+    end
 
     # Raw mode again, which a program run by the app may have left.
     def reclaim
@@ -49,7 +116,7 @@ module Kudamono
     end
 
     def size
-      rows, columns = @output.winsize
+      rows, columns = output.winsize
       [columns, rows].zip(FALLBACK_SIZE).map { |length, fallback| length.positive? ? length : fallback }
     rescue *GONE
       FALLBACK_SIZE # The terminal is gone, which the next `read` reports.
@@ -77,9 +144,9 @@ module Kudamono
 
     # A terminal that is gone is not an error here: the next `read` reports the end.
     def write(data)
-      output = unconverted
-      output.write(data)
-      output.flush
+      target = unconverted
+      target.write(data)
+      target.flush
     rescue Errno::EIO
       nil
     end
@@ -90,13 +157,51 @@ module Kudamono
 
     private
 
+    # Before the first `open`, what was given or else $stdout.
+    def output = @output || $stdout
+
+    # A pipe or a file is left alone: the interface goes to the terminal itself.
+    # nil without a controlling terminal.
+    def terminal_for(standard)
+      !standard.closed? && standard.tty? ? standard : IO.console
+    end
+
+    # The mode to give the terminal back in. A run inside another one finds it raw,
+    # so it takes the outer one's.
+    def remembering_cooked_mode
+      outer = Thread.current.thread_variable_get(:kudamono_cooked_mode)
+      @cooked = outer || (@input.console_mode if @input.respond_to?(:console_mode))
+      Thread.current.thread_variable_set(:kudamono_cooked_mode, @cooked)
+      yield
+    ensure
+      Thread.current.thread_variable_set(:kudamono_cooked_mode, outer)
+    end
+
+    def give_back
+      @suspended = true
+      write(leave)
+      @input.console_mode = @cooked
+    rescue *GONE
+      nil
+    end
+
+    def take_again
+      reclaim
+      write(enter)
+      @suspended = false
+    end
+
+    # Saves the title and enters the mode; and the reverse.
+    def enter = "\e[22;0t#{Terminal.mode(**@modes)}"
+    def leave = "#{Terminal.unmode(**@modes)}\e[23;0t"
+
     # Terminals get the text's own UTF-8 bytes. An output with an encoding would
     # convert them, so its descriptor is written to without one.
     def unconverted
-      return @output unless @output.respond_to?(:external_encoding) && @output.external_encoding && @output.fileno
+      return output unless output.respond_to?(:external_encoding) && output.external_encoding && output.fileno
 
-      @output.flush
-      IO.new(@output.fileno, "wb", autoclose: false)
+      output.flush
+      IO.new(output.fileno, "wb", autoclose: false)
     end
 
     # Raw mode cannot be left on a terminal that is gone. Only that failure is
@@ -136,7 +241,7 @@ module Kudamono
     def read_input = @input.readpartial(4096)
 
     def restore
-      write(LEAVE)
+      write(leave)
     rescue IOError, SystemCallError
       # The terminal is gone, so there is nothing left to restore.
     end

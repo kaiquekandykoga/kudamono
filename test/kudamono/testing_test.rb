@@ -322,4 +322,45 @@ class TestingTest < AppTestCase
     error = assert_raise(ArgumentError) { screen.style_at("ab cd") }
     assert_match "ab cd", error.message
   end
+
+  test "an inline app takes only the rows its view needs, of at least 1 and at most the screen's" do
+    app = Kudamono.app do
+      state rows: 2
+      on("+") { state.rows += 10 }
+      on("0") { state.rows = 0 }
+      view { state.rows.times { |i| label "row#{i} of #{screen.height}" } }
+    end
+    screen = Kudamono::Testing.start(app, width: 20, height: 5, inline: true)
+    assert_equal "row0 of 5\nrow1 of 5", screen.to_s
+    assert_equal 4, screen.press("+").to_s.count("\n")
+    assert_equal "", screen.press("0").to_s
+  end
+
+  test "a growing widget of an inline app gets no more than it needs" do
+    app = Kudamono.app do
+      view do
+        vertical(grow: 1, border: :single) { label "a" }
+        label "b"
+      end
+    end
+    screen = Kudamono::Testing.start(app, width: 5, height: 9, inline: true)
+    assert_equal "┌───┐\n│a  │\n└───┘\nb", screen.to_s
+  end
+
+  test "what was copied can be read, as UTF-8 and unchanged by later changes to the string" do
+    text = +"one"
+    app = Kudamono.app do
+      on("c") do
+        copy text
+        text << " changed"
+      end
+      on("n") { copy 2 }
+      view { label "x" }
+    end
+    screen = Kudamono::Testing.start(app)
+    assert_nil screen.copied
+    assert_equal "one", screen.press("c").copied
+    assert_equal "2", screen.press("n").copied
+    assert_equal "2", screen.press("z").copied
+  end
 end

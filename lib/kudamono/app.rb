@@ -100,6 +100,20 @@ module Kudamono
       kudamono.post(block)
     end
 
+    # Gives the terminal back while the block runs, for another program to use, and
+    # returns what the block does.
+    def suspend(&block)
+      raise ArgumentError, "suspend needs a block" unless block
+
+      kudamono.suspend(&block)
+    end
+
+    # Puts the text on the clipboard, if the terminal lets programs do that.
+    def copy(text)
+      kudamono.copy(text)
+      nil
+    end
+
     # The size of the terminal in cells.
     def screen = kudamono.screen
 
@@ -108,9 +122,10 @@ module Kudamono
 
     def focused?(name) = kudamono.focus == kudamono.key_for(name)
 
-    # Takes over the terminal until the app quits, then returns the app.
-    def run(terminal: Terminal.new, clock: Runtime::MONOTONIC)
-      Runtime.new(self, clock: clock).run(terminal)
+    # Takes over the terminal until the app quits, then returns the app. With
+    # `inline:` it draws below the prompt, as high as the view needs.
+    def run(terminal: Terminal.new, clock: Runtime::MONOTONIC, inline: false)
+      Runtime.new(self, clock: clock, inline: inline).run(terminal)
       self
     end
 
@@ -121,5 +136,5 @@ module Kudamono
   # Defines an app class from a block of class words.
   def self.app(&block) = Class.new(App, &block)
 
-  def self.run(&block) = app(&block).run
+  def self.run(**options, &block) = app(&block).run(**options)
 end

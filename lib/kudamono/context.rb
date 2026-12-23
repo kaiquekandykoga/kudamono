@@ -126,8 +126,12 @@ module Kudamono
     # or a Blur. `reachable` is what could be focused when focus was last settled.
     attr_reader :state, :posts, :covered
     attr_accessor :focus, :blurred, :reachable, :quit, :redraw
+    # The text last copied, as UTF-8.
+    attr_reader :copied
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
+    # Gives the terminal back around a block; nil without a terminal.
+    attr_writer :suspender
 
     def initialize(defaults)
       @state = State.new(defaults)
@@ -140,6 +144,8 @@ module Kudamono
       @redraw = false
       @posts = Queue.new
       @wake = nil
+      @suspender = nil
+      @copied = @unsent = nil
       @memory = {}
       @used = Set.new
       @containers = []
@@ -157,6 +163,21 @@ module Kudamono
       wake = @wake
       wake&.call
       nil
+    end
+
+    def suspend(&block) = @suspender ? @suspender.call(&block) : yield
+
+    def copy(text)
+      text = text.to_s
+      text = text.dup.force_encoding(Encoding::UTF_8) if text.encoding == Encoding::BINARY
+      @copied = @unsent = text.encode(Encoding::UTF_8, invalid: :replace, undef: :replace).scrub.freeze
+    end
+
+    # What has been copied since the last call, or nil.
+    def take_unsent
+      text = @unsent
+      @unsent = nil
+      text
     end
 
     def finish_run

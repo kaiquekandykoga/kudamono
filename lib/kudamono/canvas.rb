@@ -107,22 +107,18 @@ module Kudamono
     end
 
     # Escape sequences that turn a screen showing `previous` into this canvas.
-    def diff(previous)
+    # With `relative:` the cursor has to be on the first row of the canvas, is moved
+    # only from there and ends up there again; a canvas with nothing to compare with
+    # is then taken to go on a blank area, not on a screen to be cleared.
+    def diff(previous, colours: :full, relative: false)
       full = previous.nil? || previous.width != width || previous.height != height
       out = +""
-      pen = Pen.new(out)
-      @rows.each_with_index do |row, y|
-        old = previous.rows[y] unless full
-        reach = 0 # the column up to which unchanged cells may have been written over
-        row.each_with_index do |cell, x|
-          next if cell.char.empty? || !(full || x < reach || (!cell.equal?(old[x]) && cell != old[x]))
-
-          pen.draw(x, y, cell)
-          reach = [reach, x + spread(cell.char)].max
-        end
-      end
-      out.prepend("\e[0m\e[2J") if full
-      out.empty? ? out : out << "\e[0m"
+      pen = (relative ? RelativePen : Pen).new(out, colours)
+      old = full ? (Canvas.new(width, height) if relative) : previous
+      draw_changes(old, pen)
+      out.prepend("\e[0m\e[2J") if full && !relative
+      pen.finish unless out.empty?
+      out
     end
 
     # Tracks the cursor and style already sent, to skip redundant sequences.
@@ -136,14 +132,16 @@ module Kudamono
         /[\u{1F300}-\u{1FAFF}&&\P{Age=9.0}]/
       )
 
-      def initialize(out)
+      def initialize(out, colours)
         @out = out
-        @x = @y = @style = nil
+        @colours = colours
+        @x = @y = @style = @link = nil
       end
 
       def draw(x, y, cell)
         move(x, y) unless x == @x && y == @y
-        @out << cell.style.to_s unless cell.style == @style
+        link(cell.style.link)
+        @out << cell.style.to_s(@colours) unless cell.style == @style
         size = Width.of_cluster(cell.char)
         # Some terminals draw such a cluster in one column, which would leave the second
         # one as it was.
@@ -155,16 +153,53 @@ module Kudamono
         @x = size == 1 ? x + 1 : nil
       end
 
+      # Leaves the terminal with no link and no looks on.
+      def finish
+        link(nil)
+        @out << "\e[0m"
+      end
+
       private
 
       def move(x, y) = @out << "\e[#{y + 1};#{x + 1}H"
+
+      # OSC 8, which holds for what is written after it.
+      def link(url)
+        return if url == @link
+
+        @out << "\e]8;;#{url}\e\\"
+        @link = url
+      end
 
       def blank_under(x, y)
         @out << "  "
         move(x, y)
       end
     end
-    private_constant :Pen
+    # A pen for a canvas whose place on the screen is unknown.
+    class RelativePen < Pen
+      def initialize(out, colours)
+        super
+        @row = 0
+      end
+
+      # Parks the cursor on the first row, where the next paint starts from.
+      def finish
+        super
+        @out << "\r"
+        @out << "\e[#{@row}A" if @row.positive?
+      end
+
+      private
+
+      def move(x, y)
+        @out << "\r"
+        @out << "\e[#{(y - @row).abs}#{y > @row ? "B" : "A"}" unless y == @row
+        @out << "\e[#{x}C" if x.positive?
+        @row = y
+      end
+    end
+    private_constant :Pen, :RelativePen
 
     protected
 
@@ -183,6 +218,20 @@ module Kudamono
         line << cell.char
       end
       [line, columns]
+    end
+
+    # Draws the cells that differ from `old`, or every cell without one.
+    def draw_changes(old, pen)
+      @rows.each_with_index do |row, y|
+        before = old.rows[y] if old
+        reach = 0 # the column up to which unchanged cells may have been written over
+        row.each_with_index do |cell, x|
+          next if cell.char.empty? || !(!before || x < reach || (!cell.equal?(before[x]) && cell != before[x]))
+
+          pen.draw(x, y, cell)
+          reach = [reach, x + spread(cell.char)].max
+        end
+      end
     end
 
     # The columns a cluster takes on a terminal that draws its characters apart.

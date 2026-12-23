@@ -72,8 +72,8 @@ module Kudamono
       def draw(canvas, rect) = fill(canvas, rect)
 
       # The style the whole area is painted with, if it has to be. An underline is
-      # for the text, not for the space around it.
-      def backdrop = (style.with(underline: false) if style.bg || style.reverse)
+      # for the text, not for the space around it, and so is a link.
+      def backdrop = (style.with(underline: false, link: nil) if style.bg || style.reverse)
 
       def fill(canvas, rect)
         look = backdrop or return

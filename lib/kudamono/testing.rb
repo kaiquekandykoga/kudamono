@@ -5,13 +5,15 @@ require_relative "../kudamono"
 module Kudamono
   # Runs an app without a terminal, for tests.
   module Testing
-    def self.start(app_class, width: 80, height: 24) = Screen.new(app_class, width, height)
+    def self.start(app_class, width: 80, height: 24, inline: false)
+      Screen.new(app_class, width, height, inline)
+    end
 
     # A pretend terminal session around one app instance.
     class Screen
-      def initialize(app_class, width, height)
+      def initialize(app_class, width, height, inline)
         @now = 0.0
-        @runtime = Runtime.new(app_class.new, clock: -> { @now })
+        @runtime = Runtime.new(app_class.new, clock: -> { @now }, inline: inline)
         resize(width, height)
       end
 
@@ -73,6 +75,8 @@ module Kudamono
       def to_s = @canvas.to_s
       def state = app.state
       def running? = @runtime.running?
+      # The text the app copied last, or nil.
+      def copied = app.kudamono.copied
 
       private
 

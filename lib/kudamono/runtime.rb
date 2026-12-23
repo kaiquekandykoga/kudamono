@@ -3,6 +3,7 @@
 require_relative "canvas"
 require_relative "error"
 require_relative "keys"
+require_relative "painter"
 require_relative "terminal"
 require_relative "watcher"
 
@@ -28,8 +29,10 @@ module Kudamono
 
     attr_reader :app
 
-    def initialize(app, clock: nil)
+    def initialize(app, clock: nil, inline: false)
       @app = app
+      # What the terminal is opened with.
+      @modes = inline ? { inline: true } : {}
       @context = app.kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
       @bindings = app.class.kudamono(:bindings)
@@ -44,12 +47,19 @@ module Kudamono
 
     def run(terminal)
       outer = Thread.current.thread_variable_get(:kudamono_runtime)
+      outer&.make_way(self)
       Thread.current.thread_variable_set(:kudamono_runtime, self)
       @terminal = terminal
       serve(terminal)
     ensure
       Thread.current.thread_variable_set(:kudamono_runtime, outer)
       outer&.resume
+    end
+
+    # For a run that begins inside this one. An inline one belongs below the prompt,
+    # not on an alternate screen.
+    def make_way(inner)
+      @terminal.leave_screen if running? && inner.inline? && !inline?
     end
 
     # Takes the terminal back from a run that began inside this one.
@@ -113,26 +123,39 @@ module Kudamono
     end
 
     def canvas
-      Canvas.new(@screen.width, @screen.height).tap { |canvas| @root.render(canvas, @screen) }
+      area = Rect.new(0, 0, @screen.width, canvas_height)
+      Canvas.new(area.width, area.height).tap { |canvas| @root.render(canvas, area) }
     end
 
+    def inline? = @modes.key?(:inline)
+
     private
+
+    # Inline, as high as the view is, within the screen.
+    def canvas_height
+      return @screen.height unless inline?
+
+      [@root.natural_height(@screen.width).clamp(1, nil), @screen.height].min
+    end
 
     # One run on the terminal, from opening to restoring it.
     def serve(terminal)
       parser = Keys.new
       @context.restart
-      terminal.open do
+      # A copy made when nothing ran was made for nothing.
+      @context.take_unsent
+      terminal.open(**@modes) do
         @context.wake = terminal.method(:wake)
+        @context.suspender = method(:suspend)
         set_title(terminal)
-        @painted = nil
+        @painter = Painter.new(inline: inline?, colours: terminal.colours)
         resize(*terminal.size)
         paint(terminal)
         nil while running? && step(terminal, parser)
       end
     ensure
       # Around `open` too: a terminal that can't be opened ends the run as well.
-      @context.wake = nil
+      @context.wake = @context.suspender = nil
       @context.finish_run
     end
 
@@ -200,18 +223,39 @@ module Kudamono
 
     # Writes what differs from the screen; an unchanged view costs nothing.
     def paint(terminal)
+      # Also when the app has just quit.
+      send_copy(terminal)
       return unless running?
 
-      take_back(terminal) if @context.redraw && @painted
-      current = canvas
-      previous = @painted unless @context.redraw
-      output = current.diff(previous)
-      # Without a previous paint the screen may be anything, even out of the mode:
-      # a program run from a block leaves it on exit.
-      output = Terminal::MODE + output unless previous
+      if @context.redraw
+        take_back(terminal) if @painter.painted?
+        @painter.forget
+      end
+      # The mode goes with a paint of everything, as the screen may then be anything,
+      # even out of the mode: a program run from a block leaves it on exit.
+      output = @painter.paint(canvas, @screen, Terminal.mode(**@modes))
       terminal.write(output) unless output.empty?
-      @painted = current
       @context.redraw = false
+    end
+
+    # The screen may be anything after the block, so all of it is painted again.
+    def suspend(&block)
+      @terminal.suspend(&block)
+    ensure
+      @context.redraw = true
+    end
+
+    # Ctrl+Z, which raw mode leaves to the app: stops it as it would any program.
+    def stop
+      return unless @terminal && Signal.list.key?("TSTP")
+
+      suspend { @terminal.stop_job }
+    end
+
+    # OSC 52, which puts its text on the clipboard.
+    def send_copy(terminal)
+      text = @context.take_unsent
+      terminal.write("\e]52;c;#{[text].pack("m0")}\a") if text
     end
 
     # What a program run by the app may have changed, besides what the paint redoes.
@@ -357,6 +401,8 @@ module Kudamono
         cycle_focus(key == :tab ? 1 : -1)
       elsif key == :ctrl_c
         app.quit
+      elsif key == :ctrl_z
+        stop
       else
         return false
       end
