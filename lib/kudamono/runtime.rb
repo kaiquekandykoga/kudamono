@@ -431,10 +431,12 @@ module Kudamono
       started = nil
       1.upto(MAX_BUILDS) do |count|
         build
+        # Before resolving, which drops a request that can't be had.
+        told = started ? started.first : @context.focus
         focus = resolve_focus
         @context.settle_focus
         # A request for what can't be had is made again by every build.
-        done = focus == (started ? started.first : @context.focus)
+        done = focus == told
         @context.focus = focus
         outdated = outdated_help?
         return focus if count == MAX_BUILDS || !running?
@@ -477,6 +479,8 @@ module Kudamono
       reachable = @focusables.map(&:key)
       lift_blur(present, reachable)
       remember_covered(present, reachable)
+      # Only now that what they asked for is remembered.
+      @context.drop_unreachable_requests(present, reachable)
       focus = kept_or_recalled(present, reachable) unless @context.blurred
       @context.covered.reject! { |entry| keys_of(entry).intersect?(reachable) }
       focus
@@ -501,8 +505,18 @@ module Kudamono
         covered.delete(key)
         covered << key
       end
+      forget_asked_for(held)
       remember_blur(present - reachable) if held.empty?
       @context.reachable = reachable
+    end
+
+    # What is asked for while covered is shown when it gets the focus, unlike what had it.
+    def forget_asked_for(held)
+      asked = @context.focus
+      return if asked == @context.previous_focus || !held.include?(asked) || !@context.asked_for?(asked)
+
+      node = @root.enum_for(:each).find { |widget| widget.key == asked }
+      @root.path_to(node).grep(Widgets::ScrollingVertical).each(&:forget_aside)
     end
 
     # Only what has just been covered: the rest is accounted for, or never was in reach.
@@ -531,7 +545,9 @@ module Kudamono
         nil
       when nil
         [@context.previous_focus, list].find { |key| key && reachable.include?(key) } || reachable.first
-      else entry
+      else
+        lists_around(entry).each { |list| list.recall(entry) }
+        entry
       end
     end
 
@@ -576,8 +592,14 @@ module Kudamono
       return unless pointer
 
       target = pointer.innermost(@focusables)
-      @context.focus_on(target.key) if target
+      focus_clicked(target) if target
       pointer.click
+    end
+
+    # A click in an input doesn't scroll the lists around it: what was clicked is in sight.
+    def focus_clicked(target)
+      lists_around(target.key).each { |list| list.note_focus(target.key) } if target.edit_mark
+      @context.focus_on(target.key)
     end
 
     # To the widget that was pressed, or else to the layout around it with a :drag.
@@ -644,7 +666,10 @@ module Kudamono
     # innermost first.
     def widgets_take?(key)
       focused = @focusables.find(&:focused) or return false
-      @root.path_to(focused).reverse_each.any? { |widget| widget.handle(key) }
+      mark = focused.edit_mark
+      taken = @root.path_to(focused).reverse_each.any? { |widget| widget.handle(key) }
+      follow_cursor(focused.key) if taken && focused.edit_mark != mark
+      taken
     end
 
     # A paste is not a key, so it has no defaults and no catch-all.
@@ -654,9 +679,29 @@ module Kudamono
     end
 
     def cycle_focus(step)
+      build_neighbours
       keys = @focusables.map(&:key).uniq
       current = keys.index(@context.focus) || (step.positive? ? -1 : 0)
-      @context.focus_on(entered(keys[(current + step) % keys.size], step))
+      key = entered(keys[(current + step) % keys.size], step)
+      keep_built(key)
+      @context.focus_on(key)
+    end
+
+    # A counted list may not have built the rows next to the focus, as after a scroll.
+    def build_neighbours
+      wanted = rows_around(@context.focus).map { |list, child| list.build_around(child, @screen.height) }
+      build if wanted.any?
+    end
+
+    # Has the scrolling lists around it keep the edited widget with that key in sight.
+    def follow_cursor(key)
+      keep_built(key)
+      lists_around(key).each { |list| list.follow(key) }
+    end
+
+    # Keeps the counted lists around the widget with that key from leaving it unbuilt.
+    def keep_built(key)
+      rows_around(key).each { |list, child| list.keep_built(child, @screen.height) }
     end
 
     # Tab into a counted list goes to its first or last row, which may have yet to be
@@ -688,7 +733,12 @@ module Kudamono
     end
 
     # The scrolling lists that the widget with that key is strictly inside.
-    def lists_around(key) = path_to_focus(key)[0...-1].to_a.grep(Widgets::ScrollingVertical)
+    def lists_around(key) = rows_around(key).map(&:first)
+
+    # Each of those lists, outermost first, with its child that the widget is in.
+    def rows_around(key)
+      path_to_focus(key).each_cons(2).select { |widget, _| widget.is_a?(Widgets::ScrollingVertical) }
+    end
 
     # The first or last that can have focus inside the list of that name, for a
     # `step` of 1 or -1, or else the list itself.

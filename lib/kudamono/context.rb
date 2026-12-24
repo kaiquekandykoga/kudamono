@@ -52,7 +52,14 @@ module Kudamono
     SAME_BYTE = %w[i tab j enter m enter h backspace].each_slice(2).flat_map do |letter, key|
       [[:"ctrl_#{letter}", key.to_sym], [:"alt_ctrl_#{letter}", :"alt_#{key}"]]
     end.to_h.freeze
-    NAMES = SAME_BYTE.merge(space: " ").freeze
+    # Ctrl with these sends a byte that the parser names otherwise.
+    CTRL_MARKS = {
+      "/" => "ctrl_underscore", "_" => "ctrl_underscore", "\\" => "ctrl_backslash", "]" => "ctrl_right_bracket",
+      "^" => "ctrl_caret", "@" => "ctrl_space", "[" => "esc", "?" => "backspace"
+    }.flat_map do |mark, key|
+      [[:"ctrl_#{mark}", key.to_sym], [:"alt_ctrl_#{mark}", :"alt_#{key}"]]
+    end.to_h.freeze
+    NAMES = SAME_BYTE.merge(CTRL_MARKS, space: " ").freeze
 
     # The key that `name`, as written in `on`, stands for: the parser gives typed
     # characters as strings and every other key as a symbol.
@@ -370,6 +377,8 @@ module Kudamono
     # Whether something asked for since the focus was settled can be had.
     def asked?(present) = @asked.any? { |key| key.nil? || present.include?(key) }
 
+    def asked_for?(key) = @asked.include?(key)
+
     # Asking for a name the view lacks leaves what was asked for before it.
     def drop_missing_requests(present)
       return if @focus.nil? || present.include?(@focus)
@@ -377,6 +386,16 @@ module Kudamono
       index = @asked.rindex { |key| key.nil? || present.include?(key) } or return
       @focus = @asked[index]
       @blurred = @focus.nil?
+    end
+
+    # Asking for a widget that is in the view but can't have the focus now, hidden or
+    # covered, leaves what was asked for before it, or else the focus as it was.
+    def drop_unreachable_requests(present, reachable)
+      return unless present.include?(@focus) && !reachable.include?(@focus) && @asked.include?(@focus)
+
+      index = @asked.rindex { |key| key.nil? || reachable.include?(key) }
+      @focus = index ? @asked[index] : previous_focus
+      @blurred = index ? @focus.nil? : previously_blurred?
     end
 
     # In a counted list the row tells widgets apart, as the rows built change.

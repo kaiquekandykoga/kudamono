@@ -302,7 +302,7 @@ class TerminalTest < Test::Unit::TestCase
       @terminal.resume
       assert_equal "\e[?25l\e[?2004h", received
     end
-    assert_equal "\e[?2026l\e[0m\r\e[J\e[?2004l\e[?25h\e[23;0t", received
+    assert_equal "\e[?2026l\e[0m\e[?7h\r\e[J\e[?2004l\e[?25h\e[23;0t", received
   end
 
   test "leaving ends synchronized output" do
@@ -354,7 +354,7 @@ class TerminalTest < Test::Unit::TestCase
       received
       assert_raise(RuntimeError) { @terminal.suspend { raise "boom" } }
       assert_false @slave.echo?
-      assert_equal "\e[?2026l\e[0m\r\e[J\e[?2004l\e[?25h\e[23;0t\e[22;0t\e[?25l\e[?2004h", received
+      assert_equal "\e[?2026l\e[0m\e[?7h\r\e[J\e[?2004l\e[?25h\e[23;0t\e[22;0t\e[?25l\e[?2004h", received
     end
   end
 
@@ -534,16 +534,21 @@ class TerminalTest < Test::Unit::TestCase
   test "the protocol is pushed on the alternate screen, and popped before leaving it" do
     terminal = keyboard_terminal
     terminal.open do
-      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[>1u", received
+      assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[>5u", received
     end
     assert_equal "\e[?2026l\e[0m\e[<u\e[?2004l\e[?25h\e[999;1H\e[K\e[?1049l\e[23;0t", received
+  end
+
+  test "the protocol also asks for the key of the base layout, so that Ctrl works in any" do
+    assert_include Kudamono::Terminal.mode(keyboard: true, push: true), "\e[>5u"
+    assert_include Kudamono::Terminal.mode(keyboard: true), "\e[=5u"
   end
 
   test "writing the mode again sets the protocol rather than pushing it" do
     terminal = keyboard_terminal
     terminal.open do
       received
-      assert_equal "#{Kudamono::Terminal::MODE}\e[=1u", terminal.mode
+      assert_equal "#{Kudamono::Terminal::MODE}\e[=5u", terminal.mode
       terminal.resume
       assert_equal terminal.mode, received
     end
@@ -554,7 +559,7 @@ class TerminalTest < Test::Unit::TestCase
     terminal.open(inline: true) do
       received
       terminal.suspend { assert_include received, "\e[<u" }
-      assert_equal "\e[22;0t\e[?25l\e[?2004h\e[>1u", received
+      assert_equal "\e[22;0t\e[?25l\e[?2004h\e[>5u", received
     end
     assert_include received, "\e[<u"
   end

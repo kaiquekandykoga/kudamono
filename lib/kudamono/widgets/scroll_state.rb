@@ -19,14 +19,20 @@ module Kudamono
         @room = nil
         @focus = nil
         @mark = nil
-        # The place of the child with the focus inside, while the last draw showed it.
+        # The widget inside that keys have edited since the last draw.
+        @typed = nil
+        # Whether the last draw showed the widget with the focus inside.
         @seen = nil
+        # The focus, sight and mark from before nothing inside had the focus.
+        @aside = nil
       end
 
       def push(move)
         # Nothing before a jump makes a difference.
         @pending.clear if JUMPS.include?(move)
         @pending << move
+        # What was in sight may rightly be out of it once that is made.
+        @aside[1] = false if @aside
       end
 
       # Takes the move only if it goes anywhere, so that a key can go further out.
@@ -46,6 +52,48 @@ module Kudamono
         replay([move], here, -up, down, page(visible)) != here
       end
 
+      # The widget with that key has the focus back from under a layer, so it has not
+      # moved, if it is the one that had it before.
+      def recall(key)
+        @focus, @seen, @mark = @aside if @aside&.first == key
+        @aside = nil
+      end
+
+      # For when another one is asked for, which is then shown like any.
+      def forget_aside
+        @aside = nil
+      end
+
+      # Takes the widget with that key to have had the focus at the last draw, as what was
+      # clicked is in sight and must not move from under the pointer.
+      def note_focus(key)
+        @focus = key
+        @mark = @seen = nil
+      end
+
+      # Notes that keys have edited the widget with that key, whose cursor the next draw
+      # is to follow.
+      def follow(key)
+        @typed = key
+      end
+
+      # Whether that was noted for the widget with that key, which the draw then knows.
+      def typed?(key)
+        typed = key && key == @typed
+        @typed = nil
+        typed
+      end
+
+      # Puts the list where the child at `index` can be seen, without waiting for the moves:
+      # at the top of it, or near the bottom for one that was below.
+      def place(index, position)
+        above = index < (position[:first] || 0)
+        position[:first] = above ? index : [index - (@room&.last || 1) + 1, 0].max
+        position[:cut] = 0
+        @pending.clear
+        @stuck = false
+      end
+
       # The offset to draw at, of 0 to `max`, for a list that was left at `anchor`.
       def settle(anchor, max, visible, sticky:)
         from = follows_end?(sticky) ? max : anchor.clamp(0, max)
@@ -63,6 +111,9 @@ module Kudamono
 
       # Whether the focus inside is on another widget than at the last draw.
       def focus_moved?(key)
+        if key then @aside = nil
+        elsif @focus then @aside = [@focus, @seen, @mark]
+        end
         moved = key && key != @focus
         @focus = key
         moved
@@ -72,13 +123,12 @@ module Kudamono
       # asked of it, and it isn't following its end.
       def at_rest?(sticky) = @pending.empty? && !follows_end?(sticky)
 
-      # Whether the child with the focus inside was in sight at the last draw, and is
-      # at another `place` now.
-      def displaced?(place) = !!(@seen && place && place != @seen)
+      # Whether the widget with the focus inside, or the cursor of an input, was in
+      # sight at the last draw.
+      def seen? = !!@seen
 
-      # Where that child is after a draw, nil if it isn't in sight.
-      def seen(place)
-        @seen = place
+      def seen(in_sight)
+        @seen = in_sight
       end
 
       # Whether the `edit_mark` of the focused widget inside has changed since the last

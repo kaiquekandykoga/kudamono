@@ -18,9 +18,16 @@ Output = Kudamono.app do
     # Only the lines in sight are built, however many there are.
     newest = state.lines.size - 1
     vertical title: "Output", grow: 1, count: state.lines.size, scroll_to: newest do |index|
-      label state.lines[index], wrap: false
+      label expand_tabs(state.lines[index]), wrap: false
     end
     label "#{state.note} · q to quit", dim: true, wrap: false
+  end
+
+  # As in a terminal, a tab goes to the next multiple of 8 columns. The line may hold
+  # colours, which take none.
+  def expand_tabs(line)
+    *cells, last = line.scrub.split("\t", -1)
+    cells.map { |cell| cell + " " * (8 - (Kudamono::Width.of(Kudamono::Width.clean(cell)) % 8)) }.join + last.to_s
   end
 
   # Only the last lines can be seen, so an endless command must not pile them up.

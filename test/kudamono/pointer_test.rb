@@ -644,4 +644,50 @@ class PointerTest < AppTestCase
     runtime.press("x")
     assert_equal [], draws
   end
+
+  # An input that a list of three rows shows only the first two rows of.
+  def peeking
+    start(width: 16, height: 9) do
+      state text: "WXEL H92BMZ\n7s"
+      view do
+        vertical(name: :l, scroll: true, height: 3) do
+          label "q"
+          input :text, multiline: true, width: 5, height: 3
+        end
+        button("z", name: :z) {}
+      end
+    end
+  end
+
+  test "a drag in an input partly out of sight selects what it goes over" do
+    ui = peeking
+    ui.drag([3, 1], [1, 1])
+    ui.press(:ctrl_c)
+    assert_equal "XE", ui.copied
+  end
+
+  test "a click in an input partly out of sight leaves it where it was clicked" do
+    ui = peeking
+    before = ui.to_s.split("\n").first(3).map(&:strip)
+    ui.click(1, 1)
+    assert ui.app.focused?(:text)
+    assert_equal before, ui.to_s.split("\n").first(3).map(&:strip)
+  end
+
+  test "a focus that the view moves on for the click is shown as usual" do
+    ui = start(width: 16, height: 3) do
+      state text: ""
+      view do
+        vertical(name: :l, scroll: true, height: 3) do
+          input :text
+          label "a\nb\nc"
+          button("far", name: :far) {}
+        end
+        focus :far if focused?(:text)
+      end
+    end
+    ui.app.focus(:l)
+    ui.deliver.click(0, 0)
+    assert_include ui.to_s, "far"
+  end
 end

@@ -5,7 +5,7 @@ require_relative "../lib/kudamono"
 
 Steps = Kudamono.app do
   title "Steps"
-  state current: "", done: 0, total: 0, frame: 0, working: false
+  state current: "", done: 0, total: 0, frame: 0, working: false, failed: false
 
   every(0.1, if: :working) { state.frame += 1 }
   on("q", :esc) do
@@ -26,7 +26,12 @@ Steps = Kudamono.app do
       steps.each do |name, seconds|
         post { state.current = name }
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-        run.call(seconds)
+        begin
+          run.call(seconds)
+        rescue StandardError => error
+          # Else the thread would die with a report over the region, and the app spin on.
+          break post { abandon(name, error) }
+        end
         took = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
         post { finish(name, took) }
       end
@@ -40,6 +45,13 @@ Steps = Kudamono.app do
     state.done += 1
     return if state.done < state.total
 
+    state.working = false
+    quit
+  end
+
+  def abandon(name, error)
+    say [["✗ ", { fg: :red }], "#{name} ", [error.message.lines.first.to_s.chomp, { dim: true }]]
+    state.failed = true
     state.working = false
     quit
   end
@@ -76,4 +88,5 @@ if $PROGRAM_NAME == __FILE__
   ensure
     app.stop
   end
+  exit 1 if app.state.failed
 end

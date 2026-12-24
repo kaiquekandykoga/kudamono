@@ -18,10 +18,11 @@ module Kudamono
     def self.mouse_on(mouse) = ("#{MOUSE_ON}#{HOVER_ON if mouse == :hover}" if mouse)
 
     def self.mouse_off(mouse) = ("#{HOVER_OFF if mouse == :hover}#{MOUSE_OFF}" if mouse)
-    # The kitty keyboard protocol, only to tell keys apart (flag 1). Each screen has a
-    # stack of flags: entering pushes, and writing the mode again must only set them.
-    KEYBOARD_PUSH = "\e[>1u"
-    KEYBOARD_SET = "\e[=1u"
+    # The kitty keyboard protocol, to tell keys apart (flag 1) and to get the key of the
+    # base layout too (flag 4), so that Ctrl works in any. Each screen has a stack of
+    # flags: entering pushes, and writing the mode again must only set them.
+    KEYBOARD_PUSH = "\e[>5u"
+    KEYBOARD_SET = "\e[=5u"
     KEYBOARD_POP = "\e[<u"
 
     # Asks for the background colour (OSC 11), and what an answer looks like.
@@ -43,10 +44,11 @@ module Kudamono
 
     # And what undoes it, with any paint that was cut off. Without an alternate
     # screen, such as on the Linux console, the shell goes on from the cursor, so
-    # it is left on a clear bottom row. An inline app's region is erased instead.
+    # it is left on a clear bottom row. An inline app's region is erased instead, and
+    # its paint may have left autowrap off.
     def self.unmode(inline: false, mouse: false, keyboard: false)
       off = "#{KEYBOARD_POP if keyboard}#{mouse_off(mouse)}\e[?2004l\e[?25h"
-      return "\e[?2026l\e[0m\r\e[J#{off}" if inline
+      return "\e[?2026l\e[0m\e[?7h\r\e[J#{off}" if inline
 
       "\e[?2026l\e[0m#{off}\e[999;1H\e[K\e[?1049l"
     end

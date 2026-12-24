@@ -941,9 +941,10 @@ class AppTest < AppTestCase
   end
 
   # Two inputs under a dialog with a button, which F1 opens and closes.
-  def blurring_app
+  def blurring_app(&ask)
     start do
       state open: false, a: "", b: ""
+      on(:f4, &ask) if ask
       on(:f1) { state.open = !state.open }
       on(:f2) { focus nil }
       on(:f3) do
@@ -1037,6 +1038,21 @@ class AppTest < AppTestCase
     }.each do |name, key|
       assert_equal 1, bound_app(name).press(key).state.hits, name.inspect
     end
+  end
+
+  test "ctrl with a punctuation mark stands for the key that the terminal sends for it" do
+    {
+      "/" => "\x1F", "_" => "\x1F", "\\" => "\x1C", "]" => "\x1D", "^" => "\x1E", "@" => "\x00", "?" => "\x7F"
+    }.each do |mark, byte|
+      { "ctrl_#{mark}" => byte, "alt_ctrl_#{mark}" => "\e#{byte}" }.each do |name, bytes|
+        [name, name.to_sym].each do |written|
+          assert_equal 1, bound_app(written).type(bytes).state.hits, written.inspect
+        end
+      end
+    end
+    assert_equal 1, bound_app("ctrl_[").type("\e").state.hits
+    # Two escapes are two keys, so only the kitty protocol tells this one.
+    assert_equal 1, bound_app("alt_ctrl_[").type("\e[91;7u").state.hits
   end
 
   test "a range of control keys leaves tab, enter and backspace alone" do
@@ -1235,6 +1251,68 @@ class AppTest < AppTestCase
     assert_focus :a, screen.press(:f2)
   end
 
+
+  test "focused? is right at once after a name and then a missing one are asked for" do
+    screen = start do
+      on(:f1) do
+        focus :b0
+        focus :gone
+      end
+      view do
+        label focused?(:b0) ? "on b0" : "off"
+        button("0", name: :b0) {}
+        button("1", name: :b1) {}
+      end
+    end
+    screen.press(:tab, :f1)
+    assert_match(/\Aon b0/, screen.to_s)
+  end
+
+  # Buttons :b0 to :b3 and one that is in the view but can't be focused.
+  def hiding_app(&ask)
+    start(width: 30) do
+      on(:f1, &ask)
+      on(:f2) { focus nil }
+      on(:f3) { focus :hidden }
+      view do
+        %i[b0 b1 b2 b3].each { |name| button(name, name: name) {} }
+        button("h", name: :hidden, width: 0) {}
+      end
+    end
+  end
+
+  test "asking for a hidden widget leaves the focus blurred" do
+    screen = hiding_app.press(:f2, :f3)
+    assert screen.app.focused?(nil)
+    screen = hiding_app do
+      focus nil
+      focus :hidden
+    end
+    assert screen.press(:f1).app.focused?(nil)
+  end
+
+  test "asking for a hidden widget leaves what was asked for before it" do
+    screen = hiding_app do
+      focus :b3
+      focus :hidden
+    end
+    assert_focus :b3, screen.press(:tab, :f1)
+  end
+
+  test "asking for a hidden widget leaves the focus where it was" do
+    assert_focus :b1, hiding_app.press(:tab, :f3)
+  end
+
+  test "a covered widget asked for from a blur gets the focus when it is uncovered" do
+    screen = blurring_app do
+      focus nil
+      focus :b
+    end
+    screen.press(:f1, :f4)
+    assert screen.app.focused?(nil)
+    screen.press(:f1)
+    assert screen.app.focused?(:b)
+  end
 
   test "a range of numbered names counts by number" do
     keys = (1..12).map { |n| :"f#{n}" }

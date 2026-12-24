@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "focus_spot"
 require_relative "scroll_state"
 require_relative "vertical"
 
@@ -32,7 +33,8 @@ module Kudamono
       def queue(moves) = moves.each { |move| state.push(move) }
 
       def window(count, rows)
-        built = state.window(count, rows, @sticky, @position, gap: @gap)
+        around = @position.delete(:around)
+        built = around ? near(around, count, rows) : state.window(count, rows, @sticky, @position, gap: @gap)
         @count = count
         @first = built.begin
         built
@@ -44,7 +46,33 @@ module Kudamono
 
       # Whether the next build, on a screen of `rows` rows, has other rows than this
       # one, as after a draw that scrolled.
-      def outdated?(rows) = counted? && state.window(@count, rows, @sticky, @position, gap: @gap) != built
+      def outdated?(rows) = counted? && next_window(rows) != built
+
+      # Has the next build, and only that one, make the rows within a screen of `rows` rows
+      # of `child`, without moving the list; nil if they are all there already.
+      def build_around(child, rows)
+        return unless counted?
+
+        index = index_of(child)
+        @position[:around] = index unless built.cover?(near(index, @count, rows))
+      end
+
+      # Has the next draw follow the cursor of the widget with that key.
+      def follow(key) = state.follow(key)
+
+      def note_focus(key) = state.note_focus(key)
+
+      def recall(key) = state.recall(key)
+
+      def forget_aside = state.forget_aside
+
+      # Places the list at `child` if the next build wouldn't make it.
+      def keep_built(child, rows)
+        return unless counted?
+
+        index = index_of(child)
+        state.place(index, @position) unless next_window(rows).cover?(index)
+      end
 
       def takes?(key) = super || (ScrollState::KEYS.include?(key) && state.moves?(key))
 
@@ -58,6 +86,10 @@ module Kudamono
       def state = @position[:scroll] ||= ScrollState.new
 
       def built = @first...(@first + children.size)
+
+      def next_window(rows) = state.window(@count, rows, @sticky, @position, gap: @gap)
+
+      def near(index, count, rows) = [index - rows, 0].max...[index + rows + 1, count].min
 
       def unbuilt_after = @count ? @count - built.end : 0
 
@@ -87,82 +119,59 @@ module Kudamono
         # Asked before the moves are made.
         at_rest = state.at_rest?(@sticky)
         offset = state.settle(anchor, max, rect.height, sticky: @sticky)
-        index, widget = focused_inside
-        place = index && index_of(placed(:height)[index])
-        offset = reveal(offset, heights, gap, rect, index, widget, displaced: at_rest && state.displaced?(place))
-        state.seen((place if index && in_sight?(index, offset, heights, gap, rect.height)))
+        spot = focus_spot(heights, gap, rect.width)
+        offset = reveal(offset, spot, rect.height, at_rest: at_rest)
+        state.seen(!!spot&.in_sight?(offset, rect.height))
         remember(heights, gap, offset) unless heights.empty?
         state.drawn(offset, max, rect.height, before: @first, after: unbuilt_after, sticky: @sticky, gap: gap)
         offset
       end
 
-      # Whether any row of the child at `index` is among the `visible` ones.
-      def in_sight?(index, offset, heights, gap, visible)
-        above = rows_above(index, heights, gap)
-        above < offset + visible && above + heights[index] > offset
-      end
-
       def rows_above(index, heights, gap) = heights.take(index).sum + between(index + 1, gap)
 
       # The offset that shows the focused widget inside, when the focus has moved to
-      # it or it was `displaced`, or else the row of its cursor, when that has moved
-      # or its text changed.
-      def reveal(offset, heights, gap, rect, index, widget, displaced:)
-        # Both are asked, as each takes note of what is so now.
-        moved = state.focus_moved?(widget&.key) || displaced
-        edited = state.edited?(widget&.edit_mark)
-        return offset unless index && (moved || edited)
+      # it or it was pushed out of sight, or else the row of its cursor, when that has
+      # moved or its text changed.
+      def reveal(offset, spot, visible, at_rest:)
+        # All are asked, as each takes note of what is so now.
+        moved = state.focus_moved?(spot&.key)
+        typed = state.typed?(spot&.key)
+        edited = state.edited?(spot&.edit_mark)
+        return offset unless spot
 
-        child = placed(:height)[index]
-        canvas = drawn_aside(child, rect.width, heights[index])
-        area = (moved ? canvas.area_of(widget) : cursor_area(canvas, widget)) or return offset
-        above = rows_above(index, heights, gap)
-        return offset if moved && cursor_in_sight?(canvas, widget, offset, above, rect.height)
+        pushed = !moved && at_rest && state.seen? && !spot.in_sight?(offset, visible)
+        return offset unless moved || typed || edited || pushed
 
-        offset_showing(area, offset, above, rect.height)
+        # A higher input is shown by its cursor, unless the focus just came to it.
+        whole = (moved || pushed) && !((typed || pushed) && spot.input? && spot.higher_than?(visible))
+        rows = (whole ? spot.rows : spot.cursor_rows) or return offset
+        return offset if whole && cursor_in_sight?(spot, offset, visible)
+
+        offset_showing(rows, offset, visible)
       end
 
       # Whether a widget higher than the `visible` rows has its cursor among them, as after
       # a click in it, so that nothing has to move.
-      def cursor_in_sight?(canvas, widget, offset, above, visible)
-        return false unless widget.edit_mark && canvas.area_of(widget).height > visible
-
-        offset_showing(cursor_area(canvas, widget), offset, above, visible) == offset
+      def cursor_in_sight?(spot, offset, visible)
+        spot.input? && spot.higher_than?(visible) && offset_showing(spot.cursor_rows, offset, visible) == offset
       end
 
-      # As near to `offset` as shows the `area` of a child that starts `above` rows
-      # down, from its start if it is higher than the `visible` rows.
-      def offset_showing(area, offset, above, visible)
-        top = above + area.y
-        bottom = top + area.height
-        return offset if top >= offset && bottom <= offset + visible
+      # As near to `offset` as shows the `rows` of the content, from their start if they
+      # are more than the `visible` ones.
+      def offset_showing(rows, offset, visible)
+        return offset if rows.begin >= offset && rows.end <= offset + visible
 
-        top < offset || area.height >= visible ? top : bottom - visible
+        rows.begin < offset || rows.size >= visible ? rows.begin : rows.end - visible
       end
 
-      # The row with the cursor, if the widget is in sight within the child.
-      def cursor_area(canvas, widget)
-        return unless canvas.area_of(widget)
-
-        rect = canvas.rect_of(widget)
-        Rect.new(rect.x, rect.y + widget.cursor_row, rect.width, 1)
-      end
-
-      # The focused widget below here, after the place of the child that holds it.
-      def focused_inside
+      # The focused widget below here, if there is one.
+      def focus_spot(heights, gap, width)
         placed(:height).each_with_index do |child, index|
-          found = child.enum_for(:each).find(&:focused)
-          return index, found if found
+          widget = child.enum_for(:each).find(&:focused) or next
+          top = rows_above(index, heights, gap)
+          return FocusSpot.new(child, widget, top: top, width: width, height: heights[index])
         end
         nil
-      end
-
-      # All of `child`, drawn aside to find where things are in it. Only the marks are
-      # needed, and cells for all of a very high child would take long to make.
-      def drawn_aside(child, width, height)
-        canvas = Canvas.new(width, height, marking: true, drawing: false)
-        child.render(canvas, Rect.new(0, 0, child.width_in(width), height))
-        canvas
       end
     end
   end

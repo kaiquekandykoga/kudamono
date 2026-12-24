@@ -7,14 +7,15 @@ require "shellwords"
 Files = Kudamono.app do
   title "Files"
   # `kind` says what `lines` are: :text, :folder or :note.
-  state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0, status: nil, split: nil, relisted: false
+  state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0,
+        status: nil, unlisted: nil, split: nil, relisted: false
 
   on(change: %i[folder selected]) do
     # Not a move to another entry: `relist` has seen to the line and the status.
     next state.relisted = false if state.relisted
 
     state.line = 0
-    state.status = nil
+    state.status = state.unlisted
     show
   end
   on("e", help: "edit") { edit }
@@ -26,7 +27,7 @@ Files = Kudamono.app do
 
   # Where to start: a folder, or the folder of a file with the file selected.
   def visit(path)
-    path = File.expand_path(path)
+    path = File.absolute_path(path)
     return browse(path) if File.directory?(path)
 
     folder = File.dirname(path)
@@ -39,7 +40,11 @@ Files = Kudamono.app do
   def browse(folder, from: nil, at: 0)
     state.folder = File.expand_path(folder).dup.force_encoding(Encoding::UTF_8)
     parent = state.folder == "/" ? [] : ["../"]
-    state.entries = parent + (entries(state.folder, from) || [])
+    names = entries(state.folder, from)
+    # Kept apart from the status, which a move clears.
+    state.unlisted = ("cannot open #{state.folder}" unless names)
+    state.status = state.unlisted if state.unlisted
+    state.entries = parent + (names || [])
     state.selected = state.entries.index(from) || at.clamp(0, [state.entries.size - 1, 0].max)
     state.line = 0
     show
@@ -117,7 +122,7 @@ Files = Kudamono.app do
     if state.entries[state.selected] == name
       state.line = line.clamp(0, [state.lines.size - 1, 0].max)
     else
-      state.status = nil
+      state.status = state.unlisted
     end
     state.relisted = state.selected != at
   end
@@ -213,9 +218,11 @@ Files = Kudamono.app do
         text_row(index)
       end
     end
+    # A message takes the room it needs, and the path the room that the keys leave.
+    said = state.status
     horizontal gap: 2 do
-      label one_row(state.status || path), wrap: :middle, grow: 1
-      label footer, wrap: :ellipsis, dim: true
+      label one_row(said || path), wrap: :middle, grow: (1 unless said)
+      label footer, wrap: :ellipsis, dim: true, align: :right, grow: (1 if said)
     end
   end
 end

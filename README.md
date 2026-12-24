@@ -350,7 +350,8 @@ vertical(name: :readme, scroll: true, grow: 1) { label state.text }
   focus: `on(:page_up, :page_down) { |key| scroll :messages, key }`. A number is one of rows. It also works before `run`,
   and in the event that brings the list into the view.
 - When the focus moves to a widget inside it, that widget is scrolled into sight. So is the cursor of an
-  input as you type. The focused widget also stays in sight when the list around it is sorted or gets rows above.
+  input as you type. The focused widget also stays in sight when the list around it is sorted or gets rows above, and
+  when the terminal gets smaller, unless you have scrolled away from it.
 - It has a place in the order of Tab, like any layout with a name, so the first one in the view starts with the
   focus. To start in an input instead, call `focus` before `run`, or `focus(:message) if focused?(nil)` in the view.
 - It goes with `count:`, but not with `scroll_to:`, which is for lists with a selection.
@@ -536,13 +537,14 @@ A special key with modifiers that nothing takes counts as the one without them: 
 runs `on(:up)` if there is no `on(:shift_up)`. Only `on { |key| }` gets it as it is.
 Most terminals send the same for Enter with and without Shift or Ctrl. In those known to support the
 kitty keyboard protocol, which are kitty, Ghostty, WezTerm, foot, Alacritty, Rio, iTerm2 and Warp,
-Kudamono turns it on, which tells them apart. That doesn't work inside tmux or screen.
+Kudamono turns it on, which tells them apart. There Ctrl also works on keyboard layouts without Latin letters. That doesn't work inside tmux or screen.
 
 An emoji made of several code points, such as `"👍🏽"`, is one key.
 
 `on` also takes ranges, such as `on(:f1..:f12)`, a printable key as a symbol or a number,
 such as `on(:q)` or `on(1..9)`, the space as `:space`, and the others as strings, such as
-`on("enter")` or `on("\n")`. `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs above, but a range
+`on("enter")` or `on("\n")`. `on("ctrl_/")` is `on(:ctrl_underscore)`, as `on("ctrl_]")` is
+`on(:ctrl_right_bracket)`. `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs above, but a range
 such as `on(:ctrl_a..:ctrl_z)` leaves those out. The block always gets the key as listed
 here.
 

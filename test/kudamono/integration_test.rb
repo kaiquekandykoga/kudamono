@@ -633,6 +633,16 @@ class IntegrationTest < Test::Unit::TestCase
     end
   end
 
+  test "the steps example says which step failed, and exits with status 1" do
+    # Every step of the example sleeps, so this makes its first one fail.
+    app = 'def sleep(*) = raise("boom"); $0 = File.expand_path("examples/steps.rb"); load $0'
+    session(RbConfig.ruby, "-w", "-e", app) do |writer|
+      expect(/✗ .*Fetch sources .*boom/)
+      assert_restored(status: 1)
+      assert_not_include @everything, "terminated with exception"
+    end
+  end
+
   test "the files example runs with a mouse and turns it off again" do
     session(RbConfig.ruby, "-w", "examples/files.rb", "examples") do |writer|
       expect(/\e\[\?1000h\e\[\?1006h/)

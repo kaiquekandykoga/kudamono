@@ -1252,3 +1252,340 @@ class ScrollThenTabTest < AppTestCase
     assert_equal costs.first, costs.last
   end
 end
+
+# Tab from a row of a counted list that the list was scrolled away from.
+class ScrollTabFromFarTest < AppTestCase
+  # A button for each row that `every` picks out of `count`, labels for the rest,
+  # above a button; with `count:` if `counted`.
+  def listed(counted, count:, every:, height: 3)
+    app = Kudamono.app do
+      view do
+        row = ->(i) { (i % every).zero? ? button("b#{i}", name: :"b#{i}") { nil } : label("r#{i}") }
+        if counted
+          vertical(name: :l, scroll: true, grow: 1, count: count) { |i| row.(i) }
+        else
+          vertical(name: :l, scroll: true, grow: 1) { count.times { |i| row.(i) } }
+        end
+        button("out", name: :out) { nil }
+      end
+    end
+    start(app, width: 12, height: height)
+  end
+
+  def focused(screen) = screen.app.kudamono.focus
+
+  def both(**options) = [false, true].map { |counted| yield listed(counted, **options) }
+
+  def scrolled(screen, by)
+    screen.app.scroll(:l, by)
+    screen.deliver
+  end
+
+  test "Shift+Tab goes back to the row before the focused one that was scrolled away" do
+    both(count: 15, every: 2) do |screen|
+      scrolled(screen.press(:tab, :tab), 5).press(:shift_tab)
+      assert_equal :b0, focused(screen)
+      assert_include screen.to_s, "b0"
+    end
+  end
+
+  test "Tab goes on to the row after the focused one in a list that was scrolled up" do
+    both(count: 9, every: 2) do |screen|
+      scrolled(screen.press(:tab, :tab, :tab, :tab), -8).press(:tab)
+      assert_equal :b8, focused(screen)
+      assert_include screen.to_s, "b8"
+    end
+  end
+end
+
+# Tab through a counted list of 40 rows with a button here and there.
+class ScrollTabThroughTest < AppTestCase
+  def listed(counted)
+    app = Kudamono.app do
+      view do
+        row = ->(i) { (i % 3).zero? ? button("b#{i}", name: :"b#{i}") { nil } : label("r#{i}") }
+        if counted
+          vertical(name: :l, scroll: true, grow: 1, count: 40) { |i| row.(i) }
+        else
+          vertical(name: :l, scroll: true, grow: 1) { 40.times { |i| row.(i) } }
+        end
+        button("out", name: :out) { nil }
+      end
+    end
+    start(app, width: 12, height: 5)
+  end
+
+  def order(screen, key) = Array.new(20) { screen.press(key).app.kudamono.focus }
+
+  test "Tab and Shift+Tab visit the same widgets as without count" do
+    %i[tab shift_tab].each do |key|
+      assert_equal order(listed(false), key), order(listed(true), key), key.to_s
+    end
+  end
+
+  test "Tabs that come before a draw go as far as with one" do
+    screens = [false, true].map { |counted| listed(counted) }
+    screens.each do |screen|
+      runtime = screen.instance_variable_get(:@runtime)
+      12.times { runtime.press(:tab) }
+      screen.deliver
+    end
+    assert_equal :b33, screens.last.app.kudamono.focus
+    assert_include screens.last.to_s, "b33"
+    assert_equal screens.first.app.kudamono.focus, screens.last.app.kudamono.focus
+  end
+end
+
+# Keys for an input in a counted list that was scrolled out of sight.
+class ScrollTypingFarTest < AppTestCase
+  # Thirty inputs on a screen of three rows, the first one focused and then left behind.
+  def records(counted)
+    app = Kudamono.app do
+      state recs: Array.new(30) { { t: "v" } }
+      view do
+        if counted
+          vertical(name: :l, scroll: true, count: 30, grow: 1) { |i| input :t, in: state.recs[i] }
+        else
+          vertical(name: :l, scroll: true, grow: 1) { state.recs.each { |rec| input :t, in: rec } }
+        end
+      end
+    end
+    screen = start(app, width: 10, height: 3).press(:tab)
+    screen.app.scroll(:l, 10)
+    screen.deliver
+  end
+
+  test "typing and pasting go on into the row, which comes back into sight" do
+    [false, true].each do |counted|
+      screen = records(counted)
+      focus = screen.app.kudamono.focus
+      screen.type("Z").type("Y").paste("X")
+      assert_equal "vZYX", screen.state.recs[0][:t], "counted: #{counted}"
+      assert_equal focus, screen.app.kudamono.focus, "counted: #{counted}"
+      assert_include screen.to_s, "vZYX", "counted: #{counted}"
+    end
+  end
+end
+
+# Keys read together, which all come before the one paint.
+class ScrollKeysBeforeDrawTest < AppTestCase
+  def form(text, **options)
+    app = Kudamono.app do
+      state text: text
+      view do
+        vertical(name: :list, scroll: true, height: 3, **options) do
+          label "h"
+          input :text, multiline: true
+        end
+      end
+    end
+    start(app, width: 10, height: 3)
+  end
+
+  # The screen after keys that no draw comes between.
+  def together(screen, *keys)
+    runtime = screen.instance_variable_get(:@runtime)
+    keys.each { |key| runtime.press(key) }
+    screen.deliver.to_s.split("\n", -1).map(&:strip)
+  end
+
+  def nine = (1..9).to_a.join("\n")
+
+  test "Tab and typing leave the cursor of a tall input in sight" do
+    assert_equal %w[7 8 9b], together(form(nine), :tab, "b")
+  end
+
+  test "a bare Tab still shows a tall input from its start" do
+    assert_equal %w[1 2 3], together(form(nine), :tab)
+  end
+
+  test "Tab and typing show an input that fits whole" do
+    assert_equal %w[1 2 3b], together(form("1\n2\n3"), :tab, "b")
+  end
+end
+
+# The focused widget pushed out of sight, though it keeps its place among the children.
+class ScrollPushedOutTest < AppTestCase
+  def form(width: 10, height: 8, nested: false, &above)
+    app = Kudamono.app do
+      state x: "", top: "1"
+      view do
+        vertical(name: :l, scroll: true, grow: 1) do
+          if nested
+            vertical do
+              label state.top
+              input :x
+              label "z\n" * 8
+            end
+          else
+            above ? instance_exec(&above) : label(state.top)
+            input :x
+            9.times { |i| label "r#{i}" }
+          end
+        end
+      end
+    end
+    start(app, width: width, height: height)
+  end
+
+  def tall = "1\n2\n3\n4\n5"
+
+  test "an input stays in sight when the terminal shrinks" do
+    screen = form { 6.times { |i| label "a#{i}" } }.press(:tab).type("a")
+    screen.resize(10, 4)
+    assert_match(/^a$/, screen.to_s)
+  end
+
+  test "an input stays in sight when what is above it grows" do
+    [false, true].each do |nested|
+      screen = form(height: 4, nested: nested).press(:tab).type("q")
+      screen.state.top = tall
+      assert_include screen.deliver.to_s, "q", "nested: #{nested}"
+    end
+  end
+
+  test "an input stays in sight when what is above it wraps" do
+    screen = form(width: 20, height: 4) { label "word " * 3, wrap: true }.press(:tab).type("q")
+    screen.resize(5, 2)
+    assert_include screen.to_s, "q"
+  end
+
+  test "one that the user scrolled out of sight stays out of it" do
+    screen = form(height: 4).press(:tab).type("q")
+    screen.app.scroll(:l, :end)
+    screen.deliver
+    screen.state.top = tall
+    2.times { assert_not_include screen.deliver.to_s, "q" }
+  end
+
+  test "the cursor of a tall input stays in sight" do
+    screen = start(width: 10, height: 6) do
+      state x: "1\n2\n3\n4\n5\n6\n7\n8"
+      view do
+        vertical(name: :l, scroll: true, grow: 1) do
+          label "h"
+          input :x, multiline: true
+        end
+      end
+    end
+    screen.press(:tab).type("9")
+    screen.resize(10, 3)
+    assert_include screen.to_s, "89"
+  end
+end
+
+# A dialog over a list, which leaves the list as it was once closed.
+class ScrollCoveredTest < AppTestCase
+  # Thirty buttons in a list under a dialog, which F1 opens and closes. F2 asks for
+  # another button, F3 scrolls the list and F4 adds rows above.
+  def listed(counted)
+    app = Kudamono.app do
+      state open: false, above: 0
+      on(:f1) { state.open = !state.open }
+      on(:f2) { focus :b1 }
+      on(:f3) { scroll :l, :end }
+      on(:f4) { state.above += 5 }
+      view do
+        overlay grow: 1 do
+          if counted
+            vertical(name: :l, scroll: true, count: state.above + 30) do |row|
+              name = row - state.above
+              button("b#{name}", name: :"b#{name}") { nil }
+            end
+          else
+            vertical(name: :l, scroll: true) do
+              (-state.above...30).each { |name| button("b#{name}", name: :"b#{name}") { nil } }
+            end
+          end
+          button("ok", name: :ok) { nil } if state.open
+        end
+      end
+    end
+    start(app, width: 12, height: 4)
+  end
+
+  def both = [false, true].each { |counted| yield listed(counted), "counted: #{counted}" }
+
+  test "a list scrolled away from the focused row stays there" do
+    [%i[down down], %i[page_down page_down]].each do |moves|
+      both do |screen, message|
+        # Rebuilt once more, as a counted list may by then have left the row unbuilt.
+        before = screen.press(:tab, *moves).deliver.to_s
+        focus = screen.app.kudamono.focus
+        screen.press(:f1, :f1)
+        assert_equal before, screen.to_s, message
+        assert_equal focus, screen.app.kudamono.focus, message
+      end
+    end
+  end
+
+  test "a row that was in sight comes back into it when the dialog's action pushes it out" do
+    both do |screen, message|
+      screen.press(:tab, :f1, :f4, :f1)
+      assert_include screen.to_s, "b0", message
+    end
+  end
+
+  test "a scroll asked for while covered holds" do
+    both do |screen, message|
+      screen.press(:tab, :f1, :f3, :f1)
+      assert_include screen.to_s, "b29", message
+    end
+  end
+
+  test "another widget asked for during the dialog is shown" do
+    both do |screen, message|
+      screen.press(:tab, :page_down, :f1, :f2, :f1)
+      assert screen.app.focused?(:b1), message
+      assert_match(/b1 /, screen.to_s, message)
+    end
+  end
+
+  test "coming back to the row by Tab shows it" do
+    both do |screen, message|
+      screen.press(:tab, :shift_tab, :down, :down)
+      screen.press(:tab)
+      assert_include screen.to_s, "b0", message
+    end
+  end
+
+  test "the focus asked for during the dialog is shown though it left the list before" do
+    app = Kudamono.app do
+      state open: false
+      on(:f1) { state.open = !state.open }
+      on(:f2) { focus :b0 }
+      on(:f3) { focus :out }
+      view do
+        overlay grow: 1 do
+          vertical do
+            vertical(name: :l, scroll: true, height: 2) { 9.times { |i| button("b#{i}", name: :"b#{i}") { nil } } }
+            button("out", name: :out) { nil }
+          end
+          button("ok", name: :ok) { nil } if state.open
+        end
+      end
+    end
+    screen = start(app, width: 12, height: 3)
+    screen.press(:tab, :f1, :f1, :f3)
+    screen.app.scroll(:l, :end)
+    screen.deliver.press(:f1, :f2, :f1)
+    assert screen.app.focused?(:b0)
+    assert_include screen.to_s, "b0"
+  end
+
+  test "a tall input that was scrolled within stays there" do
+    screen = start(width: 10, height: 3) do
+      state open: false, x: "1\n2\n3\n4\n5\n6"
+      on(:f1) { state.open = !state.open }
+      view do
+        overlay grow: 1 do
+          vertical(name: :l, scroll: true) { input :x, multiline: true }
+          button("ok", name: :ok) { nil } if state.open
+        end
+      end
+    end
+    before = screen.press(:tab, :page_down).to_s
+    screen.press(:f1, :f1)
+    assert_equal before, screen.to_s
+  end
+end

@@ -146,6 +146,17 @@ class ExamplesTest < AppTestCase
     assert_match(/│ok done +│/, screen.to_s)
   end
 
+  test "output takes a tab to the next column that is a multiple of 8" do
+    screen = start(Output, width: 30, height: 10)
+    lines = ["x\ty", "abcdefgh\te", "\u65E5\tf", "\e[31mab\e[0m\a\tg", "\t\th", "caf\xFF\ti"]
+    lines.each { |line| screen.app.add(line) }
+    screen.deliver
+    ["x       y ", "abcdefgh        e ", "\u65E5      f ", "ab      g ", "#{" " * 16}h ", "caf\uFFFD    i "].each do |line|
+      assert_include screen.to_s, "│#{line}"
+    end
+    assert_equal lines.map(&:b), screen.state.lines.map(&:b)
+  end
+
   test "output shows the last lines that fit, also after a resize" do
     screen = start(Output, width: 30, height: 6)
     screen.app.post { state.lines.concat((1..9).map { |n| "line #{n}" }) }
@@ -532,6 +543,7 @@ class ExamplesTest < AppTestCase
       assert_include screen.to_s, "cannot be read"
       screen.press(:enter)
       assert_equal ["../"], screen.state.entries
+      assert_equal "cannot open #{File.join(dir, "doc")}", screen.state.status
     ensure
       File.chmod(0o755, File.join(dir, "doc"))
     end
@@ -720,6 +732,18 @@ class ExamplesTest < AppTestCase
         assert_false screen.running?
       end
     end
+  end
+
+  test "files gives a message the room it needs, and the keys what is left" do
+    screen = started_on("/nosuch/thing")
+    [100, 60, 40].each do |width|
+      screen.resize(width, 12)
+      assert_match(/\Acannot open \/nosuch\/thing {2,}\S.*\z/, rows(screen).last, width)
+      assert_equal width, Kudamono::Width.of(rows(screen).last), width
+    end
+    assert_match(/…\z/, rows(screen).last)
+    screen.resize(20, 12)
+    assert_match(/\Acannot.*…\S*thing\z/, rows(screen).last)
   end
 
   test "files says it cannot run an editor with an unmatched quote, and goes on" do
@@ -1120,6 +1144,72 @@ class ExamplesTest < AppTestCase
       end
     end
   end
+
+  # A folder that can't be listed is made so for the block only, so that it can be deleted.
+  def unreadable(folder, mode: 0)
+    omit "root may read everything" if Process.uid.zero?
+    begin
+      File.chmod(mode, folder)
+      yield
+    ensure
+      File.chmod(0o755, folder)
+    end
+  end
+
+  test "files says it cannot open a folder that it enters and cannot read, until it moves on" do
+    browsing do |screen, dir|
+      folder = File.join(dir, "doc")
+      unreadable(folder) do
+        select(screen, "doc/")
+        screen.press(:enter)
+        assert_equal [folder, ["../"]], [screen.state.folder, screen.state.entries]
+        assert_equal "cannot open #{folder}", screen.state.status
+        assert_include screen.to_s, "cannot open "
+        screen.press(:enter)
+        assert_equal dir, screen.state.folder
+        assert_not_include screen.to_s, "cannot open "
+      end
+    end
+  end
+
+  test "files says it cannot open the folder above when it cannot read it" do
+    browsing do |screen, dir|
+      select(screen, "src/")
+      screen.press(:enter)
+      # It can be passed through, but not listed.
+      unreadable(dir, mode: 0o111) do
+        [:left, :enter].each do |key|
+          screen.app.browse(File.join(dir, "src"))
+          screen.deliver
+          screen.press(:home, key)
+          assert_equal [dir, ["../"]], [screen.state.folder, screen.state.entries], key
+          assert_equal "cannot open #{dir}", screen.state.status, key
+        end
+      end
+    end
+  end
+
+  test "files says that it cannot open a folder it is started on and cannot read" do
+    browsing do |_, dir|
+      folder = File.join(dir, "doc")
+      unreadable(folder) do
+        screen = started_on(folder)
+        assert_equal [folder, ["../"]], [screen.state.folder, screen.state.entries]
+        assert_equal "cannot open #{folder}", screen.state.status
+      end
+    end
+  end
+
+  test "files takes a name that starts with a tilde as it is" do
+    browsing do |_, dir|
+      File.write(File.join(dir, "~x"), "tilde\n")
+      Dir.chdir(dir) do
+        screen = started_on("~x")
+        assert_equal [dir, "~x"], [screen.state.folder, selected_entry(screen)]
+        assert_include started_on("~nosuchuser").to_s, "cannot open "
+      end
+    end
+  end
 end
 
 class NewExamplesTest < AppTestCase
@@ -1399,6 +1489,32 @@ class NewExamplesTest < AppTestCase
       thread = screen.app.work([["Fetch", 1]]) { sleep }
       screen.app.stop
       assert_false thread.alive?
+    end
+  end
+
+  test "steps says which step failed and why, runs no more, and quits" do
+    stepping do |screen|
+      done = []
+      screen.app.work([["Fetch", 1], ["Build", 2], ["Check", 3]]) do |seconds|
+        done << seconds
+        raise "no compiler\nbacktrace" if seconds == 2
+      end.join
+      screen.deliver
+      assert_equal [1, 2], done
+      assert_match(/\A✓ Fetch \d+\.\ds\n✗ Build no compiler\z/, screen.said)
+      assert_false screen.running?
+      assert_false screen.state.working
+      assert_true screen.state.failed
+    end
+  end
+
+  test "steps does not take being stopped for a failure" do
+    stepping do |screen|
+      screen.app.work([["Fetch", 1]]) { sleep }
+      screen.app.stop
+      screen.deliver
+      assert_false screen.state.failed
+      assert_equal "", screen.said
     end
   end
 

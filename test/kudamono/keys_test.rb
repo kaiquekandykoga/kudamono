@@ -571,6 +571,10 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [], feed("\e[1;1:3A\e[3;1:3~\e[97;1:3u\e[13;2:3u\e[1;5:3P")
   end
 
+  test "letters reported with alternate keys are as typed" do
+    assert_equal [:ctrl_a, :alt_A], feed("\e[97::113;5u\e[97:65;4u")
+  end
+
   test "of alternate codes the shifted one counts with shift, and else the first" do
     assert_equal ["!"], feed("\e[49:33;2u")
     assert_equal ["1", "a", "A"], feed("\e[49:33u\e[97:65u\e[97::97;2u")

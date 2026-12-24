@@ -1223,7 +1223,7 @@ class RuntimeTest < AppTestCase
     end.new
     app.run(terminal: terminal, clock: -> { terminal.now })
     assert_equal [:f1], app.state.got
-    assert_include terminal.output.first, "#{Kudamono::Terminal::MODE}\e[=1u"
+    assert_include terminal.output.first, "#{Kudamono::Terminal::MODE}\e[=5u"
   end
 
   LIGHT = "\e]11;rgb:ffff/ffff/ffff\a"

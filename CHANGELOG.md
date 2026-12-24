@@ -70,6 +70,31 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The table example keeps the order of records that are equal in what they are sorted by. Before, they were shuffled.
 - Its total is never "-0.00".
 - The signup example takes "Name and password are required" away once you type. Before, it stayed until the next submit.
+- Ctrl with a letter works on a keyboard layout without Latin letters, such as a Cyrillic one, in the terminals with the
+  kitty keyboard protocol. Before, it was lost there, and Ctrl+C could not quit.
+- `on("ctrl_/")` is the same as `on(:ctrl_underscore)`, and so on for Ctrl with `_`, `\`, `]`, `^`, `@`, `[` and `?`, also
+  with Alt. Before, their blocks never ran.
+- An inline app that is ended in the middle of a paint leaves the terminal wrapping long lines. Before, the shell wrote
+  over the end of its line.
+- Tab and Shift+Tab go on from the focused row of a `vertical` with `count:` and `scroll:` also after it was scrolled out
+  of sight. Before, they could do nothing.
+- Typing into an `input` of such a list that was scrolled out of sight brings it back. Before, the first character
+  arrived, and then the list took the focus.
+- The cursor of a high `input` inside a `vertical` with `scroll:` is in sight also when Tab and the text come at once.
+- The focused widget of a `vertical` with `scroll:` stays in sight when the terminal gets smaller, and when what is above
+  it gets higher. Before, it was pushed out of sight.
+- Such a list stays where it was scrolled to when a dialog over it closes. Before, it jumped to the focused widget.
+- A click or a drag in an `input` that is partly out of sight in such a list leaves the text in place. Before, the list
+  moved under the pointer, and other text was selected.
+- `focus` on a widget that is hidden leaves the focus as it was, or where the same block had put it before. Before, the
+  first widget of the view could get it.
+- `focused?` is right at once when a block asks for a widget and then for one that isn't in the view. Before, it was
+  wrong until the next event.
+- The files example opens a file whose name starts with "~". Before, it crashed.
+- It says when it can't open a folder that you go to.
+- Its messages can be read on a narrow terminal. Before, the keys beside them left no room.
+- The output example lines up columns with tabs.
+- The steps example says which step failed and ends. Before, it went on for ever.
 
 ## [0.5.0]
 
