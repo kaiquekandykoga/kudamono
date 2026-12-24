@@ -16,7 +16,9 @@ class IntegrationTest < Test::Unit::TestCase
 
   # Starts `command` and then reports the terminal mode it left behind.
   def session(*command)
-    script = "stty rows 10 cols 40; #{command.shelljoin}; echo \"status=$?\"; stty -a"
+    # Ctrl+C reaches this shell too, and dash would die of it before the report. A handler,
+    # as programs would inherit an ignored signal.
+    script = "trap : INT; stty rows 10 cols 40; #{command.shelljoin}; echo \"status=$?\"; stty -a"
     PTY.spawn("sh", "-c", script, chdir: ROOT) do |reader, writer, pid|
       @reader = reader
       @seen = +""
@@ -585,7 +587,8 @@ class IntegrationTest < Test::Unit::TestCase
   RUBY
 
   test "ctrl+c in a program run by suspend is for that program, not the app" do
-    session("sh", "-c", ruby(INTERRUPTIBLE)) do |writer|
+    # Without a shell of its own around it, which Ctrl+C would reach as well.
+    session(RbConfig.ruby, "-w", "-Ilib", "-rkudamono", "-e", INTERRUPTIBLE) do |writer|
       expect(/seen=\./)
       writer.write("v")
       expect(/ready\./)
