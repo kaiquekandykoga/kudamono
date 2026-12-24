@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 
-# A file browser with two panes: `ruby examples/files.rb [folder]`.
+# A file browser with two panes: `ruby examples/files.rb [folder or file]`.
 require_relative "../lib/kudamono"
 require "shellwords"
 
@@ -24,18 +24,32 @@ Files = Kudamono.app do
   end
   on("q", :esc, help: "quit") { quit }
 
+  # Where to start: a folder, or the folder of a file with the file selected.
+  def visit(path)
+    path = File.expand_path(path)
+    return browse(path) if File.directory?(path)
+
+    folder = File.dirname(path)
+    folder = File.dirname(folder) until File.directory?(folder)
+    found = File.exist?(path)
+    browse(folder, from: (File.basename(path).dup.force_encoding(Encoding::UTF_8) if found))
+    state.status = "cannot open #{path}" unless found
+  end
+
   def browse(folder, from: nil, at: 0)
     state.folder = File.expand_path(folder).dup.force_encoding(Encoding::UTF_8)
     parent = state.folder == "/" ? [] : ["../"]
-    state.entries = parent + (entries(state.folder) || [])
+    state.entries = parent + (entries(state.folder, from) || [])
     state.selected = state.entries.index(from) || at.clamp(0, [state.entries.size - 1, 0].max)
     state.line = 0
     show
   end
 
-  # The folders and then the files in a folder; nil if it can't be read.
-  def entries(folder)
-    names = Dir.children(folder, encoding: Encoding::UTF_8).reject { |name| name.start_with?(".") }
+  # The folders and then the files in a folder; nil if it can't be read. Of the hidden
+  # names only `keep` is listed, the entry that is to be selected.
+  def entries(folder, keep = nil)
+    names = Dir.children(folder, encoding: Encoding::UTF_8)
+    names.reject! { |name| name.start_with?(".") && keep != name && keep != "#{name}/" }
     folders, files = names.partition { |name| File.directory?(File.join(folder, name)) }
     folders.sort.map { |name| "#{name}/" } + files.sort
   rescue SystemCallError
@@ -141,6 +155,12 @@ Files = Kudamono.app do
     seen.include?("\n") ? seen.tr("\n", " ") : text
   end
 
+  # A line with each tab taken to the next multiple of 4 columns.
+  def expand_tabs(line)
+    *cells, last = line.scrub.split("\t", -1).map { |cell| one_row(cell) }
+    cells.map { |cell| cell + " " * (4 - (Kudamono::Width.of(Kudamono::Width.clean(cell)) % 4)) }.join + last.to_s
+  end
+
   def name_label(name, **look)
     folder = name.end_with?("/")
     label " #{one_row(name)}", wrap: :middle, fg: (:blue if folder), bold: folder, **look
@@ -155,7 +175,7 @@ Files = Kudamono.app do
     else
       horizontal gap: 1 do
         label index + 1, width: state.lines.size.to_s.size + 1, align: :right, dim: true
-        label one_row(line).gsub("\t", "    "), wrap: :ellipsis, grow: 1, **look
+        label expand_tabs(line), wrap: :ellipsis, grow: 1, **look
       end
     end
   end
@@ -202,6 +222,6 @@ end
 
 if $PROGRAM_NAME == __FILE__
   app = Files.new
-  app.browse(ARGV.fetch(0, "."))
+  app.visit(ARGV.fetch(0, "."))
   app.run(mouse: true)
 end

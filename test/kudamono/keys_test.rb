@@ -508,7 +508,13 @@ class KeysTest < Test::Unit::TestCase
       95 => :ctrl_underscore, 47 => :ctrl_underscore, 64 => :ctrl_space }.each do |code, key|
       assert_equal [key, key], both(code, 5), code.to_s
     end
-    [48, 57, 59, 63, 96, 123, 233].each { |code| assert_equal [], both(code, 5), code.to_s }
+    [48, 57, 59, 96, 123, 233].each { |code| assert_equal [], both(code, 5), code.to_s }
+  end
+
+  test "control with a question mark is backspace, as its control byte is, in every form by number" do
+    assert_equal %i[backspace backspace], both(63, 5)
+    assert_equal %i[backspace backspace], both(63, 6)
+    assert_equal %i[alt_backspace alt_backspace], both(63, 7)
   end
 
   test "control with space is ctrl space, and shift with space is a space" do

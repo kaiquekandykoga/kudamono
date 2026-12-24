@@ -51,6 +51,8 @@ module Kudamono
       @context.help = Help.usable([], @helps)
       @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
+      # The name of the counted list around the focus, the innermost that has one.
+      @list = nil
       # Where the mouse was last reported, while it reports every move.
       @pointer = nil
       @clock = clock
@@ -398,6 +400,7 @@ module Kudamono
       # with a focus that turned out not to be usable.
       @context.forget_unused
       @focusables.find { |widget| widget.key == focus }&.focused = true
+      @list = path_to_focus(focus).reverse_each.find { |widget| widget.counted? && widget.key }&.key
     end
 
     # What the view asks about itself that is only known once it is drawn: which keys
@@ -450,8 +453,10 @@ module Kudamono
       end
     end
 
+    def focusable(key) = @focusables.find { |widget| widget.key == key }
+
     def path_to_focus(focus)
-      focused = @focusables.find { |widget| widget.key == focus }
+      focused = focusable(focus)
       focused ? @root.path_to(focused) : []
     end
 
@@ -472,7 +477,7 @@ module Kudamono
       reachable = @focusables.map(&:key)
       lift_blur(present, reachable)
       remember_covered(present, reachable)
-      focus = kept_or_recalled(reachable) unless @context.blurred
+      focus = kept_or_recalled(present, reachable) unless @context.blurred
       @context.covered.reject! { |entry| keys_of(entry).intersect?(reachable) }
       focus
     end
@@ -510,20 +515,22 @@ module Kudamono
 
     def keys_of(entry) = entry.is_a?(Context::Blur) ? entry.keys : [entry]
 
-    def kept_or_recalled(reachable)
+    def kept_or_recalled(present, reachable)
       current = @context.focus
-      reachable.include?(current) ? current : recall(reachable)
+      return current if reachable.include?(current)
+
+      # A row of a counted list that is no longer built leaves the focus to the list.
+      recall(reachable, (@list unless present.include?(current)))
     end
 
-    def recall(reachable)
+    def recall(reachable, list)
       entry = @context.covered.reverse_each.find { |covered| keys_of(covered).intersect?(reachable) }
       case entry
       when Context::Blur
         @context.blurred = true
         nil
       when nil
-        previous = @context.previous_focus
-        reachable.include?(previous) ? previous : reachable.first
+        [@context.previous_focus, list].find { |key| key && reachable.include?(key) } || reachable.first
       else entry
       end
     end
@@ -649,7 +656,46 @@ module Kudamono
     def cycle_focus(step)
       keys = @focusables.map(&:key).uniq
       current = keys.index(@context.focus) || (step.positive? ? -1 : 0)
-      @context.focus_on(keys[(current + step) % keys.size])
+      @context.focus_on(entered(keys[(current + step) % keys.size], step))
+    end
+
+    # Tab into a counted list goes to its first or last row, which may have yet to be
+    # built. The rows built may also be those of before a scroll, so the view is built
+    # again first, to go by those that the next build has.
+    def entered(key, step)
+      # Told by name, as each build makes the lists anew.
+      seen = lists_around(@context.focus).map(&:key)
+      # A list at a time, from the outermost one in; bounded, as names may be shared.
+      MAX_BUILDS.times do
+        list = lists_around(key).find { |around| around.counted? && !seen.include?(around.key) }
+        break unless list
+
+        seen << list.key
+        build if list.outdated?(@screen.height)
+        show_end(list.key, step)
+        key = outermost_row(list.key, step)
+      end
+      key
+    end
+
+    # Moves the list of that name to the end it is entered from, if rows are left to
+    # build there, and builds the view with it moved.
+    def show_end(name, step)
+      return unless focusable(name)&.unbuilt?(step)
+
+      @context.scroll(name, step.positive? ? :home : :end)
+      build
+    end
+
+    # The scrolling lists that the widget with that key is strictly inside.
+    def lists_around(key) = path_to_focus(key)[0...-1].to_a.grep(Widgets::ScrollingVertical)
+
+    # The first or last that can have focus inside the list of that name, for a
+    # `step` of 1 or -1, or else the list itself.
+    def outermost_row(name, step)
+      list, *inside = focusable(name)&.focusables
+      row = step.positive? ? inside.first : inside.last
+      row ? row.key : list&.key || name
     end
   end
 end

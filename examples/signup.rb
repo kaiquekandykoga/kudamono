@@ -6,6 +6,7 @@ Signup = Kudamono.app do
   title "Sign up"
   state name: "", password: "", message: ""
 
+  on(change: %i[name password]) { state.message = "" }
   on(:esc) { quit }
 
   def submit

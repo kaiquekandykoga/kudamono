@@ -19,7 +19,6 @@ module Kudamono
 
       def handle(key)
         take_over_changes
-        @memory.delete(:first)
         return move_by_rows(ROWS[key], selecting: key.start_with?("shift_")) if ROWS.key?(key)
 
         handled = case key
@@ -97,7 +96,14 @@ module Kudamono
       # Laying out takes long for a long text, so it is done once for each width.
       def rows(width) = @rows[width] ||= InputRows.new(glyphs, width)
 
-      def content_width(max) = [[longest_line, Width.of(@placeholder)].max + 1, max].min
+      def content_width(max) = [[longest_line, placeholder_width].max + 1, max].min
+
+      # As `placeholder_lines` shows it: only one of several rows keeps the line breaks.
+      def placeholder_width
+        return Width.of(@placeholder.tr("\n", " ")) if bound_height(height || 1) <= 1
+
+        @placeholder.each_line(chomp: true).map { |line| Width.of(line) }.max || 0
+      end
 
       def longest_line
         line = 0
@@ -146,7 +152,8 @@ module Kudamono
         return 0 unless focused
 
         row = layout.row_of(cursor)
-        held([row - height + 1, 0].max, row)
+        last = [layout.count - height, 0].max
+        held([row - height + 1, 0].max, [row, last].min)
       end
 
       def shown_first = first_row(rows(@drawn.width), @drawn.height)

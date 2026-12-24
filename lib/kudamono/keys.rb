@@ -49,7 +49,7 @@ module Kudamono
     # The control bytes that terminals send for Ctrl with these, as in kitty's table.
     LEGACY_CONTROL = {
       "2" => 0x00, "3" => 0x1B, "4" => 0x1C, "5" => 0x1D, "6" => 0x1E, "7" => 0x1F, "8" => 0x7F,
-      "~" => 0x1E, "/" => 0x1F
+      "~" => 0x1E, "/" => 0x1F, "?" => 0x7F
     }.transform_keys(&:ord).freeze
     # ESC [ 27 ; modifiers ; code ~
     OTHER_KEY = /\A27;(\d+);(\d+)\z/

@@ -1048,6 +1048,64 @@ class InputSelectionDrawingTest < WidgetTestCase
   end
 end
 
+# The view of a scrolled input that was clicked.
+class InputClickScrollTest < AppTestCase
+  # Shows "efghij" and a click on "g", with the cursor on it.
+  def clicked
+    ui = start(width: 6, height: 1) { state text: "abcdefghij"; view { input :text } }
+    ui.press(:left).click("g")
+  end
+
+  test "a key that the input does not use leaves the clicked view" do
+    assert_equal "efghij", clicked.press(:f1).to_s
+  end
+
+  test "typing and moving inside the clicked view leave it" do
+    ui = clicked
+    assert_equal "efXghi", ui.type("X").to_s
+    assert_equal "efXghi", ui.press(:left, :left).to_s
+    assert_equal "efXghi", ui.press(:right, :right, :right).to_s
+  end
+
+  test "the clicked view moves to show a cursor that leaves it" do
+    ui = clicked
+    assert_equal "abcdef", ui.press(:home).to_s
+    assert_equal "fghij", ui.press(:end).to_s
+    ui = clicked
+    ui.press(:left, :left, :left)
+    assert ui.style_at("d").reverse
+  end
+
+  test "a clicked view does not stay past the end of a shortened text" do
+    ui = clicked.press(:ctrl_u)
+    assert_equal "ghij", ui.to_s
+    ui = clicked
+    ui.state.text = "xy"
+    assert_equal "xy", ui.press(:f1).to_s
+  end
+
+  test "a clicked view does not leave room after a text deleted to its end" do
+    ui = clicked.press(:delete, :delete, :delete, :delete)
+    assert_equal "bcdef", ui.to_s
+  end
+
+  test "a click near the end of wide or masked text does not move the view" do
+    [{}, { mask: true }].each do |options|
+      ui = start(width: 6, height: 1) { state text: "abcdefg世"; view { input :text, **options } }
+      ui.press(:left)
+      shown = ui.to_s
+      assert_equal shown, ui.click(1, 0).press(:f1).to_s, options.inspect
+    end
+  end
+
+  test "a clicked view keeps the cursor in sight when the width changes" do
+    ui = start(width: 6, height: 1) { state text: "abcdefghij"; view { input :text } }
+    ui.press(:left).click("i").resize(3, 1)
+    assert_equal "ghi", ui.to_s
+    assert ui.style_at("i").reverse
+  end
+end
+
 # The mouse, from a press to the drag after it, through a whole app.
 class InputDragTest < AppTestCase
   test "hovered? knows an input by its name:" do

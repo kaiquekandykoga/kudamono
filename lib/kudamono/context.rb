@@ -61,12 +61,15 @@ module Kudamono
 
       text = lower_control(composed(name.to_s))
       return text if cluster?(text)
-      return NAMES.fetch(text.to_sym, text.to_sym) if text.length > 1
+      return NAMES.fetch(text.to_sym) { spelled_space(text) } if text.length > 1
       return text unless text.match?(/\A[\x00-\x1F\x7F]\z/)
 
       parser = Keys.new
       (parser.feed(text) + parser.flush).first
     end
+
+    # The parser names the space bar with a modifier, which `on` may write as typed.
+    def self.spelled_space(name) = name.sub(/_ \z/, "_space").to_sym
 
     # Control takes no notice of the case of a letter.
     def self.lower_control(name) = name.sub(/\A((?:alt_)?ctrl_)([A-Z])\z/) { "#{$1}#{$2.downcase}" }
@@ -123,7 +126,7 @@ module Kudamono
       utf8 = Width.utf8(text)
       utf8.grapheme_clusters.size < utf8.length ? utf8.unicode_normalize(:nfc) : utf8
     end
-    private_class_method :composed, :lower_control, :cluster?, :each_in_range, :numbered, :numbered_name,
+    private_class_method :composed, :spelled_space, :lower_control, :cluster?, :each_in_range, :numbered, :numbered_name,
                          :refuse_endless
 
     # Stands in `covered` for a layer that covered `keys` while nothing had focus.

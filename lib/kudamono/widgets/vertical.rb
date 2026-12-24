@@ -16,6 +16,8 @@ module Kudamono
         @scroll_to = scroll_to && child_index(scroll_to)
         # The index, among all of a counted list, of the first child that was built.
         @first = 0
+        # How many children a counted list has; nil for any other.
+        @count = nil
       end
 
       # Which of `count` children can be in sight on a screen of `rows` rows, each
@@ -26,11 +28,14 @@ module Kudamono
         built = [target - rows + 1, 0].max...[target + rows, count].min
         @scroll_to &&= target - built.begin
         @partial = built.size < count
+        @count = count
         @first = built.begin
         built
       end
 
       def remembers_position? = !!(key && @scroll_to)
+
+      def counted? = !@count.nil?
 
       def index_of(child) = @first + super
 

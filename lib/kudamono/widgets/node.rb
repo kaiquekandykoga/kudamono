@@ -107,6 +107,9 @@ module Kudamono
       # The keys it has a `help:` for, as a table of `Help`.
       def descriptions = {}
 
+      # Whether it is a list that builds only some of its children.
+      def counted? = false
+
       # Whether something in here takes the focus away from `child`.
       def covers?(_child) = false
 
@@ -170,7 +173,8 @@ module Kudamono
       end
 
       # A scrolled widget can be far higher than the screen, and only that needs painting.
-      def visible_rows(canvas, top, bottom) = [top, 0].max...[bottom, canvas.height].min
+      # A canvas that isn't drawing needs none, which spares the work on them.
+      def visible_rows(canvas, top, bottom) = [top, 0].max...(canvas.drawing? ? [bottom, canvas.height].min : 0)
     end
   end
 end

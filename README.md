@@ -350,7 +350,7 @@ vertical(name: :readme, scroll: true, grow: 1) { label state.text }
   focus: `on(:page_up, :page_down) { |key| scroll :messages, key }`. A number is one of rows. It also works before `run`,
   and in the event that brings the list into the view.
 - When the focus moves to a widget inside it, that widget is scrolled into sight. So is the cursor of an
-  input as you type.
+  input as you type. The focused widget also stays in sight when the list around it is sorted or gets rows above.
 - It has a place in the order of Tab, like any layout with a name, so the first one in the view starts with the
   focus. To start in an input instead, call `focus` before `run`, or `focus(:message) if focused?(nil)` in the view.
 - It goes with `count:`, but not with `scroll_to:`, which is for lists with a selection.

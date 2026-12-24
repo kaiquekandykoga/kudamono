@@ -904,3 +904,351 @@ class ScrollCursorTest < AppTestCase
     assert_equal %w[b c d], seen(screen)
   end
 end
+
+class ScrollAsideTest < AppTestCase
+  test "drawing a child aside to find the focus runs none of its draw blocks" do
+    runs = 0
+    screen = start(height: 3) do
+      state text: ""
+      view do
+        vertical(name: :list, scroll: true, grow: 1) do
+          vertical do
+            input :text
+            draw(height: 1) { runs += 1 }
+          end
+        end
+      end
+    end
+    screen.press(:tab)
+    runs = 0
+    screen.type("x")
+    assert_equal 1, runs
+  end
+end
+
+# The focused widget changing its place in a list, not the focus changing.
+class ScrollDisplacedTest < AppTestCase
+  # A list of three rows with a button per item, in rows of two widgets if `nested`.
+  def items(names = (0..9).to_a, nested: false, **options)
+    app = Kudamono.app do
+      state items: names
+      view do
+        vertical(name: :list, scroll: true, height: 3, **options) do
+          state.items.each do |i|
+            next button("b#{i}", name: :"b#{i}") { nil } unless nested
+
+            horizontal do
+              button("x", name: :"x#{i}") { nil }
+              button("b#{i}", name: :"b#{i}") { nil }
+            end
+          end
+        end
+      end
+    end
+    start(app, height: 3)
+  end
+
+  def seen(screen) = screen.to_s.scan(/b(\d+)/).flatten.map(&:to_i)
+
+  def change(screen, items)
+    screen.state.items = items
+    seen(screen.deliver)
+  end
+
+  def focus(screen, name)
+    screen.app.focus(name)
+    screen.deliver
+  end
+
+  test "rows inserted above the focused one leave it in sight" do
+    screen = focus(items, :b1)
+    assert_include change(screen, [20, 21, 22, 23, 24, *0..9]), 1
+  end
+
+  test "sorting the items keeps the focused one in sight, going down and up" do
+    screen = focus(items, :b1)
+    assert_include change(screen, (0..9).to_a.reverse), 1
+    assert_include change(screen, (0..9).to_a), 1
+  end
+
+  test "a focused widget in a row is followed too" do
+    screen = focus(items(nested: true), :b1)
+    assert_include change(screen, (0..9).to_a.reverse), 1
+  end
+
+  test "one that the user scrolled out of sight stays out of it" do
+    screen = focus(items, :b1)
+    screen.press(:end)
+    assert_equal [7, 8, 9], seen(screen)
+    assert_equal [6, 7, 8], change(screen, [20, *0..9])
+  end
+
+  test "an unchanged place moves nothing" do
+    screen = focus(items, :b1)
+    screen.press(:down)
+    before = seen(screen)
+    assert_equal before, change(screen, [*0..9, 10])
+  end
+
+  test "a list that follows its end goes on doing so" do
+    screen = items(scroll: :end)
+    focus(screen, :b8)
+    assert_equal [8, 9, 10], change(screen, [20, *0..10])
+  end
+
+  test "rows inserted above in a counted list leave the focused one in sight" do
+    app = Kudamono.app do
+      state items: (0..9).to_a
+      view do
+        vertical(name: :list, count: state.items.size, scroll: true, height: 3) do |row|
+          button("b#{state.items[row]}", name: :"b#{state.items[row]}") { nil }
+        end
+      end
+    end
+    screen = focus(start(app, height: 3), :b1)
+    assert_include change(screen, [20, 21, 22, 23, *0..9]), 1
+  end
+
+  test "moves asked for along with the change are what counts" do
+    screen = focus(items, :b1)
+    screen.app.scroll(:list, :end)
+    assert_equal [7, 8, 9], change(screen, [20, *0..9])
+  end
+end
+
+# A counted list whose focused row leaves what is built of it.
+class ScrollFocusedRowTest < AppTestCase
+  def listed(name: :l, **options)
+    app = Kudamono.app do
+      state shown: true, at: 0
+      view do
+        vertical do
+          button("top", name: :top) { nil }
+          next unless state.shown
+
+          list = options.key?(:scroll) ? options : { scroll_to: state.at }
+          vertical(name: name, height: 5, count: 50, **list) { |i| button("b#{i}") { nil } }
+        end
+      end
+    end
+    start(app, height: 8)
+  end
+
+  def seen(screen) = screen.to_s.scan(/b(\d+)/).flatten.map(&:to_i)
+
+  def on_a_row(**options) = listed(**options).press(:tab, :tab)
+
+  test "the list takes the focus, and keys scroll it back" do
+    screen = on_a_row(scroll: true).press(:end)
+    assert screen.app.focused?(:l)
+    screen.press(:home)
+    assert_equal [0, 1, 2, 3, 4], seen(screen)
+  end
+
+  test "a list with scroll_to takes the focus of a row it no longer builds" do
+    screen = on_a_row
+    screen.state.at = 40
+    assert screen.deliver.app.focused?(:l)
+  end
+
+  test "a list that leaves the view gives the focus to the first one" do
+    screen = on_a_row(scroll: true)
+    screen.state.shown = false
+    assert screen.deliver.app.focused?(:top)
+  end
+
+  test "a list without a name can't take the focus" do
+    screen = on_a_row(name: nil)
+    screen.state.at = 40
+    assert screen.deliver.app.focused?(:top)
+  end
+end
+
+# Tab and Shift+Tab into a counted list, which builds only some of its rows.
+class ScrollTabTest < AppTestCase
+  # A list of 50 buttons, or what `rows` says, between two others unless `alone`.
+  def listed(count: 50, alone: false, rows: nil, **options)
+    rows ||= ->(i) { button("b#{i}", name: :"b#{i}") { nil } }
+    app = Kudamono.app do
+      state at: 0
+      view do
+        vertical do
+          button("before", name: :before) { nil } unless alone
+          list = options.empty? ? { scroll: true } : options
+          vertical(name: :l, count: count, height: 5, **list) { |i| instance_exec(i, &rows) }
+          button("after", name: :after) { nil } unless alone
+        end
+      end
+    end
+    start(app, height: 8)
+  end
+
+  def focus(screen, name)
+    screen.app.focus(name)
+    screen.deliver
+  end
+
+  def seen(screen) = screen.to_s.scan(/b(\d+)/).flatten.map(&:to_i)
+
+  def assert_on(screen, name) = assert(screen.app.focused?(name), "the focus isn't on #{name}")
+
+  test "Shift+Tab from after it goes to its last row" do
+    screen = focus(listed, :after).press(:shift_tab)
+    assert_on screen, :b49
+    assert_equal [45, 46, 47, 48, 49], seen(screen)
+  end
+
+  test "Tab from the list scrolled to its end goes to its first row" do
+    screen = focus(listed, :l).press(:end, :tab)
+    assert_on screen, :b0
+    assert_equal [0, 1, 2, 3, 4], seen(screen)
+  end
+
+  test "a list that follows its end is entered from its start too" do
+    screen = focus(listed(scroll: :end), :before).press(:tab, :tab)
+    assert_on screen, :b0
+  end
+
+  test "Tab wraps around into the list and out of it" do
+    screen = focus(listed(alone: true), :l).press(:shift_tab)
+    assert_on screen, :b49
+    screen.press(:tab)
+    assert_on screen, :l
+    screen.press(:tab)
+    assert_on screen, :b0
+  end
+
+  test "Tab goes from row to row within it" do
+    screen = focus(listed, :l).press(*[:tab] * 12)
+    assert_on screen, :b11
+    assert_on screen.press(:shift_tab), :b10
+  end
+
+  test "a list with all its rows built is as before" do
+    screen = focus(listed(count: 3), :after).press(:shift_tab)
+    assert_on screen, :b2
+    assert_on focus(screen, :l).press(:tab), :b0
+  end
+
+  test "a list without rows is only itself" do
+    screen = focus(listed(count: 0), :after).press(:shift_tab)
+    assert_on screen, :l
+    assert_on screen.press(:tab), :after
+  end
+
+  test "a list without focusable rows at the end takes the focus itself" do
+    rows = ->(i) { i == 8 ? button("b8", name: :b8) { nil } : label("row #{i}") }
+    screen = focus(listed(rows: rows), :after).press(:shift_tab)
+    assert_on screen, :l
+    assert_include screen.to_s, "row 49"
+  end
+
+  test "a list in a counted list is entered at its end too" do
+    app = Kudamono.app do
+      view do
+        vertical do
+          vertical(name: :outer, count: 30, scroll: true, height: 5) do |i|
+            vertical(name: :"in#{i}", count: 30, scroll: true, height: 2) do |j|
+              button("#{i}.#{j}", name: :"b#{i}_#{j}") { nil }
+            end
+          end
+          button("after", name: :after) { nil }
+        end
+      end
+    end
+    assert_on focus(start(app, height: 8), :after).press(:shift_tab), :b29_29
+  end
+
+  test "a list under a dialog is left alone" do
+    app = Kudamono.app do
+      view do
+        overlay do
+          vertical(name: :l, count: 50, scroll: true) { |i| button("b#{i}", name: :"b#{i}") { nil } }
+          horizontal(width: 10, height: 1) do
+            button("no", name: :no) { nil }
+            button("ok", name: :ok) { nil }
+          end
+        end
+      end
+    end
+    screen = start(app, height: 5)
+    assert_on screen, :no
+    assert_on screen.press(:shift_tab), :ok
+  end
+
+  test "a list that only follows scroll_to is left where it is" do
+    screen = focus(listed(scroll_to: 0), :after).press(:shift_tab)
+    assert_on screen, :b7
+  end
+end
+
+# Tab into a counted list right after a scroll, when the rows built are still those
+# of where it was.
+class ScrollThenTabTest < AppTestCase
+  # A list of buttons between two others, with `count:` if `counted`.
+  def listed(counted, count: 50, height: 4, builds: nil)
+    app = Kudamono.app do
+      view do
+        builds&.push(true)
+        vertical do
+          button("before", name: :before) { nil }
+          if counted
+            vertical(name: :l, scroll: true, height: height, count: count) { |i| button("b#{i}", name: :"b#{i}") { nil } }
+          else
+            vertical(name: :l, scroll: true, height: height) { count.times { |i| button("b#{i}", name: :"b#{i}") { nil } } }
+          end
+          button("after", name: :after) { nil }
+        end
+      end
+    end
+    start(app, width: 12, height: height + 2)
+  end
+
+  def scrolled(screen, from, *moves)
+    screen.app.focus(from)
+    screen.deliver
+    moves.each do |by|
+      screen.app.scroll(:l, by)
+      screen.deliver
+    end
+    screen
+  end
+
+  def focused(screen, count)
+    [:before, :l, :after, *Array.new(count) { |i| :"b#{i}" }].find { |name| screen.app.focused?(name) }
+  end
+
+  test "Tab from the list goes to its first row after it was scrolled down" do
+    screen = scrolled(listed(true, count: 18), :l, 8).press(:tab)
+    assert_equal :b0, focused(screen, 18)
+    assert_include screen.to_s, "b0"
+  end
+
+  test "Shift+Tab from after it goes to its last row after it was scrolled up" do
+    screen = scrolled(listed(true), :after, :end, -20).press(:shift_tab)
+    assert_equal :b49, focused(screen, 50)
+    assert_include screen.to_s, "b49"
+  end
+
+  test "Tab and Shift+Tab after a scroll go as without count" do
+    moves = [[1], [5], [8], [:page_down], [:end], [:end, -3], [:end, -20], [:end, :page_up]]
+    [3, 4, 6].product([8, 18, 50], moves, %i[before l after], %i[tab shift_tab]) do |height, count, by, from, key|
+      seen = [false, true].map do |counted|
+        screen = scrolled(listed(counted, count: count, height: height), from, *by).press(key)
+        [focused(screen, count), screen.to_s]
+      end
+      assert_equal seen.first, seen.last, "height #{height}, #{count} rows, scrolled #{by}, #{key} from #{from}"
+    end
+  end
+
+  test "entering a list that builds all its rows costs no more builds than without count" do
+    costs = [false, true].map do |counted|
+      builds = []
+      screen = scrolled(listed(counted, count: 6, builds: builds), :l)
+      builds.clear
+      screen.press(:tab)
+      builds.size
+    end
+    assert_equal costs.first, costs.last
+  end
+end

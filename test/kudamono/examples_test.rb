@@ -254,7 +254,6 @@ class ExamplesTest < AppTestCase
     assert_include screen.to_s, "running · q to quit"
   end
 
-
   test "output keeps only the newest thousand lines" do
     screen = start(Output, width: 30, height: 6)
     screen.app.post { 1.upto(1002) { |n| add "line #{n}" } }
@@ -864,7 +863,7 @@ class ExamplesTest < AppTestCase
       screen.app.browse(dir)
       screen.deliver
       select(screen, "odd.txt")
-      assert_match(/1 a b c d e    z +│\n.*2 second +│/, screen.to_s)
+      assert_match(/1 a b c d e   z +│\n.*2 second +│/, screen.to_s)
       screen.press(:enter)
       assert screen.style_at("a b c d e").reverse
     end
@@ -984,6 +983,142 @@ class ExamplesTest < AppTestCase
     below = rows(screen).drop(3).reject(&:empty?)
     assert_equal 1, below.size
     assert_match(/\A\[ - \] \[ \+ \] q to/, below.first)
+  end
+
+  test "output shows only what follows the last carriage return, as a terminal does" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.post { add "10%\r20%\r100%" }
+    screen.app.post { add "text\r\r" }
+    screen.deliver
+    assert_equal ["100%", "text"], screen.state.lines
+    assert_match(/│100% +│\n│text +│/, screen.to_s)
+  end
+
+  test "output shows a line before its newline arrives" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.follow(RbConfig.ruby, "-e", "$stdout.sync = true; print 'Continue? '; sleep 30")
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+    sleep 0.01 until screen.deliver.to_s.include?("Continue?") || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    assert_include screen.to_s, "Continue?"
+    assert_include screen.to_s, "running"
+  ensure
+    screen&.app&.stop
+  end
+
+  # What a command writes, one read at a time.
+  def reading(screen, *reads)
+    reads.each { |bytes| screen.app.post { receive bytes.b } }
+    screen.deliver
+    screen.state.lines
+  end
+
+  test "output replaces the unfinished line as more of it arrives" do
+    screen = start(Output, width: 30, height: 6)
+    assert_equal ["10%"], reading(screen, "10%\r")
+    assert_equal ["20%"], reading(screen, "20%\r")
+    assert_equal ["done", "next"], reading(screen, "done\r\nne", "xt")
+    assert_equal ["done", "next", "last"], reading(screen, "\nlast\n")
+  end
+
+  test "output keeps a character cut between two reads for the next one" do
+    screen = start(Output, width: 30, height: 6)
+    assert_equal ["caf"], reading(screen, "caf\xC3")
+    assert_equal ["café"], reading(screen, "\xA9")
+    assert_equal ["café 🍎"], reading(screen, " \xF0\x9F", "\x8D\x8E\n")
+    assert_equal ["café 🍎"], reading(screen, "\xE2")
+    assert_equal ["café 🍎", "€"], reading(screen, "\x82\xAC")
+  end
+
+  test "output breaks an endless line without a newline, and keeps only what is still shown of a progress" do
+    screen = start(Output, width: 30, height: 6)
+    lines = reading(screen, *["x" * 16_384] * 9)
+    assert_equal [65_536, 65_536, 16_384], lines.map(&:size)
+    lines = reading(screen, "\n", *["#{"y" * 16_000}\r"] * 9)
+    assert_equal ["y" * 16_000], lines.drop(3)
+  end
+
+  test "output does not cut a character where it breaks an endless line" do
+    screen = start(Output, width: 30, height: 6)
+    lines = reading(screen, "x#{"é" * 40_000}", "é\n")
+    assert_equal "x#{"é" * 40_001}", lines.join
+    assert(lines.all?(&:valid_encoding?))
+  end
+
+  test "output keeps a thousand lines in all, the unfinished one among them" do
+    screen = start(Output, width: 30, height: 6)
+    lines = reading(screen, (1..1002).map { |n| "line #{n}\n" }.join, "unfinished")
+    assert_equal [1000, "line 4", "unfinished"], [lines.size, lines.first, lines.last]
+    lines = reading(screen, " and finished\n")
+    assert_equal [1000, "line 4", "unfinished and finished"], [lines.size, lines.first, lines.last]
+  end
+
+  test "output keeps an unfinished line when the command ends, whatever bytes end it" do
+    screen = start(Output, width: 40, height: 6)
+    screen.app.follow(RbConfig.ruby, "-e", "$stdout.write(%(one\\ncaf\\xE9))")
+    deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 10
+    sleep 0.01 until screen.deliver.state.note != "running" || Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+    assert_equal "exited with 0", screen.state.note
+    assert_equal ["one", "caf\uFFFD"], screen.state.lines.map(&:scrub)
+  end
+
+  # Starts the file browser on a path as `ruby examples/files.rb path` does, before it runs.
+  def started_on(path)
+    command = Object.new
+    command.define_singleton_method(:new) { Files.new.tap { |app| app.visit(path) } }
+    Kudamono::Testing.start(command, width: 80, height: 12).deliver
+  end
+
+  test "files opens the folder of a file it is started on, with the file selected" do
+    browsing do |_, dir|
+      screen = started_on(File.join(dir, "b.txt"))
+      assert_equal dir, screen.state.folder
+      assert_equal "b.txt", selected_entry(screen)
+      assert_include screen.to_s, "1 line 1"
+      screen = started_on(File.join(dir, "src"))
+      assert_equal [File.join(dir, "src"), ["../", "main.rb"]], [screen.state.folder, screen.state.entries]
+    end
+  end
+
+  test "files opens the nearest folder of a path that does not exist, and says so" do
+    browsing do |_, dir|
+      [File.join(dir, "src", "nope.rb"), File.join(dir, "src", "no", "such"), File.join(dir, "src", "main.rb", "x")].each do |path|
+        screen = started_on(path)
+        assert_equal File.join(dir, "src"), screen.state.folder, path
+        assert_equal "../", selected_entry(screen)
+        assert_include screen.to_s, "cannot open "
+        screen.press(:down)
+        assert_not_include screen.to_s, "cannot open "
+      end
+    end
+  end
+
+  test "files lists the hidden folder it comes back from, or the hidden file it is started on" do
+    browsing do |screen, dir|
+      Dir.mkdir(File.join(dir, ".config"))
+      screen.app.browse(File.join(dir, ".config"))
+      screen.deliver
+      screen.press(:left)
+      assert_equal ["../", ".config/", "doc/", "src/", "a.txt", "b.txt"], screen.state.entries
+      assert_equal ".config/", selected_entry(screen)
+      screen = started_on(File.join(dir, ".hidden"))
+      assert_equal ["../", "doc/", "src/", ".hidden", "a.txt", "b.txt"], screen.state.entries
+      assert_equal ".hidden", selected_entry(screen)
+      # And it stays when the list is read again.
+      edit_with(screen, "File.write(File.join(File.dirname(ARGV[0]), %(0.txt)), %(new))")
+      assert_equal ".hidden", selected_entry(screen)
+    end
+  end
+
+  test "files expands a tab to the next column that is a multiple of 4" do
+    browsing do |screen, dir|
+      File.write(File.join(dir, "tabs.txt"), "x\ty\nabc\td\nabcd\te\n\u65E5\tf\n\e[31mab\e[0m\a\tg\n\t\th\n")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "tabs.txt")
+      ["1 x   y ", "2 abc d ", "3 abcd    e ", "4 \u65E5  f ", "5 ab  g ", "6         h "].each do |line|
+        assert_include screen.to_s, line
+      end
+    end
   end
 end
 
@@ -1265,5 +1400,38 @@ class NewExamplesTest < AppTestCase
       screen.app.stop
       assert_false thread.alive?
     end
+  end
+
+  test "table shows a total that rounds to nothing without a minus" do
+    screen = stock
+    screen.state.items.replace([Supply.new("Refund", "-0.001", "1")])
+    screen.deliver
+    assert_include screen.to_s, "total 0.00"
+    screen.state.items.first.amount = "-0.01"
+    screen.deliver
+    assert_include screen.to_s, "total -0.01"
+  end
+
+  test "table keeps records that are equal in the column it sorts by in their order" do
+    screen = stock
+    # Cheap and dear by turns, so that sorting has something to move.
+    screen.state.items.replace((1..40).map { |n| Supply.new("item #{n}", "1", n.odd? ? "2" : "1") })
+    screen.state.sorted = :amount
+    screen.press(:ctrl_o)
+    expected = (1..40).partition(&:even?).flatten.map { |n| "item #{n}" }
+    assert_equal expected, names(screen)
+  end
+
+  test "signup stops asking for both fields once the name or the password changes" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.press(:tab, :enter)
+    assert_include screen.to_s, "Name and password are required"
+    screen.press(:shift_tab)
+    screen.type("A")
+    assert_not_include screen.to_s, "required"
+    screen.press(:tab, :enter)
+    assert_include screen.to_s, "required"
+    screen.type("p")
+    assert_not_include screen.to_s, "required"
   end
 end

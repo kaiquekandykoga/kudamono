@@ -59,7 +59,6 @@ module Kudamono
 
       def handle(key)
         take_over_changes
-        @memory.delete(:first)
         return !@chars.empty? && extend_to(target(SELECTS[key])) if SELECTS.key?(key)
         return delete(selected) if selected && DELETES.include?(key)
 
@@ -142,8 +141,15 @@ module Kudamono
 
       def shown_first = first_shown(@drawn.width)
 
-      # `least` is what the cursor alone would scroll to, and `most` the cursor's own.
-      def held(least, most) = (@memory[:first] || least).clamp(least, most)
+      # A click holds the view still while the cursor stays in it: from `least`, which
+      # the cursor alone would scroll to, up to `most`.
+      def held(least, most)
+        first = @memory[:first]
+        return first if first&.between?(least, most)
+
+        @memory.delete(:first)
+        least
+      end
 
       def cursor = @memory.fetch(:cursor, @chars.size).clamp(0, @chars.size)
 
@@ -314,7 +320,12 @@ module Kudamono
       end
 
       # Only the focused input scrolls.
-      def first_shown(columns) = focused ? held(scroll(columns), cursor) : 0
+      def first_shown(columns)
+        return 0 unless focused
+
+        # Further on than at the end of the text, a held view would leave room unused.
+        held(scroll(columns), [cursor, scroll(columns, @chars.size)].min)
+      end
 
       # The position of the cursor on the glyph that covers `column` of the row.
       def position_at(column, _row)
@@ -339,11 +350,11 @@ module Kudamono
 
       def first_visible(glyphs) = glyphs.find { |glyph| Width.of(glyph).positive? }
 
-      # The first glyph to show so that the cursor fits in `columns`, found from the
-      # cursor back.
-      def scroll(columns)
-        room = columns - Width.of(under_cursor(glyphs_from(cursor)))
-        first = cursor
+      # The first glyph to show so that a cursor at `position` fits in `columns`, found
+      # from there back.
+      def scroll(columns, position = cursor)
+        room = columns - Width.of(under_cursor(glyphs_from(position)))
+        first = position
         while first.positive?
           room -= Width.of(glyph(first - 1))
           break if room.negative?

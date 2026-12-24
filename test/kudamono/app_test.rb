@@ -1050,6 +1050,15 @@ class AppTest < AppTestCase
     [:space, "space"].each { |name| assert_equal 1, bound_app(name).press(" ").state.hits }
   end
 
+  test "a space after a modifier stands for the space bar" do
+    { "alt_ " => :alt_space, "ctrl_ " => :ctrl_space, "alt_ctrl_ " => :alt_ctrl_space }.each do |name, key|
+      [name, name.to_sym, [name]].each do |written|
+        assert_equal 1, bound_app(written).press(key).state.hits, written.inspect
+      end
+    end
+    assert_equal 1, bound_app("_").press("_").state.hits
+  end
+
   test "endless keys are refused when the class is defined" do
     require "timeout"
     ["a".., 1.., 1..Float::INFINITY, 1.step, [["a"..]]].each do |keys|

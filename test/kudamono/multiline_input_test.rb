@@ -91,6 +91,90 @@ class MultilineInputTest < AppTestCase
     assert hinted("\nmore", rows: 2).style_at(0, 0).reverse
   end
 
+  def beside(placeholder, **options)
+    start(width: 20, height: 3) do
+      state body: ""
+      view do
+        horizontal do
+          input :body, multiline: true, placeholder: placeholder, **options
+          label "|"
+        end
+      end
+    end
+  end
+
+  test "a placeholder of several rows is as wide as its longest line" do
+    [{ height: 3 }, { min_height: 2 }].each do |options|
+      assert_equal "one   |", screen(beside("one\ntwo\nthree", **options)).first, options.inspect
+    end
+    assert_equal ["ab       |", "世界世界"], screen(beside("ab\n世界世界", height: 2)).first(2)
+  end
+
+  test "a placeholder shown on one row is as wide as all of it" do
+    [{}, { height: 1 }, { height: 3, max_height: 1 }].each do |options|
+      assert_equal "one two |", screen(beside("one\ntwo", **options)).first, options.inspect
+    end
+  end
+
+  # Shows rows 6 to 8 and a click on "7", which the cursor is then on.
+  def clicked
+    ui = editor("1\n2\n3\n4\n5\n6\n7\n8\n9", height: 3)
+    ui.press(:up).click("7")
+  end
+
+  def rows(ui) = screen(ui).join(" ")
+
+  test "a key that the input does not use leaves the clicked view" do
+    assert_equal "6 7 8", rows(clicked.press(:f1))
+  end
+
+  test "typing and moving inside the clicked view leave it" do
+    ui = clicked
+    assert_equal "6 X7 8", rows(ui.type("X"))
+    assert_equal "6 X7 8", rows(ui.press(:up))
+    assert_equal "6 X7 8", rows(ui.press(:down, :down))
+    assert_equal "6 X7 8", rows(ui.press(:left))
+  end
+
+  test "the clicked view moves to show a cursor that leaves it" do
+    ui = clicked.press(:up, :up)
+    # Past the top the hold is over, and the cursor's row is the last again.
+    assert_equal "3 4 5", rows(ui)
+    assert ui.style_at("5").reverse
+    assert_equal "7 8 9", rows(clicked.press(:down, :down))
+  end
+
+  test "a clicked view does not stay past the end of a shortened text" do
+    ui = editor("1\n2\n3\n4\n5\n6", height: 3)
+    ui.press(:up).click("4")
+    ui.state.body = "a\nb"
+    assert_equal ["a", "b", ""], screen(ui.press(:f1))
+  end
+
+  # Shows rows 6 to 8, held by a click after the "6".
+  def clicked_above_the_end(**options)
+    ui = editor("1\n2\n3\n4\n5\n6\n7\n8", height: 3, **options)
+    ui.click(1, 0)
+  end
+
+  test "a clicked view does not leave rows after a text deleted to its end" do
+    ui = clicked_above_the_end.press(:shift_down, :shift_down, :delete)
+    assert_equal ["4", "5", "6"], screen(ui)
+  end
+
+  test "a clicked view does not leave rows after the text when it grows taller" do
+    ui = clicked_above_the_end(grow: 1).resize(10, 5)
+    assert_equal ["2", "3", "4", "5", "6"], screen(ui)
+  end
+
+  test "a clicked view keeps the cursor in sight when the size changes" do
+    ui = editor("1\n2\n3\n4\n5\n6", height: 3, grow: 1)
+    ui.press(:up).click("4")
+    ui.resize(10, 2)
+    assert_equal ["3", "4"], screen(ui)
+    assert ui.style_at("4").reverse
+  end
+
   test "height limits the rows, and focus scrolls them to the cursor's" do
     text = "1\n2\n3\n4"
     assert_equal ["3", "4", "-"], screen(start(width: 5, height: 3) do

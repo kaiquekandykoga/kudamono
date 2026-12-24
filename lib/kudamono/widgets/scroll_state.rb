@@ -19,6 +19,8 @@ module Kudamono
         @room = nil
         @focus = nil
         @mark = nil
+        # The place of the child with the focus inside, while the last draw showed it.
+        @seen = nil
       end
 
       def push(move)
@@ -64,6 +66,19 @@ module Kudamono
         moved = key && key != @focus
         @focus = key
         moved
+      end
+
+      # Whether the next draw has only what changed in the list to go by: nothing was
+      # asked of it, and it isn't following its end.
+      def at_rest?(sticky) = @pending.empty? && !follows_end?(sticky)
+
+      # Whether the child with the focus inside was in sight at the last draw, and is
+      # at another `place` now.
+      def displaced?(place) = !!(@seen && place && place != @seen)
+
+      # Where that child is after a draw, nil if it isn't in sight.
+      def seen(place)
+        @seen = place
       end
 
       # Whether the `edit_mark` of the focused widget inside has changed since the last

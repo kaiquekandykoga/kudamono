@@ -51,7 +51,8 @@ Table = Kudamono.app do
   def sort
     fields = Supply.members
     state.sorted = fields[state.sorted ? (fields.index(state.sorted) + 1) % fields.size : 0]
-    state.items.sort_by! { |item| sort_value(item) }
+    # The place breaks ties, as sorting alone would shuffle equal records.
+    state.items.sort_by!.with_index { |item, index| [sort_value(item), index] }
   end
 
   def sort_value(item)
@@ -79,7 +80,8 @@ Table = Kudamono.app do
     end
   end
 
-  def total = format("%.2f", sum)
+  # Adding 0.0 takes the minus off a sum that rounds to -0.0.
+  def total = format("%.2f", sum.round(2) + 0.0)
 
   def footer = help.map { |keys, text| "#{keys.first.to_s.sub("_", "+")}: #{text}" }.join("  ")
 

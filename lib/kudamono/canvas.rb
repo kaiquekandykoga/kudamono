@@ -48,16 +48,22 @@ module Kudamono
 
     attr_reader :width, :height
 
-    # A marking canvas also remembers what was drawn where, for `at`.
-    def initialize(width, height, marking: false)
+    # A marking canvas also remembers what was drawn where, for `at`. One that isn't
+    # `drawing` has no cells, so only the marks come of drawing on it, however high it is.
+    def initialize(width, height, marking: false, drawing: true)
       @marks = ([] if marking)
+      @drawing = drawing
       @width = width
       @height = height
-      @rows = Array.new(height) { Array.new(width, BLANK) }
+      @rows = Array.new(drawing ? height : 0) { Array.new(width, BLANK) }
       @clip = Rect.new(0, 0, width, height)
     end
 
+    def drawing? = @drawing
+
     def write(x, y, text, style = PLAIN)
+      return unless drawing?
+
       text = Width.clean(text).tr("\n", " ")
       return write_narrow(x, y, text, style) if Width.narrow?(text)
 
@@ -66,6 +72,8 @@ module Kudamono
 
     # The cells inside `rect` and the clip, for `clear` to put back.
     def snapshot(rect)
+      return unless drawing?
+
       area = @clip.intersect(rect)
       [area, @rows[area.y, area.height].to_a.map { |row| row[area.x, area.width] }]
     end
@@ -74,7 +82,7 @@ module Kudamono
     # what a snapshot of a surrounding area holds there.
     def clear(rect, under = nil)
       area = @clip.intersect(rect)
-      return if area.width.zero? || area.height.zero?
+      return if !drawing? || area.width.zero? || area.height.zero?
 
       (area.y...(area.y + area.height)).each do |y|
         blank_cut_edges(@rows[y], area.x, area.x + area.width)
@@ -93,7 +101,7 @@ module Kudamono
     # Whether any cell of `rect` can be written to.
     def shows?(rect)
       area = @clip.intersect(rect)
-      area.width.positive? && area.height.positive?
+      drawing? && area.width.positive? && area.height.positive?
     end
 
     # Says that `node` is what is being drawn in `rect`.

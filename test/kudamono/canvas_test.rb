@@ -23,6 +23,21 @@ class CanvasTest < Test::Unit::TestCase
     assert_equal "", Canvas.new(0, 0).to_s
   end
 
+  # Far too high for its rows to be allocated.
+  test "a canvas that doesn't draw keeps marks, however high it is" do
+    c = Canvas.new(6, 10**12, marking: true, drawing: false)
+    all = Rect.new(0, 0, 6, 10**12)
+    c.clip(all) { c.mark(:all, all) }
+    c.mark(:row, Rect.new(0, 10**11, 6, 1))
+    under = c.snapshot(all)
+    c.write(0, 10**11, "text")
+    c.clear(all, under)
+    assert_equal :row, c.at(0, 10**11)
+    assert_equal all, c.area_of(:all)
+    assert_false c.shows?(all)
+    assert_equal "", c.to_s
+  end
+
   test "never draws half of a wide character" do
     c = canvas(4, 1)
     c.write(3, 0, "世")

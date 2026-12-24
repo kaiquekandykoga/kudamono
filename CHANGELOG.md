@@ -47,6 +47,29 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The files example lists the folder again after the editor.
 - The picker example matches only what is seen of a line, and not the hidden address of a link.
 - The picker and files examples keep a line to one row also when an escape sequence in it moves the cursor down.
+- The focused widget of a `vertical` with `scroll:` stays in sight when the list around it is sorted or gets rows above.
+  Before, it was pushed out of sight, and you typed into what you couldn't see.
+- When the focused row of a `vertical` with `count:` and a `name:` is scrolled far out of sight, the list takes the focus.
+  Before, it went to the first widget of the view, and the keys no longer reached the list.
+- Tab goes to the first row of a `vertical` with `count:` and `scroll:`, and Shift+Tab to the last one, as without
+  `count:`. Before, they went to a row somewhere near what was in sight.
+- Typing in an `input` beside a very long text, in the same child of a `vertical` with `scroll:`, is no longer slow, and a
+  child with a huge `height:` no longer takes up all the memory.
+- After a click in an `input` that is scrolled, the text stays in place as you type and move in what is shown. Before, it
+  jumped at the next key, even at one that the input doesn't use.
+- An `input` with `multiline: true` and several rows is as wide as the longest line of its `placeholder:`. Before, it was
+  as wide as all of them together.
+- `on("alt_ ")` is the same as `on(:alt_space)`. Before, its block never ran.
+- Ctrl+? is Backspace also in the terminals that send keys as numbers. Before, it was lost there.
+- The output example shows a line that isn't finished, such as a question. Before, it only came with its line break.
+- It shows the latest state of a progress line that is written over again and again. Before, it could show the oldest.
+- The files example opens the folder of a file that it is started with, and says when it can't open what it is given.
+  Before, it showed an empty folder.
+- Going up from a hidden folder selects that folder.
+- It lines up the columns of a file with tabs.
+- The table example keeps the order of records that are equal in what they are sorted by. Before, they were shuffled.
+- Its total is never "-0.00".
+- The signup example takes "Name and password are required" away once you type. Before, it stayed until the next submit.
 
 ## [0.5.0]
 

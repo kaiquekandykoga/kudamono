@@ -25,21 +25,69 @@ Output = Kudamono.app do
 
   # Only the last lines can be seen, so an endless command must not pile them up.
   def add(line)
-    state.lines << line
+    state.lines << as_shown(line)
     state.lines.shift if state.lines.size > 1_000
   end
+
+  # What the command wrote, in whatever pieces it came. A line without a newline yet is the
+  # last one, and is replaced as more of it arrives.
+  def receive(bytes)
+    state.lines.pop if @open
+    *whole, @rest = (@rest.to_s + bytes).split("\n", -1)
+    whole.each { |line| add line }
+    @rest = bounded(still_shown(@rest.to_s))
+    partial = without_cut_character(@rest)
+    @open = !partial.empty?
+    add partial if @open
+  end
+
+  # At the end an unfinished line is as finished as it gets, cut characters and all.
+  def finish
+    receive("\n") unless @rest.to_s.empty?
+  end
+
+  # Without what a carriage return has printed over, but with that return.
+  def still_shown(bytes) = bytes.end_with?("\r") ? "#{after_return(bytes)}\r" : after_return(bytes)
+
+  # A line that doesn't end is broken off, so that it can't grow without limit.
+  def bounded(bytes)
+    while bytes.bytesize > 65_536
+      head = without_cut_character(bytes.byteslice(0, 65_536))
+      add head
+      bytes = bytes.byteslice(head.bytesize..)
+    end
+    bytes
+  end
+
+  # Without the start of a character whose other bytes are still to come.
+  def without_cut_character(bytes)
+    bytes.sub(/(?:[\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})\z/n, "")
+  end
+
+  # As a terminal shows it: what follows the last carriage return that has text after it.
+  def as_shown(line) = after_return(line.b).force_encoding(Encoding::UTF_8)
+
+  def after_return(bytes) = bytes.split("\r").last.to_s
 
   # Runs the command in its own process group, so `stop` reaches its children too.
   def follow(*command)
     input, output, @process = Open3.popen2e(*command, pgroup: true)
     input.close
     @reader = Thread.new do
-      output.each_line(chomp: true) { |line| post { add line } }
+      read(output) { |bytes| post { receive bytes } }
+      post { finish }
       status = @process.value
       post { state.note = status.exited? ? "exited with #{status.exitstatus}" : "killed by signal #{status.termsig}" }
     end
   rescue SystemCallError => error
     state.note = error.message
+  end
+
+  # Gives the block what there is to read as soon as it is there, until the end.
+  def read(output)
+    loop { yield output.readpartial(16_384) }
+  rescue EOFError
+    # Everything that holds the output open has ended.
   end
 
   # The reader lives while the command runs or anything holds its output open,
