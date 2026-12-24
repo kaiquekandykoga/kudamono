@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.1]
+
 ### Fixed
 
 - What is undone or typed over in an `input` with a `name:` stays in the object that it was done in. Before, when the
