@@ -54,11 +54,11 @@ module Kudamono
     # The mode of a full-screen run.
     MODE = mode.freeze
     # What names a terminal that shows 24 bit colours.
-    TRUE_COLOUR_TERMS = /direct|truecolor|kitty|ghostty|alacritty|wezterm/
+    TRUE_COLOUR_TERMS = /direct|truecolor|kitty|ghostty|alacritty|wezterm|\A(?:xterm-)?(?:foot|rio)(?:-|\z)/
     # What names a terminal known to have the keyboard protocol. Others may print the
     # request, or take it for "restore cursor".
     KEYBOARD_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|alacritty|wezterm|rio)(?:-|\z)/
-    KEYBOARD_PROGRAMS = %w[ghostty wezterm iterm.app warpterminal].freeze
+    KEYBOARD_PROGRAMS = %w[ghostty wezterm iterm.app warpterminal rio].freeze
     # How long `stop_job` waits to be stopped and to go on again.
     NAP = 0.01
     STOP_NAPS = 50
@@ -111,7 +111,7 @@ module Kudamono
       term = @env["TERM"].to_s
       return false if set?("TMUX") || set?("STY") || term.start_with?("tmux", "screen")
 
-      KEYBOARD_TERMS.match?(term) || set?("KITTY_WINDOW_ID") ||
+      KEYBOARD_TERMS.match?(term) || set?("KITTY_WINDOW_ID") || set?("ALACRITTY_WINDOW_ID") ||
         KEYBOARD_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
     end
 

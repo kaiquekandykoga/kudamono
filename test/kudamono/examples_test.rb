@@ -548,6 +548,31 @@ class ExamplesTest < AppTestCase
     end
   end
 
+  test "files leaves out a character that is cut where it stops reading" do
+    browsing do |screen, dir|
+      { "é" => 131_071, "€" => 87_381, "🍎" => 65_535 }.each do |char, whole|
+        File.write(File.join(dir, "big"), "x#{char * 200_000}")
+        screen.app.browse(dir)
+        screen.deliver
+        select(screen, "big")
+        assert_equal ["x#{char * whole}"], screen.state.lines, char
+      end
+    end
+  end
+
+  test "files shows bytes that are not valid UTF-8 where nothing was cut" do
+    browsing do |screen, dir|
+      File.binwrite(File.join(dir, "short"), "ab\xC3")
+      File.binwrite(File.join(dir, "big"), "\xFF\n#{"x" * 300_000}")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "short")
+      assert_equal ["ab\uFFFD"], screen.state.lines
+      select(screen, "big")
+      assert_equal "\uFFFD", screen.state.lines.first
+    end
+  end
+
   test "files edits the file with $EDITOR and reads it again" do
     browsing do |screen, dir|
       editor = ENV.fetch("EDITOR", nil)
@@ -749,6 +774,40 @@ class ExamplesTest < AppTestCase
       screen.app.state.selected = 0
       screen.deliver
       assert_include screen.to_s, "bad\uFFFD name"
+    end
+  end
+
+  # macOS refuses to create such a file, so the list is set as if there were one.
+  test "files copes with enter, y and e on a name that is not valid UTF-8" do
+    browsing do |screen, dir|
+      screen.app.state.entries = ["../", "bad\xFF"]
+      screen.deliver
+      screen.press(:down, :enter)
+      assert screen.app.focused?(:text)
+      screen.press(:shift_tab, "y", "e")
+      assert_equal File.join(dir, "bad\uFFFD"), screen.copied
+      assert_true screen.running?
+    end
+  end
+
+  test "files does nothing with enter when there are no entries" do
+    browsing do |screen|
+      screen.app.state.entries = []
+      screen.deliver
+      screen.press(:enter)
+      assert_true screen.running?
+    end
+  end
+
+  test "files gives a line of text with a line break in it one row" do
+    browsing do |screen, dir|
+      File.write(File.join(dir, "odd.txt"), "a\fb\vc\rd\u2028e\tz\r\nsecond\n")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "odd.txt")
+      assert_match(/1 a b c d e    z +│\n.*2 second +│/, screen.to_s)
+      screen.press(:enter)
+      assert screen.style_at("a b c d e").reverse
     end
   end
 
@@ -971,6 +1030,41 @@ class NewExamplesTest < AppTestCase
     screen.deliver
     assert_no_match(/total (Inf|NaN)/, screen.to_s)
     assert_equal 1e308, screen.app.sum
+  end
+
+  test "table keeps the line with the total to one row" do
+    screen = start(Table, width: 30, height: 14)
+    screen.press(:ctrl_o)
+    assert_match(/^3 items · total 41\.50 · .*…\ntab: next/, screen.to_s)
+  end
+
+  test "table keeps its records in sight with a huge total" do
+    screen = start(Table, width: 40, height: 14)
+    screen.state.items.first.price = "9e300"
+    screen.deliver
+    %w[Coffee Tea Sugar].each { |name| assert_include screen.to_s, name }
+  end
+
+  test "table says it is sorted only while its records are in that order" do
+    screen = stock
+    screen.press(:ctrl_o, :ctrl_n)
+    screen.type("Bread")
+    assert_not_include screen.to_s, "sorted by"
+    screen.press(:ctrl_d)
+    assert_include screen.to_s, "sorted by name"
+    screen.type("!")
+    assert_include screen.to_s, "sorted by name"
+    screen.press(:ctrl_u)
+    screen.type("aaa")
+    assert_not_include screen.to_s, "sorted by"
+    screen.press(:ctrl_o)
+    assert_include screen.to_s, "sorted by amount"
+    screen.state.items.first.amount = "9"
+    screen.deliver
+    assert_not_include screen.to_s, "sorted by"
+    screen.state.items.first.amount = screen.state.items[1].amount
+    screen.deliver
+    assert_include screen.to_s, "sorted by amount"
   end
 
   test "table reads a number out of range without a warning" do

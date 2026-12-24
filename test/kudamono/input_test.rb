@@ -640,6 +640,83 @@ class BoundInputTest < AppTestCase
     assert_equal "ab", start(app).press(:tab, "a", :f1, "b").state.todo[:title]
   end
 
+  test "name: false means no name, so two inputs stay apart" do
+    app = Kudamono.app do
+      state a: "", b: "", todo: { c: "", d: "" }
+      view do
+        input :a, name: false
+        input :b, name: false
+        input :c, in: state.todo, name: false
+        input :d, in: state.todo, name: false
+      end
+    end
+    ui = start(app).press("1", :tab, "2", :tab, "3", :tab, "4")
+    assert_equal %w[1 2], [ui.state.a, ui.state.b]
+    assert_equal({ c: "3", d: "4" }, ui.state.todo)
+  end
+
+  # A form for whichever item is selected, under a name of its own.
+  def detail_form(first, second)
+    app = Kudamono.app do
+      state items: [{ t: first }, { t: second }], selected: 0
+      on(:f1) { state.selected = 1 - state.selected }
+      on(:f2) { state.items = state.items.reverse }
+      view { input :t, in: state.items[state.selected], name: :t }
+    end
+    start(app)
+  end
+
+  def texts(ui) = ui.state.items.map { |item| item[:t] }
+
+  test "undo history does not carry over to another object under the same name" do
+    ui = detail_form("abc", "").press(:ctrl_u, :f1, :ctrl_underscore)
+    assert_equal ["", ""], texts(ui)
+    ui = detail_form("abc", "abc").press(:end, "d", :backspace, :f1, :ctrl_underscore)
+    assert_equal %w[abc abc], texts(ui)
+  end
+
+  test "a selection does not carry over to another object under the same name" do
+    ui = detail_form("abc", "abc").press(:end, :shift_home, :f1, "x")
+    assert_equal %w[abc xabc], texts(ui)
+  end
+
+  test "an object that stays keeps its history, also when the list is sorted" do
+    app = Kudamono.app do
+      state items: [{ t: "b" }, { t: "a" }]
+      on(:f1) { state.items = state.items.sort_by { |item| item[:t] } }
+      view do
+        item = state.items.find { |one| one.key?(:edited) } || state.items.first
+        item[:edited] = true
+        input :t, in: item, name: :t
+      end
+    end
+    ui = start(app).press("c", :f1, :ctrl_underscore)
+    assert_equal %w[a b], texts(ui)
+  end
+
+  test "undo history does not carry over to another state under the same name" do
+    app = Kudamono.app do
+      state tab: :a, a: "abc", b: ""
+      on(:f1) { state.tab = :b }
+      view { input state.tab, name: :field }
+    end
+    ui = start(app).press(:ctrl_u, :f1, :ctrl_underscore)
+    assert_equal ["", ""], [ui.state.a, ui.state.b]
+  end
+
+  test "two inputs that share a name do not wipe each other's history" do
+    app = Kudamono.app do
+      state a: "", b: ""
+      # The same text in both, so that only what they edit tells them apart.
+      on(change: :a) { |text| state.b = text }
+      view do
+        input :a, name: :same
+        input :b, name: :same
+      end
+    end
+    assert_equal "", start(app).press("x", :ctrl_underscore).state.a
+  end
+
   # One input for each todo, in a counted list.
   LIST = Kudamono.app do
     state todos: [Todo.new("one"), Todo.new("two"), Todo.new("six")], seen: nil

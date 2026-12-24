@@ -347,7 +347,8 @@ vertical(name: :readme, scroll: true, grow: 1) { label state.text }
 - `scroll(:readme, :page_down)` scrolls it from anywhere, for example while an input has the
   focus: `on(:page_up, :page_down) { |key| scroll :messages, key }`. A number is one of rows. It also works before `run`,
   and in the event that brings the list into the view.
-- When the focus moves to a widget inside it, that widget is scrolled into sight.
+- When the focus moves to a widget inside it, that widget is scrolled into sight. So is the cursor of an
+  input as you type.
 - It has a place in the order of Tab, like any layout with a name, so the first one in the view starts with the
   focus. To start in an input instead, call `focus` before `run`, or `focus(:message) if focused?(nil)` in the view.
 - It goes with `count:`, but not with `scroll_to:`, which is for lists with a selection.
@@ -573,7 +574,7 @@ A focused input therefore receives `"q"` before your `on("q")` does.
 Typing over a selection replaces it, and dragging with the mouse selects too. Ctrl+C copies only while something
 is selected, and then ends the selection, so pressing it twice always quits. What a `mask:`
 hides is never copied. With nothing to undo or redo, those keys go on to your bindings. When the app
-changes the text itself, there is nothing left to undo.
+changes the text itself, or a named input goes on to another object, there is nothing left to undo.
 
 ### Background work
 

@@ -91,6 +91,10 @@ module Kudamono
       # Only a widget that can have focus ever has it.
       def focused = false
 
+      # Where the user is in a text being edited here, to be compared from one draw
+      # to the next; nil for what has none.
+      def edit_mark = nil
+
       # Takes a key pressed on it or inside it; false lets it go further out.
       def handle(_key) = false
 

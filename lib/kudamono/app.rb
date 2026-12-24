@@ -155,7 +155,7 @@ module Kudamono
     def suspend(&block)
       raise ArgumentError, "suspend needs a block" unless block
 
-      kudamono.suspend(&block)
+      kudamono.suspend(self, &block)
     end
 
     # Puts the text on the clipboard, if the terminal lets programs do that.

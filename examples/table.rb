@@ -51,10 +51,17 @@ Table = Kudamono.app do
   def sort
     fields = Supply.members
     state.sorted = fields[state.sorted ? (fields.index(state.sorted) + 1) % fields.size : 0]
-    state.items.sort_by! do |item|
-      value = item[state.sorted]
-      state.sorted == :name ? value.downcase : Supply.number(value)
-    end
+    state.items.sort_by! { |item| sort_value(item) }
+  end
+
+  def sort_value(item)
+    value = item[state.sorted]
+    state.sorted == :name ? value.downcase : Supply.number(value)
+  end
+
+  # Records added or edited since the last sort may be out of its order.
+  def sorted?
+    state.sorted && state.items.each_cons(2).all? { |a, b| (sort_value(a) <=> sort_value(b)) <= 0 }
   end
 
   # A grid of its own for each row, so that Ctrl+D knows which record has the focus.
@@ -89,7 +96,7 @@ Table = Kudamono.app do
       end
     end
     count = "#{state.items.size} item#{"s" unless state.items.size == 1} · total #{total}"
-    label state.sorted ? "#{count} · sorted by #{state.sorted}" : count
+    label sorted? ? "#{count} · sorted by #{state.sorted}" : count, wrap: :ellipsis
     label "tab: next  ctrl+_: undo  ctrl+y: redo", dim: true, wrap: :ellipsis
     label footer, dim: true, wrap: :ellipsis
   end

@@ -317,9 +317,14 @@ class TerminalTest < Test::Unit::TestCase
       { "NO_COLOR" => "1", "COLORTERM" => "truecolor" } => :none, { "NO_COLOR" => "" } => 256 }.each do |env, colours|
       assert_equal colours, Kudamono::Terminal.new(env: env).colours, env.inspect
     end
-    %w[xterm-direct foo-truecolor xterm-kitty xterm-ghostty alacritty wezterm].each do |term|
+    %w[xterm-direct foo-truecolor xterm-kitty xterm-ghostty alacritty wezterm foot foot-extra rio
+       xterm-rio].each do |term|
       assert_equal :full, Kudamono::Terminal.new(env: { "TERM" => term }).colours, term
     end
+    %w[footnote xterm-riot vario].each do |term|
+      assert_equal 256, Kudamono::Terminal.new(env: { "TERM" => term }).colours, term
+    end
+    assert_equal :none, Kudamono::Terminal.new(env: { "TERM" => "foot", "NO_COLOR" => "1" }).colours
   end
 
   test "leave_screen goes back to the main screen" do
@@ -431,12 +436,15 @@ class TerminalTest < Test::Unit::TestCase
     known = [
       *%w[xterm-kitty xterm-ghostty foot foot-extra alacritty wezterm rio].map { |term| { "TERM" => term } },
       *%w[ghostty WezTerm iTerm.app WarpTerminal wezterm].map { |name| { "TERM_PROGRAM" => name } },
-      { "TERM" => "xterm-256color", "KITTY_WINDOW_ID" => "1" }
+      { "TERM" => "xterm-256color", "KITTY_WINDOW_ID" => "1" },
+      { "TERM" => "xterm-256color", "TERM_PROGRAM" => "rio" },
+      { "TERM" => "xterm-256color", "ALACRITTY_WINDOW_ID" => "94" }
     ]
     known.each { |env| assert_true keyboard_terminal(env).keyboard?, env.inspect }
 
     others = [{}, { "TERM" => "xterm-256color" }, { "TERM" => "st-256color" }, { "TERM" => "linux" },
-              { "TERM" => "footnote" }, { "TERM_PROGRAM" => "Apple_Terminal" }, { "KITTY_WINDOW_ID" => "" }]
+              { "TERM" => "footnote" }, { "TERM_PROGRAM" => "Apple_Terminal" }, { "KITTY_WINDOW_ID" => "" },
+              { "ALACRITTY_WINDOW_ID" => "" }]
     others.each { |env| assert_false keyboard_terminal(env).keyboard?, env.inspect }
   end
 
@@ -444,7 +452,7 @@ class TerminalTest < Test::Unit::TestCase
   test "the keyboard protocol is not asked for inside tmux or screen" do
     [{ "TMUX" => "/tmp/tmux" }, { "STY" => "1.pts" }, { "TERM" => "tmux-256color" },
      { "TERM" => "screen" }].each do |inside|
-      env = { "TERM_PROGRAM" => "ghostty", "KITTY_WINDOW_ID" => "1" }.merge(inside)
+      env = { "TERM_PROGRAM" => "ghostty", "KITTY_WINDOW_ID" => "1", "ALACRITTY_WINDOW_ID" => "94" }.merge(inside)
       assert_false keyboard_terminal(env).keyboard?, inside.inspect
     end
     assert_true keyboard_terminal({ "TERM" => "foot", "TMUX" => "" }).keyboard?

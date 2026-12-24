@@ -52,6 +52,11 @@ module Kudamono
         end
       end
 
+      def edit_mark = [cursor, @value]
+
+      # The row of the cursor, counted from the top of what was last drawn.
+      def cursor_row = 0
+
       def handle(key)
         take_over_changes
         @memory.delete(:first)

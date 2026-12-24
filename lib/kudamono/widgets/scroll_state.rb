@@ -18,6 +18,7 @@ module Kudamono
         # What the last draw knew: the rows above, those below and the rows of a page.
         @room = nil
         @focus = nil
+        @mark = nil
       end
 
       def push(move)
@@ -62,6 +63,14 @@ module Kudamono
         moved = key && key != @focus
         @focus = key
         moved
+      end
+
+      # Whether the `edit_mark` of the focused widget inside has changed since the last
+      # draw.
+      def edited?(mark)
+        edited = mark && @mark && mark != @mark
+        @mark = mark
+        edited
       end
 
       # Which of `count` children, each at least a row high, to build: those in sight on a screen

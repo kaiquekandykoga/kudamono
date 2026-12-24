@@ -82,19 +82,37 @@ module Kudamono
         offset
       end
 
-      # When the focus has moved to a widget in here that is not all in sight, the
-      # offset that shows it, from its start if it is higher than the area.
+      # The offset that shows the focused widget inside, when the focus has moved to
+      # it, or else the row of its cursor, when that has moved or its text changed.
       def reveal(offset, heights, gap, rect)
         index, widget = focused_inside
-        return offset unless state.focus_moved?(widget&.key)
+        # Both are asked, as each takes note of what is so now.
+        moved = state.focus_moved?(widget&.key)
+        edited = state.edited?(widget&.edit_mark)
+        return offset unless moved || edited
 
         child = placed(:height)[index]
-        area = area_within(child, widget, rect.width, heights[index]) or return offset
-        top = heights.take(index).sum + between(index + 1, gap) + area.y
-        bottom = top + area.height
-        return offset if top >= offset && bottom <= offset + rect.height
+        canvas = drawn_aside(child, rect.width, heights[index])
+        area = (moved ? canvas.area_of(widget) : cursor_area(canvas, widget)) or return offset
+        offset_showing(area, offset, heights.take(index).sum + between(index + 1, gap), rect.height)
+      end
 
-        top < offset || area.height >= rect.height ? top : bottom - rect.height
+      # As near to `offset` as shows the `area` of a child that starts `above` rows
+      # down, from its start if it is higher than the `visible` rows.
+      def offset_showing(area, offset, above, visible)
+        top = above + area.y
+        bottom = top + area.height
+        return offset if top >= offset && bottom <= offset + visible
+
+        top < offset || area.height >= visible ? top : bottom - visible
+      end
+
+      # The row with the cursor, if the widget is in sight within the child.
+      def cursor_area(canvas, widget)
+        return unless canvas.area_of(widget)
+
+        rect = canvas.rect_of(widget)
+        Rect.new(rect.x, rect.y + widget.cursor_row, rect.width, 1)
       end
 
       # The focused widget below here, after the place of the child that holds it.
@@ -106,11 +124,11 @@ module Kudamono
         nil
       end
 
-      # Where `widget` is within `child`, found by drawing all of the child aside.
-      def area_within(child, widget, width, height)
+      # All of `child`, drawn aside to find where things are in it.
+      def drawn_aside(child, width, height)
         canvas = Canvas.new(width, height, marking: true)
         child.render(canvas, Rect.new(0, 0, child.width_in(width), height))
-        canvas.area_of(widget)
+        canvas
       end
     end
   end

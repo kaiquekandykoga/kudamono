@@ -7,6 +7,8 @@ require_relative "help"
 require_relative "keys"
 require_relative "state"
 require_relative "theme"
+require_relative "widgets/input_history"
+require_relative "widgets/input_selection"
 require_relative "width"
 
 module Kudamono
@@ -167,6 +169,7 @@ module Kudamono
       # Both nil outside of a run.
       @clock = @inline = nil
       @aside = false
+      @drawing = false
       @suspender = nil
       @help = [].freeze
       @help_asked = false
@@ -269,7 +272,11 @@ module Kudamono
 
     def themed_spans(content) = theme ? theme.spans(content) : content
 
-    def suspend(&block) = @suspender ? @suspender.call(&block) : yield
+    def suspend(app, &block)
+      # Only a symbol block needs the app: any other keeps its own self.
+      run = symbol_block?(block) ? -> { run_block(app, block) } : block
+      @suspender ? @suspender.call(&run) : run.call
+    end
 
     def copy(text)
       @copied = @unsent = Width.utf8(text.to_s).freeze
@@ -311,9 +318,9 @@ module Kudamono
 
     # The key of the widget called `name`.
     def key_for(name)
-      return name.to_sym if name.respond_to?(:to_sym)
+      return symbol(name) if name.respond_to?(:to_sym)
 
-      name.to_s.to_sym unless name.nil?
+      symbol(name.to_s) unless name.nil?
     end
 
     def hovered?(name, index)
@@ -408,6 +415,16 @@ module Kudamono
       node
     end
 
+    # A `draw` block runs at paint time, when there are no containers to tell by
+    # that it is part of the view.
+    def run_draw(app, block, area)
+      outer = @drawing
+      @drawing = true
+      run_block(app, block, area)
+    ensure
+      @drawing = outer
+    end
+
     # Nests only the children of `list` that can be in sight, out of `count`.
     def repeat(app, list, count, name:, keys:, &block)
       unless count.is_a?(Integer) && !count.negative?
@@ -423,10 +440,11 @@ module Kudamono
     # What an input is built with. `source` holds the `in:` and `name:` it was given.
     def binding_for(app, key, block, source)
       bound = source.key?(:in) ? { state: Field.new(source[:in], key) } : state_binding(key)
-      id = key_for(source[:name]) || (source.key?(:in) ? bound[:state].identity : bound[:field])
+      # false is no name, as it is for a button or a layout.
+      id = key_for(source[:name] || nil) || (source.key?(:in) ? bound[:state].identity : bound[:field])
       on_enter = block && ->(*args) { run_block(app, block, *args) }
-      @used << id
-      { key: id, **bound, memory: (@memory[id] ||= {}), on_enter: on_enter, copy: method(:copy) }
+      edited = source.key?(:in) ? bound[:state].identity : bound[:field]
+      { key: id, **bound, memory: memory_of(id, edited), on_enter: on_enter, copy: method(:copy) }
     end
 
     # Drops what is remembered about inputs and lists the latest build didn't have.
@@ -438,8 +456,17 @@ module Kudamono
 
     private
 
-    # Only a build has containers to add to.
-    def building? = !@containers.empty?
+    # A name may be bytes that its encoding doesn't allow, such as a file name, or
+    # UTF-8 under the US-ASCII of the C locale.
+    def symbol(name)
+      return name.to_sym unless name.is_a?(String) && !name.valid_encoding?
+
+      utf8 = name.dup.force_encoding(Encoding::UTF_8)
+      (utf8.valid_encoding? ? utf8 : name.b).to_sym
+    end
+
+    # Whether what runs is part of the view, which every build or paint runs again.
+    def building? = !@containers.empty? || @drawing
 
     # Collects the widgets the block adds, leaving what is remembered about the
     # view's own alone: these are drawn once and never focused.
@@ -453,6 +480,24 @@ module Kudamono
       @containers = []
       @aside = false
       @used, @placed, @positions, @waiting, @memory, @occurrences = kept
+    end
+
+    # What the input of that id remembers, `edited` being what it edits now.
+    def memory_of(id, edited)
+      memory = @memory[id] ||= {}
+      # Only the first of the inputs that share an id, or they would take turns.
+      follow(memory, edited) if @used.add?(id)
+      memory
+    end
+
+    # A fixed name can move on to another object, which must not get the steps to
+    # undo, or the selection, of the one before.
+    def follow(memory, edited)
+      if memory.key?(:edited) && memory[:edited] != edited
+        Widgets::InputHistory.new(memory).clear
+        Widgets::InputSelection.new(memory).clear
+      end
+      memory[:edited] = edited
     end
 
     def state_binding(key)

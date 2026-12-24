@@ -18,7 +18,7 @@ module Kudamono
     def vertical(count: nil, name: nil, keys: nil, scroll: nil, **options, &block)
       options = kudamono.themed(options)
       list = scroll ? Widgets::ScrollingVertical.new(scroll: scroll, **options) : Widgets::Vertical.new(**options)
-      raise ArgumentError, "scroll needs a name" if scroll && name.nil?
+      raise ArgumentError, "scroll needs a name" if scroll && !name
 
       return kudamono.nest(self, list, name: name, keys: keys, &block) if count.nil?
 
@@ -41,7 +41,7 @@ module Kudamono
     # widget is painted.
     def draw(**options, &block)
       Widgets::Node.refuse(options.keys & %i[theme])
-      on_draw = block && ->(area) { kudamono.run_block(self, block, area) }
+      on_draw = block && ->(area) { kudamono.run_draw(self, block, area) }
       kudamono.add(Widgets::Drawing.new(on_draw, theme: kudamono.theme, **kudamono.themed(options)))
     end
 

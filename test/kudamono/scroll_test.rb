@@ -158,6 +158,11 @@ class ScrollTest < AppTestCase
     end
   end
 
+  test "name: false is no name, which scroll needs" do
+    error = assert_raise(ArgumentError) { start { view { vertical(scroll: true, name: false) } } }
+    assert_match(/scroll needs a name/, error.message)
+  end
+
   test "wrong arguments are refused" do
     [[{ scroll: :top, name: :a }, /invalid scroll :top/],
      [{ scroll: 1, name: :a }, /invalid scroll 1/],
@@ -728,5 +733,116 @@ class ScrollTest < AppTestCase
     end
     screen = Kudamono::Testing.start(app, width: 20, height: 5, inline: true)
     assert_equal [7, 8], rows(screen.press("o"))
+  end
+end
+
+class ScrollCursorTest < AppTestCase
+  # An input under a heading, in a list of the height of the screen.
+  def form(text = "", height: 3, **options)
+    app = Kudamono.app do
+      state text: text
+      view do
+        vertical(name: :list, scroll: true, grow: 1) do
+          label "h"
+          input :text, multiline: true, **options
+        end
+      end
+    end
+    start(app, width: 10, height: height).press(:tab)
+  end
+
+  def seen(screen) = screen.to_s.split("\n", -1).map(&:strip)
+
+  test "the row of the cursor is kept in sight while typing" do
+    screen = form.press("a", :enter, "b", :enter, "c", :enter, "d", :enter, "e")
+    assert_equal %w[c d e], seen(screen)
+    assert_equal ["c", "d", ""], seen(screen.press(:backspace))
+    assert_equal ["c", "d", ""], seen(screen.press(:up, :up))
+    assert_equal %w[b c d], seen(screen.press(:up))
+    assert_equal %w[a b c], seen(screen.press(:up))
+    assert_equal %w[b c d], seen(screen.press(:down, :down, :down))
+    assert_equal ["d", "", ""], seen(screen.press(:down, :enter))
+  end
+
+  test "text that wraps is followed too" do
+    screen = form.type("aaaaaaaaabbbbbbbbbcccccccccd")
+    assert_equal %w[aaaaaaaaab bbbbbbbbcc cccccccd], seen(screen)
+  end
+
+  test "scrolling away stays until something is typed or moved in the input" do
+    %i[type move].each do |how|
+      screen = form("1\n2\n3\n4\n5\n6")
+      screen.app.scroll(:list, :home)
+      assert_equal %w[h 1 2], seen(screen.deliver)
+      assert_equal %w[h 1 2], seen(screen.deliver)
+      how == :type ? screen.type("x") : screen.press(:left)
+      assert_equal ["4", "5", how == :type ? "6x" : "6"], seen(screen)
+    end
+  end
+
+  test "an input of one line that was scrolled away comes back into sight when typed in" do
+    app = Kudamono.app do
+      state text: ""
+      view do
+        vertical(name: :list, scroll: true, border: :single, padding: 1) do
+          label "a\nb"
+          input :text
+          label "c\nd\ne\nf"
+        end
+      end
+    end
+    screen = start(app, width: 10, height: 7).press(:tab)
+    screen.app.scroll(:list, :end)
+    assert_not_include screen.deliver.to_s, "x"
+    assert_include screen.type("x").to_s, "x"
+    assert_equal "x", seen(screen)[2].delete("│").strip
+  end
+
+  test "an input with a height of its own is followed by the row it shows the cursor on" do
+    app = Kudamono.app do
+      state text: "1\n2\n3\n4\n5\n6"
+      view do
+        vertical(name: :list, scroll: true, grow: 1) do
+          label "a\nb\nc"
+          input :text, multiline: true, height: 3
+        end
+      end
+    end
+    screen = start(app, width: 10, height: 2).press(:tab).type("x")
+    assert_equal %w[5 6x], seen(screen)
+  end
+
+  test "it follows into a scroller inside, and the one around that" do
+    app = Kudamono.app do
+      state text: ""
+      view do
+        vertical(name: :outer, scroll: true, grow: 1) do
+          label "top\n" * 3
+          vertical(name: :inner, scroll: true, height: 3) do
+            label "in"
+            input :text, multiline: true
+          end
+        end
+      end
+    end
+    screen = start(app, width: 10, height: 2).press(:tab, :tab, "a", :enter, "b", :enter, "c", :enter, "d")
+    assert_equal %w[c d], seen(screen)
+    screen.app.scroll(:outer, :home)
+    screen.deliver.type("e")
+    assert_equal %w[c de], seen(screen)
+    assert_equal %w[a b], seen(screen.press(:up, :up, :up)).first(2)
+  end
+
+  test "it follows in a counted list" do
+    app = Kudamono.app do
+      state texts: Array.new(20) { "" }
+      view do
+        vertical(count: 20, name: :list, scroll: true, grow: 1) do |i|
+          input i, in: state.texts, multiline: true
+        end
+      end
+    end
+    screen = start(app, width: 10, height: 3).press(:tab, "a", :enter, "b", :enter, "c", :enter, "d")
+    assert_equal %w[b c d], seen(screen)
   end
 end

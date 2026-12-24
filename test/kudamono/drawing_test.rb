@@ -151,6 +151,28 @@ class DrawWordTest < AppTestCase
     assert_equal "widgets can only be used inside view", error.message
   end
 
+  test "after and say can't be used inside a draw block, which is not in the view either" do
+    { "after" => proc { after(1) { nil } }, "say" => proc { say "no" } }.each do |word, call|
+      app = Kudamono.app { view { draw(height: 1) { instance_exec(&call) } } }
+      error = assert_raise(Kudamono::Error) { Kudamono::Testing.start(app, inline: true) }
+      assert_equal "#{word} can't be used inside view", error.message
+    end
+  end
+
+  test "after and say work again once a draw block is over, even one that raised" do
+    app = Kudamono.app do
+      state fail: false
+      on("f") { state.fail = true }
+      on("a") { after(1) { say "later" } }
+      view { draw(height: 1) { raise "boom" if state.fail } }
+    end
+    screen = Kudamono::Testing.start(app, inline: true)
+    assert_raise(RuntimeError) { screen.press("f") }
+    screen.state.fail = false
+    screen.press("a").advance(1)
+    assert_equal "later", screen.said
+  end
+
   test "a drawing scrolled partly out of sight has the size of all of it" do
     screen = start(width: 8, height: 3) do
       view do

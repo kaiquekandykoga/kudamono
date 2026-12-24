@@ -200,4 +200,63 @@ class GridTest < WidgetTestCase
     node = grid(label("x" * 30, wrap: false), label("yyy", width: 5), columns: %i[auto grow])
     assert_equal ["x" * 20], lines(node, 20, 1)
   end
+
+  test "an automatic row or column whose cells are all hidden takes no gap" do
+    rows = grid(label("a"), label("b", height: 0), label("c"), columns: 1, gap: 1)
+    listed = grid(label("a"), label("b", height: 0), label("c"), columns: [:auto], gap: 1)
+    [rows, listed].each do |node|
+      assert_equal ["a", "", "c"], lines(node, 3, 3)
+      assert_equal 3, node.natural_height(3)
+    end
+    cells = [label("a"), label("x", width: 0), label("c")]
+    columns = grid(*cells, columns: %i[auto auto auto], gap: 1)
+    assert_equal ["a c"], lines(columns, 5, 1)
+    assert_equal 3, columns.natural_width(9)
+    assert_equal ["ac"], lines(grid(label("a"), label("x", width: 0), label("c"), columns: %i[auto auto auto]), 2, 1)
+  end
+
+  test "sized, growing and empty tracks keep their gaps" do
+    hidden = -> { label("h", height: 0) }
+    assert_equal ["a", "", "", "", "c"], lines(grid("a", hidden.(), "c", columns: 1, rows: [1, 1, 1], gap: 1), 1, 5)
+    growing = grid("a", hidden.(), "c", columns: 1, rows: %i[auto grow auto], gap: 1)
+    assert_equal ["a", "", "", "c"], lines(growing, 1, 4)
+    assert_equal ["a c"], lines(grid("a", label("h", width: 0), "c", columns: [:auto, 1, :auto]), 3, 1)
+    empty = grid("a", columns: %i[auto auto], column_gap: 3)
+    assert_equal 4, empty.natural_width(9)
+    assert_equal 3, grid("a", columns: 1, rows: %i[auto auto auto], row_gap: 1).natural_height(9)
+  end
+
+  test "an added row or column of hidden cells changes nothing" do
+    random = Random.new(1)
+    500.times do
+      columns = Array.new(random.rand(1..3)) { [:auto, :grow, 3].sample(random: random) }
+      texts = Array.new(random.rand(columns.size..9)) { ["a", "bb cc", "ddddddd", "e\nf"].sample(random: random) }
+      rows = Array.new(texts.size.fdiv(columns.size).ceil) { [:auto, :auto, :grow, 2].sample(random: random) }
+      gaps = { column_gap: random.rand(3), row_gap: random.rand(3) }
+      plain = grid(*texts, columns: columns, rows: rows, **gaps)
+      padded = random.rand(2).zero? ? with_row(random, texts, columns, rows, gaps) : with_column(random, texts, columns, rows, gaps)
+      width, height = random.rand(0..24), random.rand(0..12)
+      context = "#{texts} #{columns} #{rows} #{gaps} at #{width}x#{height}"
+      assert_equal lines(plain, width, height), lines(padded, width, height), context
+      assert_equal plain.natural_width(width), padded.natural_width(width), context
+      assert_equal plain.natural_height(width), padded.natural_height(width), context
+    end
+  end
+
+  def hidden_cell(random) = label("zzzzzzzzzzzz", **[{ height: 0 }, { width: 0 }, { max_height: 0 }].sample(random: random))
+
+  # Only after a full row, so that no other cell moves.
+  def with_row(random, texts, columns, rows, gaps)
+    at = random.rand(0..(texts.size / columns.size))
+    cells = texts.dup.insert(at * columns.size, *Array.new(columns.size) { hidden_cell(random) })
+    grid(*cells, columns: columns, rows: rows.dup.insert(at, :auto), **gaps)
+  end
+
+  def with_column(random, texts, columns, rows, gaps)
+    at = random.rand(0..columns.size)
+    cells = texts.each_slice(columns.size).flat_map do |row|
+      at <= row.size ? row.dup.insert(at, hidden_cell(random)) : row
+    end
+    grid(*cells, columns: columns.dup.insert(at, :auto), rows: rows, **gaps)
+  end
 end

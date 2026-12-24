@@ -2,6 +2,40 @@
 
 require "app_helper"
 
+class NameEncodingTest < AppTestCase
+  test "names that are not valid in their encoding work, and stay apart" do
+    app = Kudamono.app do
+      state a: "", seen: nil, pressed: []
+      on(:f1) { focus("\xFE") }
+      on(:f2) { state.seen = [focused?("\xFE"), focused?("\xFF"), hovered?("\xFF")] }
+      on(:f3) { scroll("\xFD", :down) }
+      view do
+        button("one", name: "\xFF") { state.pressed << 1 }
+        button("two", name: "\xFE") { state.pressed << 2 }
+        input :a, name: "\xFC"
+        vertical(name: "\xFD", scroll: true, height: 1) do
+          label "top"
+          label "low"
+        end
+      end
+    end
+    screen = start(app).press(:enter, :f1, :enter, :f2)
+    assert_equal [1, 2], screen.state.pressed
+    assert_equal [true, false, false], screen.state.seen
+    assert_equal "x", screen.press(:tab, "x").state.a
+    assert_include screen.press(:f3).to_s, "low"
+  end
+
+  test "a name tagged with another encoding than its bytes is the same as the symbol" do
+    app = Kudamono.app do
+      state seen: nil
+      on(:f1) { state.seen = focused?(:"é") }
+      view { button("x", name: "é".dup.force_encoding(Encoding::US_ASCII)) { nil } }
+    end
+    assert_true start(app).press(:f1).state.seen
+  end
+end
+
 class AppTest < AppTestCase
   test "the view draws state and helper methods" do
     screen = start do

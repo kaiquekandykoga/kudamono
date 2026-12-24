@@ -1026,6 +1026,27 @@ class RuntimeTest < AppTestCase
     assert_equal 3, ran.suspend { 3 }
   end
 
+  test "suspend takes a symbol block, naming a method of the app, which may be private" do
+    app = Kudamono.app do
+      state got: nil
+      on("e") { state.got = suspend(&:edit) }
+      view { label "x" }
+      define_method(:edit) { :edited }
+      private :edit
+    end
+    assert_equal :edited, app.new.suspend(&:edit)
+    terminal = FakeTerminal.new([0, "e"])
+    ran = app.new
+    ran.run(terminal: terminal, clock: -> { 0.0 })
+    assert_equal :edited, ran.state.got
+    assert_equal %i[given taken], terminal.output & %i[given taken]
+  end
+
+  test "an ordinary suspend block keeps its own self" do
+    app = Kudamono.app { view { label "x" } }.new
+    assert_same self, app.suspend { self }
+  end
+
   test "suspend needs a block" do
     app = Kudamono.app { view { label "x" } }.new
     assert_raise(ArgumentError) { app.suspend }

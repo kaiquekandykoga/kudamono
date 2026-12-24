@@ -58,15 +58,22 @@ Files = Kudamono.app do
     return [:note, ["empty file"]] if data.empty?
     return [:note, ["binary file"]] if data.byteslice(0, 1024).include?("\0")
 
+    data = without_cut_character(data) if stat.size > data.bytesize
     [:text, data.force_encoding(Encoding::UTF_8).scrub.lines(chomp: true)]
   rescue SystemCallError
     [:note, ["cannot be read"]]
   end
 
+  # Without the start of a character whose other bytes were not read.
+  def without_cut_character(data)
+    data.sub(/(?:[\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})\z/n, "")
+  end
+
   def open_entry
-    case state.entries[state.selected]
-    when "../" then leave
-    when %r{/\z} then browse(path)
+    # A pattern would raise on a name that is not valid UTF-8.
+    name = state.entries[state.selected]
+    if name == "../" then leave
+    elsif name&.end_with?("/") then browse(path)
     else focus :text
     end
   end
@@ -110,7 +117,7 @@ Files = Kudamono.app do
   # The selected row is reversed, and dimmer in a pane without the focus.
   def marked(chosen, pane) = { reverse: chosen, dim: chosen && !focused?(pane) }
 
-  # A name or a path may hold a line break, which would give it a second row.
+  # A name, a path or a line may hold a line break, which would give it a second row.
   def one_row(text) = text.scrub.gsub(/\R/, " ")
 
   def name_label(name, **look)
@@ -127,7 +134,7 @@ Files = Kudamono.app do
     else
       horizontal gap: 1 do
         label index + 1, width: state.lines.size.to_s.size + 1, align: :right, dim: true
-        label line.gsub("\t", "    "), wrap: :ellipsis, grow: 1, **look
+        label one_row(line).gsub("\t", "    "), wrap: :ellipsis, grow: 1, **look
       end
     end
   end

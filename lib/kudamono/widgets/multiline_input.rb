@@ -32,6 +32,8 @@ module Kudamono
         handled
       end
 
+      def cursor_row = rows(@drawn.width).row_of(cursor) - shown_first
+
       def click(x, y)
         super.tap { @memory.delete(:column) }
       end

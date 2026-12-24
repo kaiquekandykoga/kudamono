@@ -5,6 +5,27 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- What is undone or typed over in an `input` with a `name:` stays in the object that it was done in. Before, when the
+  input went on to another object with an equal text, undoing brought the text of the first one into it, and typing
+  replaced all that had been selected.
+- The cursor of an `input` inside a `vertical` with `scroll:` stays in sight as you type. Before, a multiline one
+  grew past the bottom, and the text was typed out of sight.
+- `suspend(&:edit)` calls that method of the app. Before, it raised an error.
+- `name: false` on an `input` means none. Before, all inputs with it were one, and typing always went to the first.
+- `vertical(scroll: true, name: false)` raises the error about the missing name.
+- A `name:` that is not valid text, such as that of some files, works. Before, it raised an error.
+- `after` and `say` raise an error in the block of a `draw`, as anywhere in the view. Before, every paint added one more.
+- An `:auto` row or column of a `grid` whose cells are all hidden leaves no gap. Before, there were two in its place.
+- The kitty keyboard protocol is turned on in Rio and Alacritty also when their terminfo is not installed.
+- foot and Rio get `"#rrggbb"` colours as they are over SSH, too. Before, they became the nearest of the 256.
+- The files example doesn't crash when a file whose name is not valid UTF-8 is opened.
+- It keeps a line with a form feed or a carriage return to one row.
+- It no longer shows a "�" at the end of a long file that it cuts.
+- The table example keeps its total to one row. Before, a huge one pushed the records out of sight.
+- It says what its records are sorted by only while they are. Before, it still did after one was added or changed.
+
 ## [0.5.0]
 
 ### Added

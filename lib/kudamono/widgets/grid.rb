@@ -37,14 +37,21 @@ module Kudamono
         @rows + Array.new([needed - @rows.size, 0].max, :auto)
       end
 
-      def inner_width(max) = spread(natural_tracks(@columns, column_naturals(max)), @column_gap)
+      def inner_width(max)
+        spread(natural_tracks(@columns, column_naturals(max)), @column_gap, collapsed(@columns, column_cells))
+      end
 
       def inner_height(width)
         widths = column_widths(width)
-        spread(natural_tracks(row_kinds, row_naturals(widths)), @row_gap)
+        spread(natural_tracks(row_kinds, row_naturals(widths)), @row_gap, collapsed(row_kinds, row_cells))
       end
 
-      def spread(sizes, gap) = sizes.sum + between(sizes.size, gap)
+      def spread(sizes, gap, gone = []) = sizes.sum + between(sizes.size - gone.count(true), gap)
+
+      # Which tracks take no space and no gap: the automatic ones whose cells are all hidden.
+      def collapsed(kinds, cells)
+        kinds.zip(cells).map { |kind, inside| kind == :auto && !inside.empty? && inside.all?(&:hidden?) }
+      end
 
       def column_naturals(max)
         column_cells.map { |cells| cells.map { |child| shown_width(child, max) }.max || 0 }
@@ -57,22 +64,23 @@ module Kudamono
       def row_cells = Array.new(row_kinds.size) { |row| children[row * @columns.size, @columns.size] || [] }
 
       def column_widths(total)
-        limit_tracks(@columns, column_naturals(total), total, @column_gap) do |sizes|
-          kept(@columns, column_cells, sizes, :width, :min_width)
-        end
+        limit_tracks(@columns, column_cells, column_naturals(total), total, @column_gap, :width, :min_width)
       end
 
       def row_heights(widths, total)
-        limit_tracks(row_kinds, row_naturals(widths), total, @row_gap) do |sizes|
-          kept(row_kinds, row_cells, sizes, :height, :min_height)
-        end
+        limit_tracks(row_kinds, row_cells, row_naturals(widths), total, @row_gap, :height, :min_height)
       end
 
-      def limit_tracks(kinds, naturals, total, gap)
+      # The size of each track in `total` cells, `size` and `minimum` naming the side of
+      # a cell that they are measured along. Collapsed ones are left out of the sharing.
+      def limit_tracks(kinds, cells, naturals, total, gap, size, minimum)
+        gone = collapsed(kinds, cells)
+        kinds, cells, naturals = [kinds, cells, naturals].map { |list| list.reject.with_index { |_, i| gone[i] } }
         sizes = sizes(kinds, naturals, total, gap)
         # What tracks keep matters only when they don't all fit, and is slow to find.
-        keep = spread(sizes, gap) > total ? yield(sizes) : []
-        limit(sizes, total, gap, kinds.map { |kind| size?(kind) }, keep)
+        keep = spread(sizes, gap) > total ? kept(kinds, cells, sizes, size, minimum) : []
+        sizes = limit(sizes, total, gap, kinds.map { |kind| size?(kind) }, keep)
+        gone.map { |collapsed| collapsed ? 0 : sizes.shift }
       end
 
       # What each :auto track keeps when space is short: the largest size that a cell
@@ -116,8 +124,8 @@ module Kudamono
       def draw_children(canvas, rect)
         widths = column_widths(rect.width)
         heights = row_heights(widths, rect.height)
-        tops = offsets(rect.y, heights, @row_gap)
-        lefts = offsets(rect.x, widths, @column_gap)
+        tops = offsets(rect.y, heights, @row_gap, collapsed(row_kinds, row_cells))
+        lefts = offsets(rect.x, widths, @column_gap, collapsed(@columns, column_cells))
         children.each_with_index do |child, index|
           row, column = index.divmod(widths.size)
           child.render(canvas, Rect.new(lefts[column], tops[row],
@@ -125,10 +133,10 @@ module Kudamono
         end
       end
 
-      def offsets(start, sizes, gap)
-        sizes.map do |size|
+      def offsets(start, sizes, gap, gone)
+        sizes.zip(gone).map do |size, collapsed|
           offset = start
-          start += size + gap
+          start += size + gap unless collapsed
           offset
         end
       end
