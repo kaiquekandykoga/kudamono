@@ -589,6 +589,65 @@ class ExamplesTest < AppTestCase
     end
   end
 
+  # Presses "e" with an editor that runs the Ruby given, the file being ARGV[0].
+  def edit_with(screen, code)
+    editor = ENV.fetch("EDITOR", nil)
+    ENV["EDITOR"] = "#{RbConfig.ruby} -e '#{code}'"
+    screen.press("e")
+  ensure
+    ENV["EDITOR"] = editor
+  end
+
+  def selected_entry(screen) = screen.state.entries[screen.state.selected]
+
+  test "files lists the folder again after the editor, keeping the entry, its line and the status" do
+    browsing do |screen|
+      select(screen, "b.txt")
+      screen.press("y", :tab, :down, :down)
+      # A file that goes before the edited one moves it down the list.
+      edit_with(screen, "File.write(File.join(File.dirname(ARGV[0]), %(0.txt)), %(new))")
+      assert_equal ["../", "doc/", "src/", "0.txt", "a.txt", "b.txt"], screen.state.entries
+      assert_equal "b.txt", selected_entry(screen)
+      assert_equal 2, screen.state.line
+      assert_include screen.to_s, "copied "
+      assert_include screen.to_s, "3 line 3"
+      # The next move is one like any other.
+      screen.press(:shift_tab, :up)
+      assert_equal 0, screen.state.line
+      assert_not_include screen.to_s, "copied "
+    end
+  end
+
+  test "files selects the nearest entry when the editor has removed or renamed the file" do
+    browsing do |screen|
+      select(screen, "a.txt")
+      screen.press("y", :tab, :down)
+      edit_with(screen, "File.delete(ARGV[0])")
+      assert_equal ["../", "doc/", "src/", "b.txt"], screen.state.entries
+      assert_equal "b.txt", selected_entry(screen)
+      assert_equal 0, screen.state.line
+      assert_include screen.to_s, "1 line 1"
+      assert_not_include screen.to_s, "copied "
+      assert_not_include screen.to_s, "cannot be read"
+      edit_with(screen, "File.rename(ARGV[0], File.join(File.dirname(ARGV[0]), %(0.txt)))")
+      assert_equal "0.txt", selected_entry(screen)
+      assert_include screen.to_s, "1 line 1"
+    end
+  end
+
+  test "files copes with a folder that cannot be read after the editor" do
+    browsing do |screen, dir|
+      select(screen, "src/")
+      screen.press(:enter)
+      select(screen, "main.rb")
+      edit_with(screen, "require %(fileutils); FileUtils.rm_r(File.dirname(ARGV[0]))")
+      assert_equal ["../"], screen.state.entries
+      assert_equal 0, screen.state.selected
+      assert_include screen.to_s, "a.txt"
+      assert_true screen.running?
+    end
+  end
+
   test "files copies the path of the selected entry and says so until it moves" do
     browsing do |screen, dir|
       select(screen, "a.txt")
@@ -811,6 +870,66 @@ class ExamplesTest < AppTestCase
     end
   end
 
+  test "picker matches only what is seen of a line with sequences or overstrikes" do
+    links = %w[apple pear].map { |name| "\e]8;;file:///home/zed/#{name}\e\\#{name}\e]8;;\e\\" }
+    screen = picker(*links)
+    screen.type("zed")
+    assert_equal [], screen.state.found
+    screen.press(:ctrl_u)
+    screen.type("app")
+    screen.press(:enter)
+    assert_equal links.first, screen.state.picked
+
+    { "\e(Bbold" => "(", "a\bab" => "aa" }.each do |item, unseen|
+      screen = picker(item)
+      screen.app.state.query = unseen
+      screen.app.search
+      assert_equal [], screen.state.found, item.inspect
+      screen.app.state.query = item.include?("\b") ? "ab" : "bold"
+      screen.app.search
+      assert_equal [item], screen.state.found, item.inspect
+    end
+  end
+
+  test "picker gives an item with a sequence that moves down one row, and picks it as it was" do
+    ["\eE", "\eD", "\e[E", "\e[2B"].each do |down|
+      screen = picker("a#{down}b", "c", "d")
+      assert_match(/\AType to filter *\na +b *\nc *\nd *\n3\/3/, screen.to_s.sub(/\A.*?(?=Type)/m, ""), down.inspect)
+      screen.press(:enter)
+      assert_equal "a#{down}b", screen.state.picked
+    end
+  end
+
+  test "picker keeps the colours of a line, and a form feed next to one" do
+    screen = picker("\e[31mred\e[0m\f\e[32mgreen")
+    assert_include screen.to_s, "\nred green\n"
+    assert_equal :red, screen.style_at("red").fg
+    assert_equal :green, screen.style_at("green").fg
+  end
+
+  test "files gives a line and a name with a sequence that moves down one row" do
+    browsing do |screen|
+      screen.app.state.entries = ["b\eEc.txt", "d"]
+      screen.app.state.lines = ["a\e[Eb", "c\eDd", "e\e[2Bf", "\e[31mred\e[0m\f\e[32mgreen"]
+      screen.app.state.kind = :text
+      screen.deliver
+      assert_match(/│ b +c\.txt +│.*\n│ d +│/, screen.to_s)
+      assert_match(/1 a +b +│\n.*2 c +d +│\n.*3 e +f +│\n.*4 red green +│/, screen.to_s)
+      assert_equal :red, screen.style_at("red").fg
+      assert_equal :green, screen.style_at("green").fg
+    end
+  end
+
+  test "picker matches only what is seen of a line with 8-bit sequences" do
+    link = "\u009D8;;file:///home/zed/apple\u009Capple\u009D8;;\u009C"
+    screen = picker(link)
+    screen.type("zed")
+    assert_equal [], screen.state.found
+    screen.press(:ctrl_u)
+    screen.type("apple")
+    assert_equal [link], screen.state.found
+  end
+
   test "picker finds accents written as separate characters, and picks the item as it was" do
     ["\u00E9", "e\u0301"].each do |query|
       screen = picker("cafe\u0301", "caf\u00E9", "cafe")
@@ -956,6 +1075,23 @@ class NewExamplesTest < AppTestCase
       assert_include screen.to_s, "Hi!"
       screen.press(:esc)
       assert_false screen.running?
+    end
+  end
+
+  test "chat scrolls to a message that is sent, and an answer leaves a scrolled list where it is" do
+    chatting do |screen|
+      8.times do |n|
+        screen.type("message #{n}")
+        screen.press(:enter)
+        screen.advance(2)
+      end
+      screen.press(*[:page_up] * 6)
+      screen.type("newest")
+      screen.press(:enter)
+      assert_include screen.to_s, "You  newest"
+      screen.press(*[:page_up] * 6)
+      screen.advance(2)
+      assert_include screen.to_s, "Hi!"
     end
   end
 

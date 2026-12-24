@@ -1373,6 +1373,20 @@ class RuntimeTest < AppTestCase
     assert_equal [false, false], hovering(true, move(0))
   end
 
+  test "a click or a drag leaves nothing hovered unless the mouse follows moves" do
+    app = Kudamono.app do
+      state seen: []
+      view do
+        state.seen << [hovered?(:go), hovered?(nil)]
+        button("Go", name: :go) { state.seen << :clicked }
+      end
+    end.new
+    follow(app, true, "\e[<0;1;1M", drag_to(2))
+    assert_include app.state.seen, :clicked
+    assert_equal [[false, true]], (app.state.seen - [:clicked]).uniq
+    assert_false app.hovered?(:go)
+  end
+
   test "of the moves or drags read together only the last one counts" do
     app = watched
     follow(app, :hover, "\e[<0;1;1M", drag_to(2) + drag_to(3) + drag_to(5), drag_to(6))
@@ -1499,12 +1513,96 @@ class RuntimeSayTest < AppTestCase
     assert_include terminal.output.grep(String).last, "#{" " * 10}\r\e[J"
   end
 
+  test "what is said between two runs is printed by the next, quit or not" do
+    [[], [[0, "q"]]].each do |first|
+      app = inline_app
+      run_inline(app, *first)
+      app.say "between"
+      assert_equal ["between", "live"], run_inline(app)[1].history
+      assert_equal ["live"], run_inline(app)[1].history.grep(/live|between/)
+    end
+  end
+
+  test "what is said between two runs makes a next run that isn't inline say so" do
+    app = inline_app
+    run_inline(app)
+    app.say "between"
+    terminal = RuntimeTest::FakeTerminal.new
+    assert_raise_message("say needs an inline app: run(inline: true)") { app.run(terminal: terminal) }
+    assert_nil terminal.state
+  end
+
+  test "what is said after quit, before its run has ended, is dropped" do
+    app = inline_app do
+      on("x") do
+        quit
+        say "late"
+      end
+    end
+    assert_not_include run_inline(app, [0, "x"])[1].history, "late"
+    assert_equal ["live"], run_inline(app)[1].history.grep(/live|late/)
+  end
+
   test "an app that isn't inline says so when it starts, without opening the terminal" do
     app = inline_app
     app.say "early"
     terminal = RuntimeTest::FakeTerminal.new
     assert_raise_message("say needs an inline app: run(inline: true)") { app.run(terminal: terminal) }
     assert_nil terminal.state
+  end
+
+  def inked
+    Kudamono.app do
+      theme :light, ink: :black
+      theme :dark, ink: :white
+      state word: "then"
+      on("q") { quit }
+      view { label "live", fg: :ink }
+    end.new
+  end
+
+  # The SGR colour of each of `words` as printed by a run on that background.
+  def inks(app, background, *words)
+    terminal = RuntimeTest::FakeTerminal.new([0, "q"])
+    terminal.background = background
+    app.run(terminal: terminal, clock: -> { terminal.now }, inline: true)
+    output = terminal.output.grep(String).join
+    words.map { |word| output[/\e\[0;(\d+)m#{word}/, 1] }
+  end
+
+  test "what is said before run has the colours of the terminal's background" do
+    { light: "30", dark: "37" }.each do |background, ink|
+      app = inked
+      app.say "pre", fg: :ink
+      assert_equal [ink, ink], inks(app, background, "pre", "live"), background.to_s
+    end
+  end
+
+  test "a say block before run keeps the state of then and has the terminal's colours" do
+    app = inked
+    app.say do
+      label state.word, fg: :ink
+      draw(height: 1) { |area| area.write(0, 0, "drawn", fg: :ink) }
+    end
+    app.state.word = "now"
+    assert_equal ["30", "30", nil], inks(app, :light, "then", "drawn", "now")
+  end
+
+  test "what is said between two runs has the colours of the run that prints it" do
+    app = inked
+    inks(app, :dark)
+    app.say "pre", fg: :ink
+    assert_equal ["30"], inks(app, :light, "pre")
+    app.say "pre", fg: :ink
+    assert_equal ["37"], inks(app, :dark, "pre")
+  end
+
+  test "a say before run that raises does so at once and leaves the colours as they were" do
+    app = inked
+    assert_raise_message("unknown colour :nope") { app.say "x", fg: :nope }
+    assert_raise_message("boom") { app.say { raise "boom" } }
+    assert_equal :dark, app.kudamono.background
+    assert_equal({ fg: :white }, app.kudamono.themed(fg: :ink))
   end
 
   test "an app run from inside another keeps what it says to itself" do

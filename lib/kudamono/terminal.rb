@@ -62,6 +62,10 @@ module Kudamono
     # How long `stop_job` waits to be stopped and to go on again.
     NAP = 0.01
     STOP_NAPS = 50
+    # What Ctrl+C and Ctrl+\ send in cooked mode, and what `Signal.trap` calls
+    # the handlers that Ruby starts with.
+    KEY_SIGNALS = %w[INT QUIT].freeze
+    RUBY_HANDLERS = %w[DEFAULT SYSTEM_DEFAULT].freeze
     FALLBACK_SIZE = [80, 24].freeze
     # What a terminal that is gone raises: EIO on Linux, and macOS the others too.
     GONE = [Errno::EIO, Errno::ENOTTY, Errno::ENXIO, Errno::EBADF].freeze
@@ -143,7 +147,7 @@ module Kudamono
     def suspend
       return yield if @suspended
 
-      begin
+      ignoring_key_signals do
         give_back
         yield
       ensure
@@ -271,6 +275,22 @@ module Kudamono
       reclaim
       write(enter)
       @suspended = false
+    end
+
+    # As system(3) does: the keys are for the program run, though the app is in the
+    # same process group. A block that does nothing rather than "IGNORE", which the
+    # program would inherit. A handler of the app's own stays.
+    def ignoring_key_signals
+      replaced = {}
+      (KEY_SIGNALS & Signal.list.keys).each do |name|
+        previous = Signal.trap(name) { nil }
+        next replaced[name] = previous if RUBY_HANDLERS.include?(previous)
+
+        Signal.trap(name, previous)
+      end
+      yield
+    ensure
+      replaced.each { |name, previous| Signal.trap(name, previous) }
     end
 
     def set?(name) = !@env[name].to_s.empty?

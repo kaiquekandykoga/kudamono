@@ -27,20 +27,27 @@ Picker = Kudamono.app do
     state.selected = 0
   end
 
-  # What is seen of a line: no colour sequences, and one spelling for each accented letter.
-  # Most lines are plain ASCII and are taken as they are, so a long list stays fast.
+  # What is seen of a line, as its label shows it, and one spelling for each accented letter.
+  # Most lines are plain ASCII and are taken as they are, and only what holds a sequence
+  # or an overstrike is cleaned, so that a long list stays fast.
   def plain(text)
-    return text if text.ascii_only? && !text.include?("\e")
+    return text if text.ascii_only? && !text.match?(/[\e\b]/)
 
-    text.gsub(/(?:\e\[|\u009B)[0-?]*[ -\/]*[@-~]/, "").unicode_normalize(:nfc)
+    text = Kudamono::Width.clean(text).tr("\n", " ") if text.match?(/[\e\b\u0080-\u009F]/)
+    text.ascii_only? ? text : text.unicode_normalize(:nfc)
   end
 
   def move(step)
     state.selected = (state.selected + step).clamp(0, [state.found.size - 1, 0].max)
   end
 
-  # A line may hold a form feed or the like, which would give it a second row.
-  def one_row(text) = text.scrub.gsub(/\R/, " ")
+  # A line may hold a form feed or an escape sequence that moves down, which would give
+  # it a second row. Only for the latter are the colours given up.
+  def one_row(text)
+    text = text.scrub.gsub(/\R/, " ")
+    seen = Kudamono::Width.clean(text)
+    seen.include?("\n") ? seen.tr("\n", " ") : text
+  end
 
   def pick
     state.picked = state.found[state.selected]

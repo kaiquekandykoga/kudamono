@@ -34,7 +34,7 @@ module Kudamono
       def queue(moves) = moves.each { |move| state.push(move) }
 
       def window(count, rows)
-        built = state.window(count, rows, @sticky, @position)
+        built = state.window(count, rows, @sticky, @position, gap: @gap)
         @count = count
         @first = built.begin
         built
@@ -78,7 +78,7 @@ module Kudamono
         offset = reveal(offset, heights, gap, rect)
         remember(heights, gap, offset) unless heights.empty?
         unbuilt = @count ? @count - @first - children.size : 0
-        state.drawn(offset, max, rect.height, before: @first, after: unbuilt, sticky: @sticky)
+        state.drawn(offset, max, rect.height, before: @first, after: unbuilt, sticky: @sticky, gap: gap)
         offset
       end
 
@@ -94,7 +94,18 @@ module Kudamono
         child = placed(:height)[index]
         canvas = drawn_aside(child, rect.width, heights[index])
         area = (moved ? canvas.area_of(widget) : cursor_area(canvas, widget)) or return offset
-        offset_showing(area, offset, heights.take(index).sum + between(index + 1, gap), rect.height)
+        above = heights.take(index).sum + between(index + 1, gap)
+        return offset if moved && cursor_in_sight?(canvas, widget, offset, above, rect.height)
+
+        offset_showing(area, offset, above, rect.height)
+      end
+
+      # Whether a widget higher than the `visible` rows has its cursor among them, as after
+      # a click in it, so that nothing has to move.
+      def cursor_in_sight?(canvas, widget, offset, above, visible)
+        return false unless widget.edit_mark && canvas.area_of(widget).height > visible
+
+        offset_showing(cursor_area(canvas, widget), offset, above, visible) == offset
       end
 
       # As near to `offset` as shows the `area` of a child that starts `above` rows

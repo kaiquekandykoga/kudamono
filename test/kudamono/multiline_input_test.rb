@@ -62,6 +62,35 @@ class MultilineInputTest < AppTestCase
     assert_equal ["say more", "-", ""], screen(ui)
   end
 
+  # An empty input of several rows with a placeholder, and a "-" below it.
+  def hinted(placeholder, rows: nil, grow: 0, height: 5)
+    start(width: 10, height: height) do
+      state body: ""
+      view do
+        input :body, multiline: true, placeholder: placeholder, height: rows, grow: grow
+        label "-"
+      end
+    end
+  end
+
+  test "with more rows the placeholder keeps its line breaks and wraps" do
+    assert_equal ["say", "more", "", "-", ""], screen(hinted("say\nmore", rows: 3))
+    assert_equal ["a long", "placeholde", "r text", "", "-"], screen(hinted("a long placeholder text", grow: 1))
+  end
+
+  test "the rows cut the rest of the placeholder off" do
+    assert_equal ["1", "2", "-", ""], screen(hinted("1\n2\n3", rows: 2, height: 4))
+  end
+
+  test "a placeholder of several rows is dim, with the cursor on its first cell" do
+    ui = hinted("say\nmore", rows: 2)
+    assert ui.style_at("ay").dim
+    assert ui.style_at("more").dim
+    assert ui.style_at(0, 0).reverse
+    assert_false ui.style_at(0, 1).reverse
+    assert hinted("\nmore", rows: 2).style_at(0, 0).reverse
+  end
+
   test "height limits the rows, and focus scrolls them to the cursor's" do
     text = "1\n2\n3\n4"
     assert_equal ["3", "4", "-"], screen(start(width: 5, height: 3) do

@@ -20,6 +20,7 @@ Chat = Kudamono.app do
     state.messages << ["You", message]
     state.draft = ""
     state.waiting += 1
+    scroll :messages, :end
     after(1.5) { answer(message) }
   end
 

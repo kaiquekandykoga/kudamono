@@ -562,6 +562,22 @@ class AppTest < AppTestCase
     assert_true screen.app.focused?(nil)
   end
 
+  test "false is the same as nil to focus, focused? and hovered?" do
+    screen = start do
+      state a: ""
+      view { input :a }
+    end
+    assert_false screen.app.focused?(false)
+    screen.app.focus(false)
+    screen.deliver
+    assert_true screen.app.focused?(false)
+    assert_true screen.app.focused?(nil)
+    assert_false screen.app.focused?(:a)
+    assert_true screen.app.hovered?(false)
+    screen.hover(0, 0)
+    assert_false screen.app.hovered?(false)
+  end
+
   test "bindings take an array of keys, and an empty one binds nothing" do
     screen = start do
       state got: []
@@ -1041,6 +1057,17 @@ class AppTest < AppTestCase
         Timeout.timeout(1, RuntimeError) { Kudamono.app { on(keys) { nil } } }
       end
       assert_match(/endless/, error.message)
+    end
+  end
+
+  test "keys without a beginning are refused, by every word that takes keys" do
+    [(.."c"), (..."c"), [..:f3]].each do |keys|
+      range = [keys].flatten.first
+      refusal = "can't take (#{range.inspect}), which has no beginning"
+      assert_raise_message("on #{refusal}") { Kudamono.app { on(keys) { nil } } }
+      assert_raise_message("keys #{refusal}") { start { view { vertical(keys: { keys => -> {} }) } } }
+      assert_raise_message("help #{refusal}") { start { view { vertical(help: { keys => "x" }) } } }
+      assert_raise_message("press #{refusal}") { bound_app("a").press(keys) }
     end
   end
 

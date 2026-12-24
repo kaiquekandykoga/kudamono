@@ -25,6 +25,28 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - It no longer shows a "�" at the end of a long file that it cuts.
 - The table example keeps its total to one row. Before, a huge one pushed the records out of sight.
 - It says what its records are sorted by only while they are. Before, it still did after one was added or changed.
+- Ctrl+C and Ctrl+\ in a program that was started in `suspend` go to that program only. Before, they also ended the app.
+- With `run(mouse: true)`, `hovered?` is false, as the terminal doesn't report where the pointer is. Before, it stayed true
+  for what had been clicked last.
+- Page Up and Page Down held down in a long list with `count:` and `scroll:` move by the pages of the list. Before, they
+  could move by those of the screen, far past where they should.
+- Such a list counts its `gap:` when it is scrolled a long way, or by several keys at once.
+- A click in an `input` that is higher than the `vertical` with `scroll:` around it leaves the text in place. Before, the
+  list jumped to the start of the text, and the cursor could be out of sight.
+- What you `say` between two runs of an app comes out when the next one starts. Before, it was lost.
+- What you `say` before a run has the colours of the `theme :light` on a light background. Before, it had those of the
+  `theme :dark`.
+- Ctrl+Tab and Ctrl+Shift+Tab work in mintty. Before, they were lost.
+- The `placeholder:` of an `input` with `multiline: true` that has several rows, by its `height:` or `grow:`, wraps and
+  keeps its line breaks. Before, it was cut to one row.
+- `nil` and `false` in place of the styles in a `label` with several looks, as in `["text", nil]`, mean none. Before,
+  they raised an error.
+- `focus(false)`, `focused?(false)` and `hovered?(false)` are the same as with `nil`.
+- `on` with a range that has no beginning raises an error that says so.
+- The chat example shows the message that you send, also after you have scrolled up.
+- The files example lists the folder again after the editor.
+- The picker example matches only what is seen of a line, and not the hidden address of a link.
+- The picker and files examples keep a line to one row also when an escape sequence in it moves the cursor down.
 
 ## [0.5.0]
 

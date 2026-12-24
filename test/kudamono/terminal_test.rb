@@ -358,6 +358,79 @@ class TerminalTest < Test::Unit::TestCase
     end
   end
 
+  # In a child, as a signal that gets through would end the whole suite. It starts
+  # from Ruby's own handlers, which a shell may have set to be ignored.
+  def in_child
+    reader, writer = IO.pipe
+    child = fork do
+      reader.close
+      %i[INT QUIT].each { |signal| Signal.trap(signal, "DEFAULT") }
+      writer << yield.inspect
+      writer.close
+      exit!
+    end
+    writer.close
+    result = reader.read
+    Process.wait(child)
+    result
+  ensure
+    reader&.close
+  end
+
+  # What a key such as Ctrl+C sends to every process of the foreground group.
+  def interrupt_self(signal)
+    Process.kill(signal, Process.pid)
+    sleep 0.05
+    :alive
+  rescue Interrupt, SignalException => e
+    e.class
+  end
+
+  test "Ctrl+C and Ctrl+\\ for a program run while suspended leave the app alone" do
+    result = in_child do
+      @terminal.open do
+        @terminal.suspend { [interrupt_self(:INT), interrupt_self(:QUIT)] }
+      end
+    end
+    assert_equal "[:alive, :alive]", result
+  end
+
+  test "suspend puts the handlers back, also after an exception" do
+    result = in_child do
+      @terminal.open do
+        during = nil
+        begin
+          @terminal.suspend do
+            # A handler rather than "IGNORE", which programs would inherit.
+            during = Signal.trap(:INT, "DEFAULT")
+            Signal.trap(:INT, during)
+            raise "boom"
+          end
+        rescue RuntimeError
+          [during.class, Signal.trap(:INT, "DEFAULT"), Signal.trap(:QUIT, "DEFAULT")]
+        end
+      end
+    end
+    assert_equal '[Proc, "DEFAULT", "DEFAULT"]', result
+  end
+
+  test "suspend leaves a handler of the app's own, and an ignored signal, in place" do
+    result = in_child do
+      heard = []
+      own = proc { heard << :int }
+      Signal.trap(:INT, &own)
+      Signal.trap(:QUIT, "IGNORE")
+      during = @terminal.open do
+        @terminal.suspend do
+          interrupt_self(:INT)
+          Signal.trap(:QUIT, "IGNORE")
+        end
+      end
+      [heard, during, Signal.trap(:INT, "DEFAULT") == own, Signal.trap(:QUIT, "DEFAULT")]
+    end
+    assert_equal '[[:int], "IGNORE", true, "IGNORE"]', result
+  end
+
   test "suspending twice over, or a run that ends within, writes nothing more" do
     @terminal.open do
       @terminal.suspend do

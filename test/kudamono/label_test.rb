@@ -308,6 +308,12 @@ class LabelTest < WidgetTestCase
                   ["c", style(bold: true)]], runs(node, 3)
   end
 
+  test "nil and false in place of a span's styles mean none" do
+    [nil, false].each do |none|
+      assert_equal runs(label([["ab"]]), 4), runs(label([["ab", none]]), 4), none.inspect
+    end
+  end
+
   test "spans of another shape and unknown styles are refused when the label is made" do
     { [[]] => "a span is a text or [text, style hash], not []",
       [["a", :red]] => "a span is a text or [text, style hash], not [\"a\", :red]",

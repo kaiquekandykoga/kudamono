@@ -570,6 +570,34 @@ class IntegrationTest < Test::Unit::TestCase
     end
   end
 
+  # A shell may have started the tests with INT ignored, which the app would inherit.
+  INTERRUPTIBLE = <<~'RUBY'
+    trap("INT", "DEFAULT")
+    Kudamono.run do
+      state seen: ""
+      on("q") { quit }
+      on("v") do
+        suspend { system(RbConfig.ruby, "-e", "trap('INT') { puts 'caught.'; exit }; puts 'ready.'; $stdout.flush; sleep 5") }
+      end
+      on { |key| state.seen += key.to_s }
+      view { label "seen=#{state.seen}." }
+    end
+  RUBY
+
+  test "ctrl+c in a program run by suspend is for that program, not the app" do
+    session("sh", "-c", ruby(INTERRUPTIBLE)) do |writer|
+      expect(/seen=\./)
+      writer.write("v")
+      expect(/ready\./)
+      writer.write("\x03")
+      expect(/caught\..*seen=\./m)
+      writer.write("x")
+      expect(/x/)
+      writer.write("q")
+      assert_restored(status: 0)
+    end
+  end
+
   test "ctrl+z goes on by itself where there is no job control to stop for" do
     session("sh", "-c", ruby(STOPPABLE)) do |writer|
       expect(/seen=\./)

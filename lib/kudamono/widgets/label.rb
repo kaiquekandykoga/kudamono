@@ -47,7 +47,7 @@ module Kudamono
 
       def parts_of(span)
         text, styles = span
-        styles = {} if span.size == 1
+        styles ||= {}
         return text, span_look(styles) if span.size.between?(1, 2) && !text.is_a?(Array) && styles.is_a?(Hash)
 
         raise ArgumentError, "a span is a text or [text, style hash], not #{span.inspect}"

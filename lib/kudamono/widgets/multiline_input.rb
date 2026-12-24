@@ -72,6 +72,9 @@ module Kudamono
 
       def line_end = (cursor...@chars.size).find { |index| @chars[index] == "\n" } || @chars.size
 
+      # Kept in lines, as the value is.
+      def placeholder_text(text) = text
+
       def insert_cleaned(text, kind = nil) = insert(text, kind)
 
       def paste(text) = insert(text)
@@ -110,6 +113,21 @@ module Kudamono
         # Up and down move by the rows as they were last drawn.
         @memory[:width] = rect.width
         super
+      end
+
+      def draw_placeholder(canvas, rect)
+        lines = placeholder_lines(rect)
+        lines.each.with_index(rect.y) do |line, y|
+          canvas.write(rect.x, y, line, style.merge(dim: true))
+        end
+        draw_cursor(canvas, rect.x, rect.y, Width.clusters(lines.first.to_s)) if focused
+      end
+
+      # One row has no room for line breaks, so shows them as spaces.
+      def placeholder_lines(rect)
+        return [Width.truncate(@placeholder.tr("\n", " "), rect.width)] if rect.height <= 1
+
+        Width.wrap(@placeholder, rect.width).first(rect.height)
       end
 
       def draw_value(canvas, rect)

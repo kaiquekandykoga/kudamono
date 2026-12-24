@@ -804,6 +804,25 @@ class KeysTest < Test::Unit::TestCase
     assert_equal %i[esc esc esc], feed("\e[91;5u\e[27;5;91~\e[51;5u")
   end
 
+  test "mintty's Ctrl+Tab, CSI 1 ; modifiers I, is Tab with those modifiers" do
+    [false, true].each do |kitty|
+      (2..8).each do |modifiers|
+        mintty, csi_u = ["\e[1;#{modifiers}I", "\e[9;#{modifiers}u"].map do |sequence|
+          Kudamono::Keys.new(kitty: kitty).feed(sequence)
+        end
+        assert_equal 1, csi_u.size, modifiers.to_s
+        assert_equal csi_u, mintty, "#{modifiers} #{kitty}"
+      end
+    end
+  end
+
+  test "focus reports are no keys" do
+    [false, true].each do |kitty|
+      parser = Kudamono::Keys.new(kitty: kitty)
+      assert_equal [], parser.feed("\e[I\e[O") + parser.flush
+    end
+  end
+
   # What a terminal sends with flag 1 of the kitty protocol, and the bytes without it.
   KITTY_AND_LEGACY = [
     ["\e[27u", "\e"],

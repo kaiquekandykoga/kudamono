@@ -550,8 +550,11 @@ module Kudamono
       end
     end
 
-    # True if the pointer is over other things than before.
+    # True if the pointer is over other things than before. Without reports of its
+    # moves, what was clicked would stay hovered for good.
     def hover(pointer)
+      return false unless mouse == :hover
+
       over = pointer ? pointer.hovered : Set[]
       return false if over == @context.hover
 

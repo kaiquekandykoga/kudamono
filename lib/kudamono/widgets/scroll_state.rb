@@ -15,7 +15,7 @@ module Kudamono
         @pending = []
         # Whether it was left at the end it follows; nil before the first draw.
         @stuck = nil
-        # What the last draw knew: the rows above, those below and the rows of a page.
+        # What the last draw knew: the rows above, those below and those in sight.
         @room = nil
         @focus = nil
         @mark = nil
@@ -39,9 +39,9 @@ module Kudamono
       def moves?(move)
         return false unless @room
 
-        up, down, page = @room
-        here = replay(@pending, 0, -up, down, page)
-        replay([move], here, -up, down, page) != here
+        up, down, visible = @room
+        here = replay(@pending, 0, -up, down, page(visible))
+        replay([move], here, -up, down, page(visible)) != here
       end
 
       # The offset to draw at, of 0 to `max`, for a list that was left at `anchor`.
@@ -52,9 +52,10 @@ module Kudamono
         offset
       end
 
-      # `before` and `after` count the children that were not built, a row at least each.
-      def drawn(offset, max, visible, before:, after:, sticky:)
-        @room = [offset + before, max - offset + after, page(visible)]
+      # `before` and `after` count the children that were not built, a row and the `gap`
+      # at least each.
+      def drawn(offset, max, visible, before:, after:, sticky:, gap: 0)
+        @room = [offset + (before * (1 + gap)), max - offset + (after * (1 + gap)), visible]
         @stuck = sticky && after.zero? && offset == max
       end
 
@@ -77,11 +78,14 @@ module Kudamono
       # of `rows` rows once the moves are made, and a screen more further down: a draw may move
       # to the focus, and Tab goes on from there before the next build. `position` is where the
       # list was left.
-      def window(count, rows, sticky, position)
+      def window(count, rows, sticky, position, gap: 0)
         rows = [rows, 1].max
+        page = @room ? page(@room.last) : rows
         anchor, moves = start(count, sticky, position)
-        anchor, moves = skip(anchor, moves, count, rows, position) if travel(moves, rows) > FAR * rows
-        reach = travel(moves, rows) + rows
+        if travel(moves, page) > FAR * rows
+          anchor, moves = skip(count, [gap, @room&.last || rows].min, page, sticky, position)
+        end
+        reach = travel(moves, page) + rows
         from = [anchor - reach - 1, 0].max
         from...[[anchor + reach + rows + 1, count].min, from].max
       end
@@ -123,17 +127,59 @@ module Kudamono
 
       def travel(moves, page) = moves.sum { |move| rows_of(move, page).abs }
 
-      # Counts a row for each child for all but a screen of a far move, so that only a
-      # few screens of children have to be built.
-      def skip(anchor, moves, count, rows, position)
-        net = moves.sum { |move| rows_of(move, rows) }
-        left = net.clamp(-rows, rows)
-        anchor = (anchor + net - left).clamp(0, count)
-        position[:first] = [anchor, count - 1].min
-        position[:cut] = 0
+      # Counts a row and the gap for each child for all but a page of a far move, so that only
+      # a few screens of children have to be built.
+      def skip(count, gap, page, sticky, position)
+        step = 1 + gap
+        content = [(count * step) - gap, 0].max
+        # Before a draw the area is unknown, so only what is past all the content is at an end.
+        max = [content - (@room&.last || 1), 0].max
+        from = follows_end?(sticky) ? max : row_of(position, count, gap)
+        here, jump, rest = walk(from, max, page)
+        # An end is left to the draw, which knows how far that really is.
+        if jump && travel(rest, page) <= FAR * page
+          @pending = [jump, *rest]
+          return start(count, sticky, position)
+        end
+
+        land(here, (here - from).clamp(-page, page), max, step, count, position)
+      end
+
+      # The row where the list was left. No more of the first child than its gap is known
+      # to be cut off.
+      def row_of(position, count, gap)
+        ([position[:first] || 0, count].min * (1 + gap)) + [position[:cut] || 0, gap].min
+      end
+
+      # Where the moves lead from the row `from`, the last end they ran into, as the key that
+      # jumps there, and the moves made since.
+      def walk(from, max, page)
+        jump, moves = JUMPS.include?(@pending.first) ? [@pending.first, @pending.drop(1)] : [nil, @pending]
+        here = { home: 0, end: max }.fetch(jump, from)
+        rest = []
+        moves.each do |move|
+          by = rows_of(move, page)
+          if (by.positive? && here + by >= max) || (by.negative? && here + by <= 0)
+            jump = by.positive? ? :end : :home
+            here = by.positive? ? max : 0
+            rest = []
+          else
+            here += by
+            rest << move
+          end
+        end
+        [here, jump, rest]
+      end
+
+      # Puts the list `left` rows short of the row `here`, for the draw to move the rest.
+      def land(here, left, max, step, count, position)
+        anchor, cut = (here - left).divmod(step)
+        position[:first] = anchor.clamp(0, [count - 1, 0].max)
+        position[:cut] = cut
+        @room &&= [here - left, [max - here + left, 0].max, @room.last]
         @stuck = false
         @pending = [left]
-        [anchor, @pending]
+        [position[:first], @pending]
       end
     end
   end

@@ -31,7 +31,7 @@ module Kudamono
         @memory = memory
         @on_enter = on_enter
         @copy = copy
-        @placeholder = Width.clean(placeholder || "").tr("\n", " ")
+        @placeholder = placeholder_text(Width.clean(placeholder || ""))
         @mask = mask && mask_glyph(mask)
         @value = Width.clean(@state[@field])
         split_value(@value)
@@ -96,6 +96,8 @@ module Kudamono
       end
 
       private
+
+      def placeholder_text(text) = text.tr("\n", " ")
 
       def split_value(text) = @chars = Width.clusters(text).to_a
 

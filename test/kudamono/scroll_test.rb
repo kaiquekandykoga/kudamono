@@ -479,6 +479,40 @@ class ScrollTest < AppTestCase
     assert_equal %w[1 2 3], screen.to_s.split
   end
 
+  # Six lines of text, with the cursor after the last, in a list of three rows.
+  def tall_input
+    start(height: 3) do
+      state note: "1\n2\n3\n4\n5\n6"
+      view { vertical(name: :form, scroll: true, grow: 1) { input :note, multiline: true } }
+    end
+  end
+
+  test "a click in an input higher than the list leaves what was clicked in place" do
+    screen = tall_input
+    screen.press(:page_down)
+    assert_equal %w[3 4 5], screen.to_s.split
+    screen.click(0, 1)
+    assert screen.app.focused?(:note)
+    assert_equal %w[3 4 5], screen.to_s.split
+  end
+
+  test "a click in a tall input below a label leaves what was clicked in place" do
+    screen = start(height: 3) do
+      state note: "1\n2\n3\n4\n5\n6"
+      view do
+        vertical(name: :form, scroll: true, grow: 1) do
+          label "h"
+          input :note, multiline: true
+        end
+      end
+    end
+    screen.press(:page_down)
+    assert_equal %w[2 3 4], screen.to_s.split
+    screen.click(0, 1)
+    assert screen.app.focused?(:note)
+    assert_equal %w[2 3 4], screen.to_s.split
+  end
+
   test "it follows the focus into a scroller inside" do
     screen = start(height: 4) do
       view do
@@ -685,6 +719,30 @@ class ScrollTest < AppTestCase
       end
     end
     start(app, height: 5)
+  end
+
+  # A counted list of numbered rows that scrolls when "j" runs the block.
+  def held(count, screen: 12, **options, &moves)
+    app = Kudamono.app do
+      on("j") { instance_exec(&moves) }
+      view { vertical(name: :list, count: count, scroll: true, **options) { |i| label "row #{i}" } }
+    end
+    start(app, height: screen)
+  end
+
+  test "page keys that come together go by the page of a counted list, not of the screen" do
+    screen = held(1000, height: 4, border: :single) { 30.times { scroll :list, :page_down } }
+    assert_equal 30, first(screen.press("j"))
+  end
+
+  test "a very long way in a counted list counts the gaps of the children that are not built" do
+    screen = held(1000, height: 5, gap: 1) { scroll :list, 100 }
+    assert_equal 50, first(screen.press("j"))
+  end
+
+  test "keys that come together reach the start of a counted list with gaps" do
+    screen = held(19, height: 9, gap: 1, scroll: :end) { 24.times { scroll :list, :page_up } }
+    assert_equal 0, first(screen.press("j"))
   end
 
   test "a list that a block has yet to show is scrolled once it is there" do

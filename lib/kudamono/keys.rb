@@ -347,6 +347,8 @@ module Kudamono
       # st sends Delete as a bare CSI P, which is F1 only under the kitty protocol.
       when "P" then params.empty? && !@kitty ? :delete : csi_final(params, final)
       when "h" then :insert if params == "4" # st again
+      # mintty's Ctrl+Tab. A bare CSI I says that the window has got the focus.
+      when "I" then Keys.modified(:tab, held_in(params)) if params.match?(/\A1;[2-8]\z/)
       # Two numbers that do not start with 1 report where the cursor is.
       when "R" then csi_final(params, final) unless params.match?(/\A(?!1;)\d+;\d+\z/)
       else csi_final(params, final) || ST["#{params}#{final}"]

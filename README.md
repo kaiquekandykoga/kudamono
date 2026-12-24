@@ -113,8 +113,8 @@ A block may also be a symbol that names a method of the app, private ones includ
 | `scroll(:name, by)` | Scroll a `vertical` that has `scroll:`, by a number of rows or a key such as `:page_up` |
 
 To run another program, such as an editor, `suspend` the app. The terminal is as it was
-before the app while the block runs, and then the app is drawn again. `suspend` returns
-what the block does:
+before the app while the block runs, and then the app is drawn again. Ctrl+C goes to
+that program, and doesn't end the app. `suspend` returns what the block does:
 
 ```ruby
 on("e") { suspend { system("vim", "notes.txt") } }
@@ -155,8 +155,10 @@ say "Built #{file}", fg: :green
 say { horizontal(gap: 1) { label "✓", fg: :green; label file } }
 ```
 
-What you say before `run` comes out when it starts, and what you say just before `quit` is
+What you say before `run`, or between two runs, comes out when it starts, and what you say just before `quit` is
 still printed. Without `inline: true` there is nothing above the app, so `say` raises.
+As with the view, a block should only describe: outside of a run it is called twice if the app has a `theme :light`
+or `:dark`.
 
 An app also works in a pipe. If stdin or stdout is not a terminal, it uses the
 terminal that the command was started from, and leaves your data alone. So

@@ -90,6 +90,7 @@ module Kudamono
     # A range of control keys is not meant to take over Tab, Enter and Backspace.
     def self.each_in_range(range, word, &block)
       refuse_endless(range, word) if range.end.nil? || range.end == Float::INFINITY
+      raise ArgumentError, "#{word} can't take (#{range.inspect}), which has no beginning" if range.begin.nil?
 
       (numbered(range) || range).each do |key|
         each_of(key, word, &block) unless SAME_BYTE.key?(lower_control(key.to_s).to_sym)
@@ -236,17 +237,20 @@ module Kudamono
     # Builds what the block adds apart from the view, to be printed.
     def say(&block)
       raise Error, "say can't be used inside view" if building?
-      # Nothing would print it after the end.
-      return if @quit || @over
+      # Nothing would print it after a quit, unless this run is over: then the next does.
+      return if @quit && !@over
       raise Error, NEEDS_INLINE if @inline == false
 
-      root = Widgets::Vertical.new
-      aside(root, &block)
-      @said << root
+      # Outside of a run the background it will be printed on isn't known yet, and
+      # colours are settled as widgets are built, so it is built for each.
+      backgrounds = asks_background? && !@clock ? %i[light dark] : [@background]
+      @said << backgrounds.to_h { |background| [background, built_on(background, &block)] }
       nil
     end
 
-    def take_said = @said.shift(@said.size)
+    # The answer to the question about the background can come after a `say` in a
+    # run, which was built only once.
+    def take_said = @said.shift(@said.size).map { |roots| roots.fetch(@background) { roots.values.first } }
 
     # Delays asked for before the run count from here.
     def begin_run(clock, inline)
@@ -320,7 +324,7 @@ module Kudamono
     def key_for(name)
       return symbol(name) if name.respond_to?(:to_sym)
 
-      symbol(name.to_s) unless name.nil?
+      symbol(name.to_s) if name
     end
 
     def hovered?(name, index)
@@ -440,8 +444,7 @@ module Kudamono
     # What an input is built with. `source` holds the `in:` and `name:` it was given.
     def binding_for(app, key, block, source)
       bound = source.key?(:in) ? { state: Field.new(source[:in], key) } : state_binding(key)
-      # false is no name, as it is for a button or a layout.
-      id = key_for(source[:name] || nil) || (source.key?(:in) ? bound[:state].identity : bound[:field])
+      id = key_for(source[:name]) || (source.key?(:in) ? bound[:state].identity : bound[:field])
       on_enter = block && ->(*args) { run_block(app, block, *args) }
       edited = source.key?(:in) ? bound[:state].identity : bound[:field]
       { key: id, **bound, memory: memory_of(id, edited), on_enter: on_enter, copy: method(:copy) }
@@ -467,6 +470,17 @@ module Kudamono
 
     # Whether what runs is part of the view, which every build or paint runs again.
     def building? = !@containers.empty? || @drawing
+
+    # The widgets of the block, built aside with the colours of `background`.
+    def built_on(background, &block)
+      unless background == @background
+        kept = [@background, @theme]
+        self.background = background
+      end
+      Widgets::Vertical.new.tap { |root| aside(root, &block) }
+    ensure
+      @background, @theme = kept if kept
+    end
 
     # Collects the widgets the block adds, leaving what is remembered about the
     # view's own alone: these are drawn once and never focused.

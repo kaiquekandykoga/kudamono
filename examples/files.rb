@@ -7,9 +7,12 @@ require "shellwords"
 Files = Kudamono.app do
   title "Files"
   # `kind` says what `lines` are: :text, :folder or :note.
-  state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0, status: nil, split: nil
+  state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0, status: nil, split: nil, relisted: false
 
   on(change: %i[folder selected]) do
+    # Not a move to another entry: `relist` has seen to the line and the status.
+    next state.relisted = false if state.relisted
+
     state.line = 0
     state.status = nil
     show
@@ -21,11 +24,11 @@ Files = Kudamono.app do
   end
   on("q", :esc, help: "quit") { quit }
 
-  def browse(folder, from: nil)
+  def browse(folder, from: nil, at: 0)
     state.folder = File.expand_path(folder).dup.force_encoding(Encoding::UTF_8)
     parent = state.folder == "/" ? [] : ["../"]
     state.entries = parent + (entries(state.folder) || [])
-    state.selected = state.entries.index(from) || 0
+    state.selected = state.entries.index(from) || at.clamp(0, [state.entries.size - 1, 0].max)
     state.line = 0
     show
   end
@@ -87,9 +90,22 @@ Files = Kudamono.app do
 
     editor = ENV["EDITOR"].to_s.strip.empty? ? "vi" : ENV["EDITOR"]
     ran = run_editor(editor)
-    show
-    state.line = state.line.clamp(0, [state.lines.size - 1, 0].max)
+    relist
     state.status = "cannot run #{editor}" if ran.nil?
+  end
+
+  # The editor may have made, removed or renamed files.
+  def relist
+    name = state.entries[state.selected]
+    at = state.selected
+    line = state.line
+    browse(state.folder, from: name, at: at)
+    if state.entries[state.selected] == name
+      state.line = line.clamp(0, [state.lines.size - 1, 0].max)
+    else
+      state.status = nil
+    end
+    state.relisted = state.selected != at
   end
 
   # nil if the editor cannot be run, as `system` says.
@@ -117,8 +133,13 @@ Files = Kudamono.app do
   # The selected row is reversed, and dimmer in a pane without the focus.
   def marked(chosen, pane) = { reverse: chosen, dim: chosen && !focused?(pane) }
 
-  # A name, a path or a line may hold a line break, which would give it a second row.
-  def one_row(text) = text.scrub.gsub(/\R/, " ")
+  # A name, a path or a line may hold a line break or an escape sequence that moves down,
+  # which would give it a second row. Only for the latter are the colours given up.
+  def one_row(text)
+    text = text.scrub.gsub(/\R/, " ")
+    seen = Kudamono::Width.clean(text)
+    seen.include?("\n") ? seen.tr("\n", " ") : text
+  end
 
   def name_label(name, **look)
     folder = name.end_with?("/")
