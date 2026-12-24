@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.0]
+
 ### Added
 
 - `input :title, in: todo` edits a value of a hash, an item of an array or an attribute of any
