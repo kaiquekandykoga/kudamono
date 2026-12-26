@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.2]
+
 ### Fixed
 
 - `focus` on the widget that already has it brings it back into sight in a `vertical` with `scroll:`. Before, nothing
