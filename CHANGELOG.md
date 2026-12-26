@@ -5,6 +5,29 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The text of a focused `input` that is longer than its room stays in place while the cursor moves through it. Before, the
+  cursor stayed at the right edge, and the text moved under it.
+- So do the rows of an `input` with `multiline: true`. Before, the cursor stayed on the last row in sight.
+- An `input` with `multiline: true` keeps the tabs of its text, and of what is pasted. Before, the first key typed turned
+  them all into spaces.
+- A `label` fills its lines with Chinese and Japanese text, which can break between most characters. Before, a run of it was
+  moved to the next line as one word.
+- An `input` with `multiline: true` wraps such text in the same way.
+- The keys that move, select or delete by a word take the text of an `input` with a `mask:` as one word. Before, they showed
+  where its spaces are.
+- The steps example reports a step that overflows the stack. Before, it went on for ever.
+- It gives the reason of a failure whose message is in UTF-16. Before, it crashed.
+- It gives the reason of a failure whose message starts with a line of nothing but escape sequences. Before, it was blank.
+- The output example carries a colour on to the next lines until the command resets it, as a terminal does.
+- It breaks an endless line before an escape sequence, not inside it. Before, the rest of the sequence was shown as text.
+- The table example no longer reads an amount such as "1_000" as 1000.
+- Ctrl+O sorts it by the same field again when records are out of order. Before, it went on to the next field.
+- Ctrl+D keeps the focus in the same column. Before, it went to the name.
+- The files example says when it shows only the first 256 KB of a file.
+- It says "nothing to list" for an empty folder. Before, the pane was blank.
+
 ## [0.5.2]
 
 ### Fixed

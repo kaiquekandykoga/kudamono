@@ -64,9 +64,24 @@ class InputRowsTest < Test::Unit::TestCase
     assert_equal [8, 8, 9, 10], [0, 1, 2, 9].map { |column| layout.position(2, column) }
   end
 
+  test "wraps between Chinese and Japanese characters, as a label does" do
+    assert_equal ["abc 日本語", "日本語日本", ""], shown("abc 日本語日本語日本", 10)
+    assert_equal ["日本", "語。日", "本"], shown("日本語。日本", 6)
+    assert_equal ["ab ", "「日"], shown("ab 「日", 5)
+    assert_equal ["日 ", "（本"], shown("日 （本", 5)
+    assert_equal ["abc", "日"], shown("abc日", 4)
+    assert_equal ["한글 ", "한글"], shown("한글 한글", 8)
+  end
+
+  test "every row of Japanese leaves the cursor a cell" do
+    assert_equal ["日本", ""], shown("日本", 4)
+    assert_equal ["日本", "", "語"], shown("日本\n語", 4)
+    assert_equal ["日。", "。。", ""], shown("日。。。", 4)
+  end
+
   test "lays out a long text quickly" do
     started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    ["a" * 100_000, "a " * 50_000, "\n" * 100_000, "a #{"b" * 100_000}"].each do |text|
+    ["a" * 100_000, "a " * 50_000, "\n" * 100_000, "a #{"b" * 100_000}", "日" * 20_000].each do |text|
       layout = rows(text, 80)
       1000.times { |n| layout.column(n * 100) }
     end

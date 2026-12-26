@@ -34,10 +34,28 @@ Output = Kudamono.app do
     cells.map { |cell| cell + " " * (8 - (Kudamono::Width.of(Kudamono::Width.clean(cell)) % 8)) }.join + last.to_s
   end
 
-  # Only the last lines can be seen, so an endless command must not pile them up.
+  # A finished line. Its colours carry on to the next ones until they are reset.
   def add(line)
-    state.lines << as_shown(line)
+    show line
+    @look = look_after(line)
+  end
+
+  # Only the last lines can be seen, so an endless command must not pile them up.
+  def show(line)
+    before, shown, = around_shown(line.b)
+    state.lines << (look_after(before) + shown).force_encoding(Encoding::UTF_8)
     state.lines.shift if state.lines.size > 1_000
+  end
+
+  # The one sequence that selects what is in force once `bytes` are written after the
+  # finished lines, or "" if that is the plain look.
+  def look_after(bytes)
+    look = @look.to_s
+    return look unless bytes.include?("\e")
+
+    # On a line of its own, the "x" can't end a sequence that is cut short.
+    overrides = Kudamono::Ansi.parse("#{look}#{bytes}\nx").last.last
+    overrides.empty? ? "" : Kudamono::Style.new(**overrides).to_s
   end
 
   # What the command wrote, in whatever pieces it came. A line without a newline yet is the
@@ -49,7 +67,7 @@ Output = Kudamono.app do
     @rest = bounded(still_shown(@rest.to_s))
     partial = without_cut_character(@rest)
     @open = !partial.empty?
-    add partial if @open
+    show partial if @open
   end
 
   # At the end an unfinished line is as finished as it gets, cut characters and all.
@@ -57,23 +75,44 @@ Output = Kudamono.app do
     receive("\n") unless @rest.to_s.empty?
   end
 
-  # Without what a carriage return has printed over. That return stays, and what follows it,
-  # while nothing shows there: more may be read that does.
+  # Without what a carriage return has printed over, but for its colours. That return
+  # stays, and what follows it, while nothing shows there: more may be read that does.
   def still_shown(bytes)
     before, found, tail = bytes.rpartition("\r")
     return bytes if found.empty? || !tail.match?(SILENT)
 
-    "#{after_return(before)}\r#{tail}"
+    head, shown, after = around_shown(before)
+    kept = stand_in("", head) + shown
+    # Behind a return of its own, so that the next time it is folded in again.
+    colours = stand_in(kept, after)
+    kept << "\r#{colours}" unless colours.empty?
+    "#{kept}\r#{tail}"
+  end
+
+  # What takes the place of `dropped` after `kept`: nothing, if it leaves the look as it was.
+  def stand_in(kept, dropped)
+    was = look_after(kept)
+    now = look_after(kept + dropped)
+    return "" if now == was
+
+    now.empty? ? "\e[0m" : now
   end
 
   # A line that doesn't end is broken off, so that it can't grow without limit.
   def bounded(bytes)
     while bytes.bytesize > 65_536
-      head = without_cut_character(bytes.byteslice(0, 65_536))
+      head = without_cut_sequence(without_cut_character(bytes.byteslice(0, 65_536)))
       add head
       bytes = bytes.byteslice(head.bytesize..)
     end
     bytes
+  end
+
+  # Without the start of an escape sequence at the end, unless that is all there is:
+  # something has to be broken off.
+  def without_cut_sequence(bytes)
+    cut = bytes.sub(/\e(?:\][^\a\e]*\e?|\[[0-?]*[ -\/]*|[ -\/]*)\z/n, "")
+    cut.empty? ? bytes : cut
   end
 
   # Without the start of a character whose other bytes are still to come.
@@ -81,10 +120,15 @@ Output = Kudamono.app do
     bytes.sub(/(?:[\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})\z/n, "")
   end
 
-  # As a terminal shows it: what follows the last carriage return that has text after it.
-  def as_shown(line) = after_return(line.b).force_encoding(Encoding::UTF_8)
+  # What comes before what a terminal shows of a line, that, and what comes after: it
+  # shows what follows the last carriage return that has text after it.
+  def around_shown(bytes)
+    parts = bytes.split("\r")
+    at = parts.rindex { |part| !part.match?(SILENT) }
+    return [bytes, "", ""] unless at
 
-  def after_return(bytes) = bytes.split("\r").reverse_each.find { |part| !part.match?(SILENT) }.to_s
+    [parts[0...at].join, parts[at], parts[(at + 1)..].join]
+  end
 
   # Runs the command in its own process group, so `stop` reaches its children too.
   def follow(*command)

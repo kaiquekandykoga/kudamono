@@ -66,13 +66,15 @@ module Kudamono
       def start_row(at, used = 0)
         @starts << at
         @used = used
-        # Where the row can be broken: after its last space, with the columns up to there.
+        # Where the row can be broken last, with the columns up to there.
         @break = nil
       end
 
       def add(glyph, at)
         space = glyph.match?(SPACE)
         width = @widths[at]
+        # As a label breaks text without spaces.
+        @break = [at, @used] if at > @starts.last && Width.break_between?(@glyphs[at - 1], glyph)
         # A space that does not fit starts the next row, so it takes no word with it.
         wrap_word(at) if !space && width.positive? && overflows?(width)
         start_row(at) if overflows?(width) && at > @starts.last

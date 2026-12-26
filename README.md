@@ -9,7 +9,7 @@ only what changed. It has no runtime dependencies and needs Ruby 3.2 or newer.
 
 ![A file browser made with Kudamono: a list of files on the left, the text of the selected one on the right](docs/screenshot.png)
 
-That is `examples/files.rb`, about 170 lines of Ruby.
+That is `examples/files.rb`, about 240 lines of Ruby.
 
 The view is made of eight primitives: the layouts `vertical`, `horizontal`,
 `grid` and `overlay`, and the widgets `label`, `input`, `button` and `draw`. Everything
@@ -403,7 +403,7 @@ to the end; one that leaves the text equal doesn't.
 With `multiline: true`, an `input` holds several lines, wraps them, and is as high as they
 are, unless it has a `height:` or `grow:`; then it scrolls. Enter starts a new line. If
 it has a block, Enter runs that, and Alt+Enter starts a new line, as does Shift+Enter in
-terminals that can tell it from Enter:
+terminals that can tell it from Enter. Tabs stay in the text, each drawn as one space:
 
 ```ruby
 input :message, multiline: true, height: 5

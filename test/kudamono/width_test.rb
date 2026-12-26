@@ -503,3 +503,64 @@ class WidthTrimTest < Test::Unit::TestCase
     assert_equal [""], W.wrap("", 5)
   end
 end
+
+class WidthCjkWrapTest < Test::Unit::TestCase
+  W = Kudamono::Width
+
+  test "clean keeps tabs only when asked, and drops the other controls" do
+    assert_equal "a\tb\nc", W.clean("a\tb\a\vc", tabs: true)
+    assert_equal "a b", W.clean("a\tb")
+  end
+
+  test "wrap breaks between Chinese and Japanese characters" do
+    assert_equal ["abc 日本語", "日本語日本"], W.wrap("abc 日本語日本語日本", 10)
+    assert_equal ["ひら", "がな"], W.wrap("ひらがな", 4)
+    assert_equal ["カタ", "カナ"], W.wrap("カタカナ", 5)
+    assert_equal ["abc", "日"], W.wrap("abc日", 4)
+    assert_equal ["日本", "abc"], W.wrap("日本abc", 5)
+  end
+
+  test "wrap does not start a line with closing punctuation or small kana" do
+    assert_equal ["日本", "語。日", "本"], W.wrap("日本語。日本", 6)
+    "、。，．・：；？！ー々）」』】〕〉》］｝’”…ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.!?:;)]}".each_char do |mark|
+      lines = W.wrap("日本#{mark}", 4)
+      assert_equal ["日", "本#{mark}"], lines, mark.dump
+    end
+  end
+
+  test "wrap does not end a line with opening punctuation" do
+    "（「『【〔〈《［｛‘“([{".each_char do |mark|
+      assert_equal ["日", "#{mark}本"], W.wrap("日#{mark}本", W.of("日#{mark}")), mark.dump
+    end
+  end
+
+  test "wrap keeps breaking Hangul and Latin at spaces" do
+    assert_equal ["한글", "한글"], W.wrap("한글 한글", 6)
+    assert_equal ["ab", "한글"], W.wrap("ab 한글", 5)
+    assert_equal ["a", "bcd"], W.wrap("a bcd", 4)
+    assert_equal ["ab", "cd（e", "f）"], W.wrap("ab cd（ef）", 5)
+  end
+
+  test "wrap does not break at a no-break space or word joiner next to them" do
+    ["\u00A0", "\u2007", "\u202F", "\u2060"].each do |glue|
+      assert_equal ["a", "1#{glue}円"], W.wrap("a 1#{glue}円", 4), glue.dump
+    end
+  end
+
+  test "wrap never cuts inside a cluster" do
+    ["か\u3099", "葛\u{E0100}"].each do |cluster|
+      assert_equal [cluster * 2, cluster], W.wrap(cluster * 3, 5), cluster.dump
+    end
+  end
+
+  test "wrap chops what cannot be broken and does not fit a line" do
+    assert_equal ["日。", "。。"], W.wrap("日。。。", 4)
+  end
+
+  test "wrap stays quick on long and hostile Japanese" do
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    ["日" * 30_000, "日#{"。" * 30_000}", "（" * 30_000 + "日", "日\u200B" * 15_000, "#{" " * 30_000}#{"日" * 100}"]
+      .each { |text| [2, 80, 500_000].each { |columns| W.wrap(text, columns) } }
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
+  end
+end

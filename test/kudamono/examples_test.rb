@@ -1262,6 +1262,91 @@ class ExamplesTest < AppTestCase
     screen.press(:enter)
     assert_equal "caf\xE9.txt".b, screen.state.picked.b
   end
+
+  test "output carries a colour on to the following lines until it is reset" do
+    screen = start(Output, width: 30, height: 8)
+    reading(screen, "\e[31mred\nstill\e[0m\nplain\n")
+    assert_equal :red, screen.style_at("still").fg
+    assert_nil screen.style_at("plain").fg
+  end
+
+  test "output keeps the colour that a carriage return prints over" do
+    ["\e[32m10%\r20%", ["\e[32m10%\r", "20%"], ["\e[32m10%\r20%\r", "30%\r", "20%"]].each do |reads|
+      screen = start(Output, width: 30, height: 6)
+      reading(screen, *reads)
+      assert_equal :green, screen.style_at("20%").fg, reads.inspect
+    end
+  end
+
+  test "output takes a reset that was printed over" do
+    screen = start(Output, width: 30, height: 6)
+    reading(screen, "\e[31mred\n\e[0m10%\r", "20%\n")
+    assert_nil screen.style_at("20%").fg
+  end
+
+  test "output does not count an unfinished line twice" do
+    screen = start(Output, width: 30, height: 6)
+    reading(screen, "a\e[31mb", "c\e[0m", "d\n")
+    assert_nil screen.style_at("a").fg
+    assert_equal :red, screen.style_at("bc").fg
+    assert_nil screen.style_at("d").fg
+  end
+
+  test "output keeps the carried colour short, however often it is set" do
+    screen = start(Output, width: 30, height: 6)
+    reading(screen, "\e[31m\e[39m\e[1m\n" * 500, "x\n")
+    assert_operator screen.state.lines.last.bytesize, :<, 12
+    assert screen.style_at("x").bold
+  end
+
+  test "output does not pile up colours that are printed over" do
+    screen = start(Output, width: 30, height: 6)
+    reading(screen, *["abc#{"\r\e[31m" * 4_000}"] * 9)
+    assert_operator screen.app.instance_variable_get(:@rest).bytesize, :<, 40
+    reading(screen, "\ndef\n")
+    assert_equal :red, screen.style_at("def").fg
+  end
+
+  test "output breaks an endless line before a sequence, not inside one" do
+    ["\e[31m", "\e]8;;http://a\e\\", "\e(B"].each do |sequence|
+      1.upto(sequence.bytesize - 1) do |cut|
+        screen = start(Output, width: 30, height: 6)
+        head = "x" * (65_536 - cut)
+        lines = reading(screen, "#{head}#{sequence}red line")
+        assert_equal [head, "red line"], seen(lines), "#{sequence.inspect} cut after #{cut}"
+      end
+    end
+  end
+
+  test "output gets through an endless line of unfinished sequences" do
+    screen = start(Output, width: 30, height: 6)
+    ["\e[;;;;" * 20_000, "\e[#{";" * 100_000}", "\e]" * 50_000].each do |bytes|
+      reading(screen, bytes, "\n")
+    end
+    assert_true screen.running?
+  end
+
+  test "files says in the pane's title that only the start of a file was read" do
+    browsing do |screen, dir|
+      File.write(File.join(dir, "big.log"), "x\n" * 131_073)
+      File.write(File.join(dir, "whole.log"), "x\n" * 131_072)
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "big.log")
+      assert_include screen.to_s, "big.log (first 256 KB)"
+      select(screen, "whole.log")
+      assert_not_include screen.to_s, "256 KB"
+    end
+  end
+
+  test "files says that there is nothing to list in a folder, rather than show a blank pane" do
+    browsing do |screen, dir|
+      File.delete(File.join(dir, "src", "main.rb"))
+      File.write(File.join(dir, "src", ".keep"), "")
+      select(screen, "src/")
+      assert_include screen.to_s, "nothing to list"
+    end
+  end
 end
 
 class NewExamplesTest < AppTestCase
@@ -1470,6 +1555,8 @@ class NewExamplesTest < AppTestCase
     screen.press(:ctrl_u)
     screen.type("aaa")
     assert_not_include screen.to_s, "sorted by"
+    screen.press(:ctrl_o)
+    assert_include screen.to_s, "sorted by name"
     screen.press(:ctrl_o)
     assert_include screen.to_s, "sorted by amount"
     screen.state.items.first.amount = "9"
@@ -1699,6 +1786,52 @@ class NewExamplesTest < AppTestCase
         assert_equal "stopped", screen.said, key.inspect
         assert_false screen.running?
       end
+    end
+  end
+
+  test "steps reports a step that overflows the stack" do
+    stepping do |screen|
+      screen.app.work([["Fetch", 1]]) { raise SystemStackError, "stack level too deep" }.join
+      screen.deliver
+      assert_equal "\u2717 Fetch stack level too deep", screen.said
+      assert_false screen.running?
+    end
+  end
+
+  test "steps gives a reason from a message in another encoding, or behind escape sequences" do
+    { "bad".encode("UTF-16LE") => "\u2717 Fetch bad",
+      "\e[0m\n\e[31mreal reason\e[0m" => "\u2717 Fetch real reason" }.each do |message, said|
+      stepping do |screen|
+        # A step that fails to report its failure would leave the thread dead.
+        screen.app.work([["Fetch", 1]]) { raise message }.join
+        screen.deliver
+        assert_equal said, screen.said, message.inspect
+      end
+    end
+  end
+
+  test "table reads no number with underscores" do
+    assert_equal [0, 0, 0], ["1_000", "1_0.5", "1e1_0"].map { |text| Supply.number(text) }
+  end
+
+  test "table sorts by the same field again when its records are out of that order" do
+    screen = stock
+    screen.press(:ctrl_o, :ctrl_u)
+    screen.type("zzz")
+    assert_not_include screen.to_s, "sorted by"
+    screen.press(:ctrl_o)
+    assert_equal %w[Sugar Tea zzz], names(screen)
+    assert_include screen.to_s, "sorted by name"
+    screen.press(:ctrl_o)
+    assert_include screen.to_s, "sorted by amount"
+  end
+
+  test "table stays in the same column when it deletes a row" do
+    { 1 => :amount, 2 => :price }.each do |tabs, field|
+      screen = stock
+      screen.press(*[:tab] * tabs, :ctrl_d)
+      tea = screen.state.items.first
+      assert screen.app.focused?(screen.app.cell(tea, field)), field.to_s
     end
   end
 end

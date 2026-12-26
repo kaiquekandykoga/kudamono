@@ -8,7 +8,7 @@ Files = Kudamono.app do
   title "Files"
   # `kind` says what `lines` are: :text, :folder or :note.
   state folder: "/", entries: [], selected: 0, kind: :note, lines: [], line: 0,
-        status: nil, unlisted: nil, split: nil, relisted: false
+        status: nil, unlisted: nil, split: nil, relisted: false, cut: false
 
   on(change: %i[folder selected]) do
     # Not a move to another entry: `relist` has seen to the line and the status.
@@ -64,14 +64,16 @@ Files = Kudamono.app do
   def path = File.expand_path(File.join(state.folder, state.entries[state.selected].to_s))
 
   def show
-    state.kind, state.lines = read(path)
+    state.kind, state.lines, state.cut = read(path)
   end
 
   def read(path)
     stat = File.stat(path)
     if stat.directory?
       names = entries(path)
-      return names ? [:folder, names] : [:note, ["cannot be read"]]
+      return [:note, ["cannot be read"]] unless names
+
+      return names.empty? ? [:note, ["nothing to list"]] : [:folder, names]
     end
     # A FIFO or a device may never end.
     return [:note, ["not a regular file"]] unless stat.file?
@@ -80,8 +82,9 @@ Files = Kudamono.app do
     return [:note, ["empty file"]] if data.empty?
     return [:note, ["binary file"]] if data.byteslice(0, 1024).include?("\0")
 
-    data = without_cut_character(data) if stat.size > data.bytesize
-    [:text, data.force_encoding(Encoding::UTF_8).scrub.lines(chomp: true)]
+    cut = stat.size > data.bytesize
+    data = without_cut_character(data) if cut
+    [:text, data.force_encoding(Encoding::UTF_8).scrub.lines(chomp: true), cut]
   rescue SystemCallError
     [:note, ["cannot be read"]]
   end
@@ -90,6 +93,9 @@ Files = Kudamono.app do
   def without_cut_character(data)
     data.sub(/(?:[\xC2-\xDF]|[\xE0-\xEF][\x80-\xBF]?|[\xF0-\xF4][\x80-\xBF]{0,2})\z/n, "")
   end
+
+  # A file of which only the start was read says so, as its end would else pass for the end.
+  def text_title = "#{File.basename(path)}#{" (first 256 KB)" if state.cut}"
 
   def open_entry
     # A pattern would raise on a name that is not valid UTF-8.
@@ -211,7 +217,7 @@ Files = Kudamono.app do
         name_label(state.entries[index], **marked(index == state.selected, :files))
       end
       divider
-      vertical name: :text, grow: 2, title: File.basename(path), **frame(:text),
+      vertical name: :text, grow: 2, title: text_title, **frame(:text),
                count: state.lines.size, scroll_to: state.line,
                keys: list_keys(state.line, state.lines.size) { |row| state.line = row },
                help: { tab: "pane" } do |index|

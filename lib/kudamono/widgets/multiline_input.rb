@@ -79,6 +79,9 @@ module Kudamono
       # Kept in lines, as the value is.
       def placeholder_text(text) = text
 
+      # Tabs are part of the text, though drawn as one space.
+      def cleaned(value) = Width.clean(value, tabs: true)
+
       def insert_cleaned(text, kind = nil) = insert(text, kind)
 
       def paste(text) = insert(text)

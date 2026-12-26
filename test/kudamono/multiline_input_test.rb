@@ -119,7 +119,7 @@ class MultilineInputTest < AppTestCase
   # Shows rows 6 to 8 and a click on "7", which the cursor is then on.
   def clicked
     ui = editor("1\n2\n3\n4\n5\n6\n7\n8\n9", height: 3)
-    ui.press(:up).click("7")
+    ui.press(:up, :up, :up).click("7")
   end
 
   def rows(ui) = screen(ui).join(" ")
@@ -137,8 +137,8 @@ class MultilineInputTest < AppTestCase
   end
 
   test "the clicked view moves to show a cursor that leaves it" do
-    ui = clicked.press(:up, :up)
-    # Past the top the hold is over, and the cursor's row is the last again.
+    # Above the view and two rows back down, to its last row.
+    ui = clicked.press(:up, :up, :up, :up, :down, :down)
     assert_equal "3 4 5", rows(ui)
     assert ui.style_at("5").reverse
     assert_equal "7 8 9", rows(clicked.press(:down, :down))
@@ -164,12 +164,12 @@ class MultilineInputTest < AppTestCase
 
   test "a clicked view does not leave rows after the text when it grows taller" do
     ui = clicked_above_the_end(grow: 1).resize(10, 5)
-    assert_equal ["2", "3", "4", "5", "6"], screen(ui)
+    assert_equal ["4", "5", "6", "7", "8"], screen(ui)
   end
 
   test "a clicked view keeps the cursor in sight when the size changes" do
     ui = editor("1\n2\n3\n4\n5\n6", height: 3, grow: 1)
-    ui.press(:up).click("4")
+    ui.press(:up, :up, :up).click("4")
     ui.resize(10, 2)
     assert_equal ["3", "4"], screen(ui)
     assert ui.style_at("4").reverse
@@ -353,7 +353,7 @@ class MultilineInputTest < AppTestCase
     ui = editor("a\r\nb\tc").press(:left, :up)
     assert_equal "a\r\nb\tc", ui.state.body
     ui.type("!")
-    assert_equal "a!\nb c", ui.state.body
+    assert_equal "a!\nb\tc", ui.state.body
   end
 
   test "empty, only newlines, combining characters and emoji" do
@@ -478,5 +478,71 @@ class MultilineSelectionTest < WidgetTestCase
     paint(node, 4, 3)
     node.drag(1, 1)
     assert_equal ["[3 ]", "[4]{ }", "5"], shown(4, 3)
+  end
+end
+
+class MultilineViewHoldTest < AppTestCase
+  def editor
+    start(width: 5, height: 3) do
+      state body: (1..9).to_a.join("\n")
+      view { input :body, multiline: true }
+    end
+  end
+
+  def rows(ui) = ui.to_s.split.join(" ")
+
+  test "up keeps the rows until the cursor passes the top one, and down likewise" do
+    ui = editor
+    assert_equal "7 8 9", rows(ui)
+    2.times { assert_equal "7 8 9", rows(ui.press(:up)) }
+    assert_equal "6 7 8", rows(ui.press(:up))
+    assert ui.style_at(1, 0).reverse
+    2.times { assert_equal "6 7 8", rows(ui.press(:down)) }
+    assert_equal "7 8 9", rows(ui.press(:down))
+  end
+end
+
+class MultilineTabTest < AppTestCase
+  def editor(text, sent: [])
+    start(width: 10, height: 4) do
+      state body: text
+      view { input(:body, multiline: true) { |value| sent << value } }
+    end
+  end
+
+  test "editing keeps the tabs of the text" do
+    ui = editor("a\tb\n\tc").type("z")
+    assert_equal "a\tb\n\tcz", ui.state.body
+    assert_equal "a\tb\n\tc", ui.press(:backspace).state.body
+    assert_equal "a\tb\n\tcz", ui.press(:ctrl_underscore).state.body
+  end
+
+  test "a tab is drawn as one space, and a line can break after it" do
+    assert_equal ["a b", " c"], editor("a\tb\n\tc").to_s.split("\n").first(2)
+    assert_equal ["abcdef", "ghijk"], editor("abcdef\tghijk").to_s.split("\n").first(2).map(&:rstrip)
+    assert_not_include editor("a\tb").to_s, "\t"
+  end
+
+  test "copy, the block on enter and a paste keep tabs" do
+    sent = []
+    ui = editor("a\tb", sent: sent)
+    ui.press(:enter)
+    assert_equal ["a\tb"], sent
+    ui.press(:shift_home, :ctrl_c)
+    assert_equal "a\tb", ui.copied
+    assert_equal "\t\tc\n\td", editor("").paste("\t\tc\r\n\td").state.body
+  end
+
+  test "a tab typed by a key stays, while other controls still go" do
+    assert_equal "\ta", editor("").press("\t\a").type("a").state.body
+  end
+
+  test "the cursor stays where it is on a text with tabs" do
+    assert_equal "a\t|b", editor("a\tb").press(:left).type("|").state.body
+  end
+
+  test "without multiline a tab becomes a space" do
+    ui = start { state body: "a\tb"; view { input :body } }
+    assert_equal "a bz", ui.type("z").state.body
   end
 end

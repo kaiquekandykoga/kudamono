@@ -7,8 +7,8 @@ require_relative "../lib/kudamono"
 Supply = Struct.new(:name, :amount, :price) do
   # What is typed as a number; 0 if it is none, or is too big to be one.
   def self.number(text)
-    # `Float` reads hexadecimal, which is no number for a table.
-    return 0 if text.match?(/\A\s*[+-]?0x/i)
+    # `Float` reads hexadecimal and Ruby's underscores, which are no numbers for a table.
+    return 0 if text.match?(/\A\s*[+-]?0x|_/i)
 
     # Ruby before 3.4 refuses a point with no digit after it.
     value = quiet_float(text.sub(/(?<=\d)\.(?=\s*\z)/, ""))
@@ -50,15 +50,17 @@ Table = Kudamono.app do
   end
 
   def remove(item)
+    column = Supply.members.find { |field| focused?(cell(item, field)) } || :name
     index = state.items.index { |other| other.equal?(item) }
     state.items.delete_at(index)
     neighbour = state.items[index] || state.items.last
-    focus cell(neighbour, :name) if neighbour
+    focus cell(neighbour, column) if neighbour
   end
 
   def sort
     fields = Supply.members
-    state.sorted = fields[state.sorted ? (fields.index(state.sorted) + 1) % fields.size : 0]
+    # On to the next field only from records that are in order: else the same one again.
+    state.sorted = sorted? ? fields[(fields.index(state.sorted) + 1) % fields.size] : state.sorted || fields.first
     # The place breaks ties, as sorting alone would shuffle equal records.
     state.items.sort_by!.with_index { |item, index| [sort_value(item), index] }
   end

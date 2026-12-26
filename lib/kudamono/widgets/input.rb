@@ -33,7 +33,7 @@ module Kudamono
         @copy = copy
         @placeholder = placeholder_text(Width.clean(placeholder || ""))
         @mask = mask && mask_glyph(mask)
-        @value = Width.clean(@state[@field])
+        @value = cleaned(@state[@field])
         split_value(@value)
         # The cursor belongs to the text it was left in: the app has changed it.
         forget_cursor unless @memory[:value] == @value
@@ -63,8 +63,8 @@ module Kudamono
         return delete(selected) if selected && DELETES.include?(key)
 
         case key
-        when String then type(Width.clean(key))
-        when Keys::Paste then paste(Width.clean(key.text))
+        when String then type(cleaned(key))
+        when Keys::Paste then paste(cleaned(key.text))
         when :backspace then cursor.zero? || delete((cursor - 1)...cursor, :backspace)
         when :delete then delete(cursor...(cursor + 1), :delete)
         when :ctrl_u then delete(line_start...cursor)
@@ -98,6 +98,9 @@ module Kudamono
 
       def placeholder_text(text) = text.tr("\n", " ")
 
+      # What the value, and what goes into it, may hold.
+      def cleaned(value) = Width.clean(value)
+
       def split_value(text) = @chars = Width.clusters(text).to_a
 
       def forget_cursor
@@ -130,8 +133,8 @@ module Kudamono
 
       def line_end = @chars.size
 
-      # The position at a cell of the screen. The view is held as it is, so that the
-      # next cell of a drag is in the same text.
+      # The position at a cell of the screen. The view of an input without focus, which
+      # shows the start, is held as it is for the focused one that the cell is of.
       def pointed(x, y)
         column = (x - @drawn.x).clamp(0, [@drawn.width - 1, 0].max)
         row = (y - @drawn.y).clamp(0, [@drawn.height - 1, 0].max)
@@ -141,15 +144,10 @@ module Kudamono
 
       def shown_first = first_shown(@drawn.width)
 
-      # A click holds the view still while the cursor stays in it: from `least`, which
-      # the cursor alone would scroll to, up to `most`.
-      def held(least, most)
-        first = @memory[:first]
-        return first if first&.between?(least, most)
-
-        @memory.delete(:first)
-        least
-      end
+      # The view stays where it was last drawn, moving only as far as the cursor makes it:
+      # no further back than `least`, nor on beyond `most`, which it may be on a text,
+      # size or cursor that has changed since.
+      def held(least, most) = @memory[:first] = (@memory[:first] || least).clamp(least, [least, most].max)
 
       def cursor = @memory.fetch(:cursor, @chars.size).clamp(0, @chars.size)
 
@@ -204,7 +202,7 @@ module Kudamono
 
       # The app may have changed the state since this widget was made.
       def take_over_changes
-        value = Width.clean(@state[@field])
+        value = cleaned(@state[@field])
         return if value == @value
 
         @value = value
@@ -213,7 +211,10 @@ module Kudamono
         move(@chars.size)
       end
 
+      # A masked text is one word, or the keys would give away where its spaces are.
       def previous_word_start
+        return 0 if @mask
+
         position = cursor
         position -= 1 while position.positive? && space?(@chars[position - 1])
         position -= 1 while position.positive? && !space?(@chars[position - 1])
@@ -221,6 +222,8 @@ module Kudamono
       end
 
       def next_word_end
+        return @chars.size if @mask
+
         position = cursor
         position += 1 while position < @chars.size && space?(@chars[position])
         position += 1 while position < @chars.size && !space?(@chars[position])
@@ -272,7 +275,7 @@ module Kudamono
         chosen || "•"
       end
 
-      def glyph(index) = @mask || @chars[index].tr("\r\n", " ")
+      def glyph(index) = @mask || @chars[index].tr("\t\r\n", " ")
 
       # Made one at a time, as the text can be far longer than what is drawn of it.
       def glyphs_from(index) = (index...@chars.size).lazy.map { |at| glyph(at) }
@@ -323,7 +326,7 @@ module Kudamono
       def first_shown(columns)
         return 0 unless focused
 
-        # Further on than at the end of the text, a held view would leave room unused.
+        # Further on than at the end of the text would leave room unused.
         held(scroll(columns), [cursor, scroll(columns, @chars.size)].min)
       end
 

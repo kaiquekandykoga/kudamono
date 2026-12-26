@@ -28,7 +28,7 @@ Steps = Kudamono.app do
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         begin
           run.call(seconds)
-        rescue StandardError, ScriptError => error
+        rescue StandardError, ScriptError, SystemStackError => error
           # Else the thread would die with a report over the region, and the app spin on.
           break post { abandon(name, error) }
         end
@@ -50,8 +50,8 @@ Steps = Kudamono.app do
   end
 
   def abandon(name, error)
-    # Scrubbed, as a pattern raises on bytes that are not valid.
-    reason = error.message.scrub.lines.find { |line| line.match?(/[^[:space:]]/) }.to_s.chomp
+    # Cleaned first: a pattern raises on broken text, and a line of sequences looks blank.
+    reason = Kudamono::Width.clean(error.message).lines.find { |line| line.match?(/[^[:space:]]/) }.to_s.chomp
     say [["✗ ", { fg: :red }], "#{name} ", [reason, { dim: true }]]
     state.failed = true
     state.working = false

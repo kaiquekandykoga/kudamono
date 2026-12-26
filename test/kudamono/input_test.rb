@@ -127,11 +127,33 @@ class InputTest < WidgetTestCase
     assert_equal "", @state.draft
   end
 
-  test "ctrl_w works the same when masked" do
-    @state.draft = "one two"
-    input(mask: true).handle(:ctrl_w)
-    assert_equal "one ", @state.draft
-    assert_equal "••••[ ]", shown(mask: true)
+  test "a masked input is one word to delete, so as not to show where its spaces are" do
+    %i[ctrl_w alt_backspace ctrl_backspace].each do |key|
+      @memory.clear
+      @state.draft = "my secret pw"
+      input(mask: true).handle(:left)
+      input(mask: true).handle(key)
+      assert_equal "w", @state.draft, key.to_s
+    end
+  end
+
+  test "a masked input is one word to move and select by" do
+    { %i[ctrl_left alt_left alt_b] => "|my secret pw", %i[ctrl_right alt_right alt_f] => "my secret pw|" }
+      .each do |keys, expected|
+        keys.each do |key|
+          @memory.clear
+          @state.draft = "my secret pw"
+          [*[:left] * 5, key, "|"].each { |each| input(mask: true).handle(each) }
+          assert_equal expected, @state.draft, key.to_s
+        end
+      end
+    { ctrl_shift_left: "_ pw", alt_shift_left: "_ pw", ctrl_shift_right: "my secret_",
+      alt_shift_right: "my secret_" }.each do |key, expected|
+      @memory.clear
+      @state.draft = "my secret pw"
+      [*[:left] * 3, key, "_"].each { |each| input(mask: true).handle(each) }
+      assert_equal expected, @state.draft, key.to_s
+    end
   end
 
   test "edges are harmless" do
@@ -314,7 +336,9 @@ class InputTest < WidgetTestCase
     @state.draft = "ab\u200B\u200B世\u200Bc\u200B"
     assert_equal "c[ ]", shown(2)
     assert_equal "[ ]", shown(1)
-    press(:left, :left)
+    press(:home)
+    shown(3)
+    press(*[:right] * 6)
     assert_equal "世[c]", shown(3)
     assert_equal "[c]", shown(2)
   end
@@ -1053,7 +1077,7 @@ class InputClickScrollTest < AppTestCase
   # Shows "efghij" and a click on "g", with the cursor on it.
   def clicked
     ui = start(width: 6, height: 1) { state text: "abcdefghij"; view { input :text } }
-    ui.press(:left).click("g")
+    ui.press(*[:left] * 6).click("g")
   end
 
   test "a key that the input does not use leaves the clicked view" do
@@ -1164,7 +1188,7 @@ class InputDragTest < AppTestCase
 
   test "a drag in a scrolled input goes by what is shown" do
     ui = start(width: 6, height: 1) { state text: "abcdefghij"; view { input :text } }
-    ui.press(:left)
+    ui.press(*[:left] * 6)
     assert_equal "efghij", ui.to_s
     # The view holds still, or "j" would have gone once "g" was pressed.
     ui.drag("g", "j").press(:ctrl_c)
@@ -1193,5 +1217,58 @@ class InputDragTest < AppTestCase
     end
     ui.drag("b", "e").press(:ctrl_c)
     assert_equal ["bcd", 0], [ui.copied, ui.state.dragged]
+  end
+end
+
+class InputViewHoldTest < AppTestCase
+  def field(text = "abcdefghijklmnop", **options)
+    start(width: 8, height: 1) { state text: text; view { input :text, **options } }
+  end
+
+  test "the text stays put while the cursor moves left through it, then scrolls at the left edge" do
+    ui = field
+    assert_equal "jklmnop", ui.to_s.rstrip
+    7.times { assert_equal "jklmnop", ui.press(:left).to_s.rstrip }
+    assert ui.style_at("j").reverse
+    assert_equal "ijklmnop", ui.press(:left).to_s
+    assert ui.style_at("i").reverse
+  end
+
+  test "moving right again stays put until the right edge" do
+    ui = field
+    10.times { ui.press(:left) }
+    assert_equal "ghijklmn", ui.to_s
+    7.times { assert_equal "ghijklmn", ui.press(:right).to_s }
+    assert_equal "hijklmno", ui.press(:right).to_s
+  end
+
+  test "keys that arrive between two draws still leave the cursor in sight" do
+    ui = field
+    ui.press(*[:left] * 12, *[:right] * 2)
+    assert ui.to_s.include?("g")
+    assert ui.style_at("g").reverse
+  end
+
+  test "a held view follows wide characters and a new width" do
+    ui = field("ab世界中国cd")
+    ui.press(:left, :left, :left)
+    assert ui.style_at("国").reverse
+    ui.resize(5, 1)
+    assert ui.style_at("国").reverse
+    ui.resize(20, 1)
+    assert_equal "ab世界中国cd", ui.to_s.rstrip
+  end
+
+  test "losing focus shows the start, and the view is back with it" do
+    ui = start(width: 8, height: 2) do
+      state text: "abcdefghijklmnop"
+      view do
+        input :text
+        button("go") { nil }
+      end
+    end
+    ui.press(:left, :left, :tab)
+    assert_equal "abcdefgh", ui.to_s.split("\n").first
+    assert_equal "jklmnop", ui.press(:tab).to_s.split("\n").first.rstrip
   end
 end

@@ -85,6 +85,14 @@ module Kudamono
     BLANK = /\A[#{SPACE}]*\z/
     SOLID = /[^#{SPACE}]/
     private_constant :SPACE, :TOKENS, :BLANK, :SOLID
+    # Writing without spaces between words, where a line can break at most characters,
+    CJK = /[\p{Han}\p{Hiragana}\p{Katakana}]/
+    # but not before punctuation and marks that belong to what they follow, nor after what
+    # opens, nor next to a character that is there to prevent a break.
+    GLUE = "\u00A0\u2007\u202F\u2060"
+    NOT_FIRST = /\A[、。，．・：；？！ー々）」』】〕〉》］｝’”…ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ,.!?:;)\]}#{GLUE}]/
+    NOT_LAST = /\A[（「『【〔〈《［｛‘“(\[{#{GLUE}]/
+    private_constant :CJK, :GLUE, :NOT_FIRST, :NOT_LAST
     # Widths of clusters longer than one byte, which are slow to work out.
     WIDTHS = {}
     MAX_CACHED_WIDTHS = 4096
@@ -161,14 +169,14 @@ module Kudamono
     end
 
     # Makes any app value safe to draw: valid UTF-8 without escape sequences or control
-    # characters.
-    def clean(value)
+    # characters. A tab becomes a space, unless `tabs:` keeps it.
+    def clean(value, tabs: false)
       text = value.to_s
       # b returns a plain copy, so the caller's own string is never handed back.
       return text.b.force_encoding(Encoding::UTF_8) if text.ascii_only? && !text.match?(UNSAFE_ASCII)
 
       # Controls go last, so that nothing a removal joins together gets through.
-      printable(decode(text).gsub(SEQUENCE, ""))
+      printable(decode(text).gsub(SEQUENCE, ""), tabs: tabs)
     end
 
     def decode(value) = replayed(utf8(value.to_s))
@@ -214,8 +222,9 @@ module Kudamono
     def new_line?(match) = match[:seen] && match[0].gsub(SEQUENCE, "").include?("\r")
 
     # Decoded text without control characters.
-    def printable(text)
-      text.tr("\t\v\f\u0085\u2028\u2029", " \n\n\n\n\n").gsub(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/, "")
+    def printable(text, tabs: false)
+      text = text.tr("\t", " ") unless tabs
+      text.tr("\v\f\u0085\u2028\u2029", "\n\n\n\n\n").gsub(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/, "")
     end
 
     def truncate(string, columns) = leading(clean(string), columns)
@@ -273,7 +282,7 @@ module Kudamono
       current = +""
       used = 0 # columns of current, kept as measuring it again for each word is quadratic
       broken = false # by spaces that did not fit, once a word follows
-      line.scan(TOKENS) do |token|
+      tokens(line).each do |token|
         size = of(token)
         # An invisible word stays where it is, even after a break.
         if (!broken || size.zero?) && used + size <= columns
@@ -290,6 +299,26 @@ module Kudamono
         end
       end
       lines << current
+    end
+
+    # The words and the runs of spaces between them.
+    def tokens(line)
+      words = line.scan(TOKENS)
+      return words unless line.match?(CJK)
+
+      words.flat_map { |word| unbreakable_parts(word) }
+    end
+
+    # A word cut at each place where a line may break.
+    def unbreakable_parts(word)
+      return word unless word.match?(CJK)
+
+      clusters(word).slice_when { |before, after| break_between?(before, after) }.map(&:join)
+    end
+
+    # Whether a line may break between two clusters that have no space between them.
+    def break_between?(before, after)
+      (before.match?(CJK) || after.match?(CJK)) && !before.match?(NOT_LAST) && !after.match?(NOT_FIRST)
     end
 
     # Cuts a single word into pieces that fit; clusters wider than a line are dropped.
