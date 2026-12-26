@@ -201,6 +201,27 @@ class InputHelpTest < AppTestCase
     assert_equal [[[:ctrl_y], "yank"]], ui.press(:shift_left).app.help
   end
 
+  test "help shows a binding on up or down while a multiline input has no row to go to" do
+    ui = start do
+      state text: "a\nb"
+      on(:up, help: "previous") { nil }
+      on(:down, help: "next") { nil }
+      view { input :text, multiline: true }
+    end
+    assert_equal [[[:down], "next"]], ui.app.help
+    assert_equal [[[:up], "previous"]], ui.press(:up).app.help
+  end
+
+  test "help goes by the wrapped rows of a multiline input from the first screen on" do
+    ui = start(width: 5) do
+      state text: "aaaa bbbb"
+      on(:up, help: "previous") { nil }
+      on(:down, help: "next") { nil }
+      view { input :text, multiline: true }
+    end
+    assert_equal [[[:down], "next"]], ui.app.help
+  end
+
   test "help: false describes nothing, as nil does" do
     ui = start do
       on("a", help: "shared") { nil }
@@ -253,6 +274,16 @@ class TakesTest < Test::Unit::TestCase
     [nil, proc {}].each do |on_enter|
       assert_agrees do
         input(Kudamono::Widgets::MultilineInput, "ab\ncd\nef", on_enter: on_enter).tap { |i| i.handle(:up) }
+      end
+    end
+  end
+
+  test "a multiline input, with the cursor on the first and last rows" do
+    ["ab\ncd\nef", "ab"].each do |value|
+      [[], %i[up up], %i[up up shift_right]].each do |keys|
+        assert_agrees do
+          input(Kudamono::Widgets::MultilineInput, value).tap { |i| keys.each { |key| i.handle(key) } }
+        end
       end
     end
   end

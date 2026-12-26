@@ -5,6 +5,30 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `focus` on the widget that already has it brings it back into sight in a `vertical` with `scroll:`. Before, nothing
+  happened when it had been scrolled away.
+- `help` has the keys that go on to your bindings from the first and the last row of an `input` with `multiline: true`.
+  Before, `:up` and `:down` were left out there, though they worked.
+- `on(:ctrl_6)` and the like, from Ctrl+2 to Ctrl+8, and `on("ctrl_~")` run. Before, they never did, as terminals send
+  these as other keys, such as `:ctrl_caret`.
+- `rows: false` on a `grid` means none, as `nil` does. Before, it raised an error.
+- The todo example scrolls to the item that you add, and selects it.
+- The output example shows a line that ends in a carriage return and a colour reset, or a sequence that shows the cursor.
+  Before, it was blank.
+- The picker example keeps its count in sight on a low terminal.
+- It prints the line that you pick with its own bytes, also when it is not valid UTF-8, such as some file names. Before,
+  it had a "�" in it, and named no file.
+- The steps example exits with status 1 when it is stopped before the end. Before, it was 0, as if all was done.
+- It says "stopped" with Ctrl+C too.
+- It reports a step that fails with a `ScriptError`, such as `NotImplementedError`. Before, it went on for ever.
+- It gives the reason of a failure whose message starts with an empty line.
+- The table example reads "7." as 7 on Ruby before 3.4, too. Before, the total dropped while you typed "7.5".
+- It no longer reads an amount such as "0x10" as 16.
+- It keeps its header to one row on a narrow terminal. Before, it wrapped and pushed the records out of sight.
+- The dashboard example keeps each service to one row on a narrow terminal.
+
 ## [0.5.1]
 
 ### Fixed

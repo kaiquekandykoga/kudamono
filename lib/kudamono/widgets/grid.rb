@@ -12,7 +12,7 @@ module Kudamono
         @columns = tracks(:columns, columns)
         raise ArgumentError, "invalid columns #{columns.inspect}" if @columns.empty?
 
-        @rows = tracks(:rows, rows.nil? ? [] : rows)
+        @rows = tracks(:rows, rows || [])
         @column_gap = spacing(:column_gap, column_gap || gap)
         @row_gap = spacing(:row_gap, row_gap || gap)
       end

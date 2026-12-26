@@ -10,9 +10,10 @@ module Kudamono
       # Up and down, which only a text of several lines has, and the step of each.
       ROWS = { up: -1, down: 1, shift_up: -1, shift_down: 1 }.freeze
 
-      # Up and down count, though on the first and last rows they go on further.
+      # Up and down only count with a row to go to, as they otherwise go on further.
       def takes?(key)
-        return !@chars.empty? if ROWS.key?(key)
+        step = ROWS[key]
+        return key.start_with?("shift_") ? !@chars.empty? : row?(moving_rows.row_of(cursor) + step) if step
 
         %i[enter alt_enter shift_enter].include?(key) || super
       end
@@ -43,15 +44,19 @@ module Kudamono
 
       private
 
+      # Before the first draw, the rows are the lines of the text.
+      def moving_rows = rows(@memory.fetch(:width, Float::INFINITY))
+
+      def row?(row) = row.between?(0, moving_rows.count - 1)
+
       # False on the first and last rows, so that the key goes on to the bindings,
       # unless selecting, which then goes to the start or the end of the text.
       def move_by_rows(step, selecting:)
         return false if selecting && @chars.empty?
 
-        # Before the first draw, the rows are the lines of the text.
-        layout = rows(@memory.fetch(:width, Float::INFINITY))
+        layout = moving_rows
         row = layout.row_of(cursor) + step
-        inside = row.between?(0, layout.count - 1)
+        inside = row?(row)
         selection.clear unless selecting
         return false unless inside || selecting
 

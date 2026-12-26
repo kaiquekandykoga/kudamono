@@ -23,7 +23,11 @@ Todo = Kudamono.app do
       input(:draft, placeholder: "New item") do |value|
         # Without the spaces around it, Unicode ones too; nil if that is all there is.
         item = value[/[^[:space:]](?:.*[^[:space:]])?/m]
-        state.items << item if item
+        if item
+          state.items << item
+          # So that the list scrolls to it.
+          choose state.items.size - 1
+        end
         state.draft = ""
       end
       vertical grow: 1, scroll_to: state.selected do

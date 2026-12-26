@@ -8,7 +8,7 @@ Steps = Kudamono.app do
   state current: "", done: 0, total: 0, frame: 0, working: false, failed: false
 
   every(0.1, if: :working) { state.frame += 1 }
-  on("q", :esc) do
+  on("q", :esc, :ctrl_c) do
     say "stopped", fg: :yellow
     quit
   end
@@ -28,7 +28,7 @@ Steps = Kudamono.app do
         started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         begin
           run.call(seconds)
-        rescue StandardError => error
+        rescue StandardError, ScriptError => error
           # Else the thread would die with a report over the region, and the app spin on.
           break post { abandon(name, error) }
         end
@@ -50,11 +50,15 @@ Steps = Kudamono.app do
   end
 
   def abandon(name, error)
-    say [["✗ ", { fg: :red }], "#{name} ", [error.message.lines.first.to_s.chomp, { dim: true }]]
+    # Scrubbed, as a pattern raises on bytes that are not valid.
+    reason = error.message.scrub.lines.find { |line| line.match?(/[^[:space:]]/) }.to_s.chomp
+    say [["✗ ", { fg: :red }], "#{name} ", [reason, { dim: true }]]
     state.failed = true
     state.working = false
     quit
   end
+
+  def finished? = state.done == state.total
 
   # A step only sleeps, so it can be cut off anywhere.
   def stop
@@ -88,5 +92,6 @@ if $PROGRAM_NAME == __FILE__
   ensure
     app.stop
   end
-  exit 1 if app.state.failed
+  # Also when stopped, so that what comes after in a script doesn't run.
+  exit 1 unless app.finished?
 end

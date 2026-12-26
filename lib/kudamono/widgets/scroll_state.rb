@@ -71,6 +71,11 @@ module Kudamono
         @mark = @seen = nil
       end
 
+      # Takes the focus inside to have moved, so that the next draw brings it into sight.
+      def refocus
+        @focus = nil
+      end
+
       # Notes that keys have edited the widget with that key, whose cursor the next draw
       # is to follow.
       def follow(key)

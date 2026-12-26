@@ -31,8 +31,8 @@ Dashboard = Kudamono.app do
 
   def table(header, rows)
     grid columns: [:auto] * header.size, column_gap: 2 do
-      header.each { |name| label name, bold: true }
-      rows.flatten.each { |cell| label cell }
+      header.each { |name| label name, bold: true, wrap: false }
+      rows.flatten.each { |cell| label cell, wrap: false }
     end
   end
 

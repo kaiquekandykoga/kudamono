@@ -129,6 +129,11 @@ class GridTest < WidgetTestCase
     assert_equal %w[a b], lines(grid("a", "b", columns: 1, rows: nil), 1, 2)
   end
 
+  test "rows: false means no listed rows, as nil does" do
+    assert_equal %w[a b], lines(grid("a", "b", columns: 1, rows: false), 1, 2)
+    assert_raise(ArgumentError) { W::Grid.new(columns: 1, rows: true) }
+  end
+
   test "fixed columns are reserved before an auto one" do
     node = grid(label("a very long name here"), "42", columns: [:auto, 3])
     assert_equal ["a very 42", "long", "name", "here"], lines(node, 10, 4)

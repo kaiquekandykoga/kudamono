@@ -52,10 +52,14 @@ module Kudamono
     SAME_BYTE = %w[i tab j enter m enter h backspace].each_slice(2).flat_map do |letter, key|
       [[:"ctrl_#{letter}", key.to_sym], [:"alt_ctrl_#{letter}", :"alt_#{key}"]]
     end.to_h.freeze
+    # Ctrl with these digits sends the byte of Esc or Backspace, so a range leaves them out too.
+    LEFT_OUT_OF_RANGES = (SAME_BYTE.keys + %i[ctrl_3 ctrl_8 alt_ctrl_3 alt_ctrl_8]).freeze
     # Ctrl with these sends a byte that the parser names otherwise.
     CTRL_MARKS = {
       "/" => "ctrl_underscore", "_" => "ctrl_underscore", "\\" => "ctrl_backslash", "]" => "ctrl_right_bracket",
-      "^" => "ctrl_caret", "@" => "ctrl_space", "[" => "esc", "?" => "backspace"
+      "^" => "ctrl_caret", "@" => "ctrl_space", "[" => "esc", "?" => "backspace", "2" => "ctrl_space",
+      "3" => "esc", "4" => "ctrl_backslash", "5" => "ctrl_right_bracket", "6" => "ctrl_caret",
+      "7" => "ctrl_underscore", "8" => "backspace", "~" => "ctrl_caret"
     }.flat_map do |mark, key|
       [[:"ctrl_#{mark}", key.to_sym], [:"alt_ctrl_#{mark}", :"alt_#{key}"]]
     end.to_h.freeze
@@ -97,13 +101,13 @@ module Kudamono
       end
     end
 
-    # A range of control keys is not meant to take over Tab, Enter and Backspace.
+    # A range of control keys is not meant to take over Tab, Enter, Backspace and Esc.
     def self.each_in_range(range, word, &block)
       refuse_endless(range, word) if range.end.nil? || range.end == Float::INFINITY
       raise ArgumentError, "#{word} can't take (#{range.inspect}), which has no beginning" if range.begin.nil?
 
       (numbered(range) || range).each do |key|
-        each_of(key, word, &block) unless SAME_BYTE.key?(lower_control(key.to_s).to_sym)
+        each_of(key, word, &block) unless LEFT_OUT_OF_RANGES.include?(lower_control(key.to_s).to_sym)
       end
     end
 
@@ -194,6 +198,8 @@ module Kudamono
       @placed = Set.new
       @containers = []
       @asked = []
+      # What `focus` asked for from outside the view, until it is settled.
+      @sought = nil
       @occurrences = Hash.new(0)
     end
 
@@ -350,6 +356,19 @@ module Kudamono
       @asked << key
       @focus = key
       @blurred = key.nil?
+    end
+
+    # Focus asked for by the app. One from outside the view is to be brought into sight, even
+    # if it had the focus already; a view may ask in every build, and must not pin its lists.
+    def seek(key)
+      @sought = key unless building?
+      focus_on(key)
+    end
+
+    def take_sought
+      key = @sought
+      @sought = nil
+      key
     end
 
     # The focus from before the requests that haven't been settled yet.

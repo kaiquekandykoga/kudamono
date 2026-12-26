@@ -62,6 +62,8 @@ module Kudamono
 
       def note_focus(key) = state.note_focus(key)
 
+      def refocus = state.refocus
+
       def recall(key) = state.recall(key)
 
       def forget_aside = state.forget_aside

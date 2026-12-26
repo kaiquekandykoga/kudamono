@@ -171,7 +171,7 @@ module Kudamono
     def screen = kudamono.screen
 
     # Focuses the input or button called `name`; nil removes focus.
-    def focus(name) = kudamono.focus_on(kudamono.key_for(name))
+    def focus(name) = kudamono.seek(kudamono.key_for(name))
 
     def focused?(name) = kudamono.focus == kudamono.key_for(name)
 

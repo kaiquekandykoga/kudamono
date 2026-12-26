@@ -400,7 +400,14 @@ module Kudamono
       # with a focus that turned out not to be usable.
       @context.forget_unused
       @focusables.find { |widget| widget.key == focus }&.focused = true
+      show_sought(focus)
       @list = path_to_focus(focus).reverse_each.find { |widget| widget.counted? && widget.key }&.key
+    end
+
+    # Has the next draw bring what `focus` asked for into sight, if it has got the focus.
+    def show_sought(focus)
+      sought = @context.take_sought
+      lists_around(focus).each(&:refocus) if sought && sought == focus
     end
 
     # What the view asks about itself that is only known once it is drawn: which keys
@@ -419,7 +426,9 @@ module Kudamono
 
     def help_waits_for_draw?
       path = path_to_focus(@context.focus)
-      path.any?(Widgets::ScrollingVertical) && !(@helps.empty? && path.all? { |widget| widget.descriptions.empty? })
+      # Which keys a list or a text of several lines takes depends on its size on the screen.
+      sized = path.any?(Widgets::ScrollingVertical) || path.any?(Widgets::MultilineInput)
+      sized && !(@helps.empty? && path.all? { |widget| widget.descriptions.empty? })
     end
 
     def outdated_help? = @context.outdated_help?(Help.usable(path_to_focus(@context.focus), @helps))

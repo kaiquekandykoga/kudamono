@@ -573,13 +573,16 @@ class IntegrationTest < Test::Unit::TestCase
   end
 
   # A shell may have started the tests with INT ignored, which the app would inherit.
+  # The program it runs rescues the signal, as `puts` in a trap can find the one it
+  # interrupts still writing, and deadlock.
   INTERRUPTIBLE = <<~'RUBY'
     trap("INT", "DEFAULT")
     Kudamono.run do
       state seen: ""
       on("q") { quit }
       on("v") do
-        suspend { system(RbConfig.ruby, "-e", "trap('INT') { puts 'caught.'; exit }; puts 'ready.'; $stdout.flush; sleep 5") }
+        program = "begin; puts 'ready.'; $stdout.flush; sleep 5; rescue Interrupt; puts 'caught.'; end"
+        suspend { system(RbConfig.ruby, "-e", program) }
       end
       on { |key| state.seen += key.to_s }
       view { label "seen=#{state.seen}." }
@@ -624,6 +627,18 @@ class IntegrationTest < Test::Unit::TestCase
     end
   end
 
+  test "the picker example gives back the bytes of a line that is not valid text" do
+    picker = [RbConfig.ruby, "-w", "examples/picker.rb"].shelljoin
+    # A name in Latin-1, shown here as the numbers of its bytes, as it is no text to match.
+    command = "printf 'caf\\351\\n' | #{picker} | od -An -tx1"
+    session("sh", "-c", command) do |writer|
+      expect(/1\/1/)
+      writer.write("\r")
+      expect(/63 61 66 e9 0a/)
+      assert_restored(status: 0)
+    end
+  end
+
   test "the picker example fails when nothing is picked" do
     command = "printf '' | #{[RbConfig.ruby, "-w", "examples/picker.rb"].shelljoin}"
     session("sh", "-c", command) do |writer|
@@ -640,6 +655,15 @@ class IntegrationTest < Test::Unit::TestCase
       expect(/✗ .*Fetch sources .*boom/)
       assert_restored(status: 1)
       assert_not_include @everything, "terminated with exception"
+    end
+  end
+
+  test "the steps example stopped before it has finished exits with status 1" do
+    session(RbConfig.ruby, "-w", "examples/steps.rb") do |writer|
+      expect(/Fetch sources/)
+      writer.write("q")
+      expect(/stopped/)
+      assert_restored(status: 1)
     end
   end
 

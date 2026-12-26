@@ -7,10 +7,18 @@ require_relative "../lib/kudamono"
 Supply = Struct.new(:name, :amount, :price) do
   # What is typed as a number; 0 if it is none, or is too big to be one.
   def self.number(text)
-    # Ruby warns of "1e999" on the screen that the app is drawing on.
-    verbose, $VERBOSE = $VERBOSE, nil
-    value = Float(text, exception: false)
+    # `Float` reads hexadecimal, which is no number for a table.
+    return 0 if text.match?(/\A\s*[+-]?0x/i)
+
+    # Ruby before 3.4 refuses a point with no digit after it.
+    value = quiet_float(text.sub(/(?<=\d)\.(?=\s*\z)/, ""))
     value&.finite? ? value : 0
+  end
+
+  # Ruby warns of "1e999" on the screen that the app is drawing on.
+  def self.quiet_float(text)
+    verbose, $VERBOSE = $VERBOSE, nil
+    Float(text, exception: false)
   ensure
     $VERBOSE = verbose
   end
@@ -91,7 +99,7 @@ Table = Kudamono.app do
 
     vertical title: "Supplies", border: :round, grow: 1 do
       grid columns: columns, column_gap: 2 do
-        Supply.members.each { |field| label field.capitalize, bold: true }
+        Supply.members.each { |field| label field.capitalize, bold: true, wrap: false }
       end
       vertical name: :rows, scroll: true, grow: 1 do
         state.items.each { |item| row(item) }

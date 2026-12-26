@@ -102,6 +102,8 @@ class ExamplesTest < AppTestCase
       screen.type("item#{n}")
       screen.press(:enter)
     end
+    # Back from the item added last to the first.
+    screen.press(*[:up] * 12)
     assert_include screen.to_s, "Buy fruit"
     assert_not_include screen.to_s, "item12"
     screen.press(*[:down] * 20)
@@ -421,7 +423,7 @@ class ExamplesTest < AppTestCase
   end
 
   test "picker reads lines from a pipe, whatever bytes they hold" do
-    assert_equal ["a", "b\uFFFDc", "", "d"], Picker.lines(StringIO.new("a\r\nb\xFFc\n\nd".b))
+    assert_equal ["a", "b\xFFc", "", "d"], Picker.lines(StringIO.new("a\r\nb\xFFc\n\nd".b))
     assert_equal [], Picker.lines(StringIO.new(""))
   end
 
@@ -1210,6 +1212,56 @@ class ExamplesTest < AppTestCase
       end
     end
   end
+
+  def seen(lines) = lines.map { |line| Kudamono::Width.clean(line) }
+
+  test "output shows a line that ends in a return followed by sequences that show nothing" do
+    screen = start(Output, width: 30, height: 6)
+    assert_equal ["abc", "Done"], seen(reading(screen, "abc\r\e[0m\nDone\r\e[?25h\n"))
+    assert_equal ["abc", "Done", "", "100%"], seen(reading(screen, "100%\r\e[K\n10%\r20%\r100%\r\e[?25l\e[1;32m\n"))
+    assert(screen.state.lines.none? { |line| line.include?("\r") })
+  end
+
+  test "output keeps the return of an unfinished line that only such sequences follow" do
+    screen = start(Output, width: 30, height: 6)
+    assert_equal ["abc"], seen(reading(screen, "abc\r\e[0m"))
+    assert_equal ["de"], seen(reading(screen, "de\n"))
+    # A sequence may be cut between two reads.
+    assert_equal ["de", "fg", "hi"], seen(reading(screen, "fg\r\e[", "0m\nhi\r\e[?2", "5h\n"))
+  end
+
+  test "output does not pile up sequences and returns that show nothing" do
+    screen = start(Output, width: 30, height: 6)
+    reading(screen, *["abc#{"\r\e[0m" * 4_000}"] * 9)
+    assert_equal ["abc"], seen(screen.state.lines)
+    assert_operator screen.app.instance_variable_get(:@rest).bytesize, :<, 20
+  end
+
+  test "picker gives its list no more rows than leave the count in sight" do
+    screen = picker(*(1..12).map { |n| "item #{n}" }, height: 6)
+    assert_include screen.to_s, "12/12"
+    screen.press(*[:down] * 9)
+    assert_include screen.to_s, "item 10"
+    assert screen.style_at("item 10").reverse
+    assert_include screen.to_s, "12/12"
+  end
+
+  test "picker keeps a row for its list on the lowest of terminals" do
+    screen = picker("one", "two", height: 2)
+    screen.press(:down)
+    screen.resize(30, 3)
+    assert_include screen.to_s, "two"
+    assert_include screen.to_s, "2/2"
+  end
+
+  test "picker shows a line that is not valid text, finds it and picks its own bytes" do
+    screen = picker(*Picker.lines(StringIO.new("other\ncaf\xE9.txt\n".b)))
+    assert_include screen.to_s, "caf\uFFFD.txt"
+    screen.type("caf.txt")
+    assert_equal 1, screen.state.found.size
+    screen.press(:enter)
+    assert_equal "caf\xE9.txt".b, screen.state.picked.b
+  end
 end
 
 class NewExamplesTest < AppTestCase
@@ -1549,5 +1601,104 @@ class NewExamplesTest < AppTestCase
     assert_include screen.to_s, "required"
     screen.type("p")
     assert_not_include screen.to_s, "required"
+  end
+
+  test "todo selects the item it adds, and so scrolls a long list to it" do
+    screen = start(Todo, width: 30, height: 7)
+    6.times { |n| screen.type("item#{n}\r") }
+    assert_include screen.to_s, "item5"
+    assert screen.style_at("item5").reverse
+  end
+
+  test "steps has finished after every step, also when there is none" do
+    [[["Fetch", 1], ["Build", 2]], []].each do |steps|
+      stepping do |screen|
+        screen.app.work(steps) { nil }.join
+        screen.deliver
+        assert_true screen.app.finished?
+      end
+    end
+  end
+
+  test "steps has not finished when it is stopped or a step fails" do
+    stepping do |screen|
+      screen.app.work([["Fetch", 1]]) { sleep }
+      screen.press("q")
+      assert_false screen.app.finished?
+    end
+    stepping do |screen|
+      screen.app.work([["Fetch", 1]]) { raise "boom" }.join
+      screen.deliver
+      assert_false screen.app.finished?
+    end
+  end
+
+  test "steps says that a step failed with a ScriptError, as with any other" do
+    [NotImplementedError, LoadError].each do |error|
+      stepping do |screen|
+        screen.app.work([["Fetch", 1], ["Build", 2]]) { raise error, "not here" }.join
+        screen.deliver
+        assert_equal "✗ Fetch not here", screen.said
+        assert_false screen.running?
+        assert_true screen.state.failed
+      end
+    end
+  end
+
+  test "table reads a number with its point typed and no digit after it yet" do
+    assert_equal [7, -7, 7], ["7.", "-7.", " 7. "].map { |text| Supply.number(text) }
+    assert_equal [0, 0, 0], [".", "", "7.."].map { |text| Supply.number(text) }
+  end
+
+  test "table reads no hexadecimal number" do
+    assert_equal [0, 0, 0, 0], ["0x10", "-0x1", "0X1p3", " +0x1"].map { |text| Supply.number(text) }
+    assert_equal [1000, 0.5], ["1e3", "0.5"].map { |text| Supply.number(text) }
+  end
+
+  test "table leaves warnings on when it reads a hexadecimal number" do
+    verbose, $VERBOSE = $VERBOSE, true
+    Supply.number("0x10")
+    assert_equal true, $VERBOSE
+  ensure
+    $VERBOSE = verbose
+  end
+
+  test "table keeps its header to one row on a narrow terminal" do
+    screen = start(Table, width: 24, height: 8)
+    rows = screen.to_s.split("\n")
+    assert_match(/15\.00/, rows[2])
+    assert_match(/3\.50/, rows[3])
+  end
+
+  test "dashboard keeps each service to one row on a narrow terminal" do
+    [14, 20].each do |width|
+      screen = start(Dashboard, width: width, height: 14)
+      rows = screen.to_s.split("\n")
+      database = rows.index { |row| row.start_with?("│datab") }
+      assert_match(/\A│name/, rows[database - 2], width.to_s)
+      assert_match(/\A│cache/, rows[database + 1], width.to_s)
+    end
+  end
+
+  test "steps gives the first line of a failure's message that is not blank" do
+    { "\nboom\nbacktrace" => "✗ Fetch boom", "\n \u3000\u00A0\r\nboom" => "✗ Fetch boom",
+      "\n\u3000\n \n" => "✗ Fetch", "\n\xFF boom" => "✗ Fetch \uFFFD boom" }.each do |message, said|
+      stepping do |screen|
+        screen.app.work([["Fetch", 1]]) { raise message }.join
+        screen.deliver
+        assert_equal said, screen.said, message.inspect
+      end
+    end
+  end
+
+  test "steps says that it is stopped with Ctrl+C, as with q and Esc" do
+    ["q", :esc, :ctrl_c].each do |key|
+      stepping do |screen|
+        screen.app.work([["Fetch", 1]]) { sleep }
+        screen.press(key)
+        assert_equal "stopped", screen.said, key.inspect
+        assert_false screen.running?
+      end
+    end
   end
 end

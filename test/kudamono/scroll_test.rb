@@ -1589,3 +1589,71 @@ class ScrollCoveredTest < AppTestCase
     assert_equal before, screen.to_s
   end
 end
+
+class RefocusTest < AppTestCase
+  # A list of an input or a button, then 0 to 8, which has the focus and was scrolled.
+  def scrolled_away(by: :end, count: false, nested: false, button: false, in_view: false)
+    app = Kudamono.app do
+      state v: ""
+      on(:esc) { focus :v }
+      on(:f1) { focus :missing }
+      view do
+        first = -> { button ? self.button("go", name: :v) { nil } : input(:v) }
+        rows = lambda do
+          vertical(name: :l, scroll: true, height: 3, count: (10 if count)) do |index|
+            next index.zero? ? first.call : label(index - 1) if count
+
+            first.call
+            9.times { |i| label i }
+          end
+        end
+        if nested
+          vertical(name: :outer, scroll: true, height: 3) do
+            rows.call
+            5.times { |i| label "o#{i}" }
+          end
+        else
+          rows.call
+        end
+        focus :v if in_view
+      end
+    end
+    screen = start(app, width: 9, height: 3)
+    screen.press(:tab) until screen.app.focused?(:v)
+    screen.app.scroll(:outer, by) if nested
+    screen.app.scroll(:l, by)
+    screen.deliver
+  end
+
+  def shown(screen) = screen.to_s.split("\n").map(&:strip)
+
+  # The widget, then the two rows that fit under it.
+  def assert_back(screen) = assert_equal(%w[0 1], shown(screen).drop(1))
+
+  test "focus on the widget that has it already brings it back into sight" do
+    [{}, { button: true }, { nested: true }].each do |options|
+      screen = scrolled_away(**options)
+      assert_not_include shown(screen), "0", options.inspect
+      assert_back(screen.press(:esc))
+    end
+  end
+
+  test "so does a counted list, while the row is still built" do
+    screen = scrolled_away(by: 1, count: true)
+    assert_true screen.app.focused?(:v)
+    assert_equal %w[0 1 2], shown(screen)
+    assert_back(screen.press(:esc))
+  end
+
+  test "a view that asks for the focus in every build leaves the user free to scroll" do
+    screen = scrolled_away(in_view: true)
+    assert_equal %w[6 7 8], shown(screen)
+    assert_equal %w[6 7 8], shown(screen.deliver)
+  end
+
+  test "tab to the widget that has the focus, and a request that can't be had, move nothing" do
+    %i[tab f1].each do |key|
+      assert_equal %w[6 7 8], shown(scrolled_away.press(key)), key.inspect
+    end
+  end
+end

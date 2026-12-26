@@ -1055,11 +1055,32 @@ class AppTest < AppTestCase
     assert_equal 1, bound_app("alt_ctrl_[").type("\e[91;7u").state.hits
   end
 
+  test "ctrl with a digit or a tilde stands for the key that the terminal sends for it" do
+    {
+      "2" => "\x00", "3" => "\e", "4" => "\x1C", "5" => "\x1D", "6" => "\x1E", "7" => "\x1F", "8" => "\x7F",
+      "~" => "\x1E"
+    }.each do |mark, byte|
+      ["ctrl_#{mark}", :"ctrl_#{mark}"].each do |written|
+        assert_equal 1, bound_app(written).type(byte).state.hits, written.inspect
+      end
+      # Two escapes are two keys, so Alt with Ctrl+3 is only told by the kitty protocol.
+      bytes = mark == "3" ? "\e[27;3u" : "\e#{byte}"
+      assert_equal 1, bound_app("alt_ctrl_#{mark}").type(bytes).state.hits, mark
+    end
+  end
+
   test "a range of control keys leaves tab, enter and backspace alone" do
     screen = bound_app(:ctrl_a..:ctrl_z, :alt_ctrl_a..:alt_ctrl_z)
     screen.press(:tab, :enter, :backspace, :alt_tab, :alt_enter, :alt_backspace)
     assert_equal 0, screen.state.hits
     assert_equal 2, screen.press(:ctrl_a, :alt_ctrl_z).state.hits
+  end
+
+  test "a range of control digits leaves esc and backspace alone" do
+    screen = bound_app(:ctrl_1..:ctrl_9, :alt_ctrl_1..:alt_ctrl_9)
+    screen.press(:esc, :backspace, :alt_esc, :alt_backspace)
+    assert_equal 0, screen.state.hits
+    assert_equal 2, screen.press(:ctrl_space, :alt_ctrl_caret).state.hits
   end
 
   test "space stands for the space bar" do

@@ -8,8 +8,9 @@ Picker = Kudamono.app do
   fruits = %w[apple apricot banana blueberry cherry grape lemon mango orange peach pear plum].freeze
   state items: fruits, found: fruits, query: "", selected: 0, picked: nil
 
-  # The lines of a pipe or a file, which need not be valid text.
-  def self.lines(input) = input.binmode.read.force_encoding(Encoding::UTF_8).scrub.lines(chomp: true)
+  # The lines of a pipe or a file, which need not be valid text. They keep their bytes, as a
+  # file name that is picked has to name its file.
+  def self.lines(input) = input.binmode.read.force_encoding(Encoding::UTF_8).lines(chomp: true)
 
   on(change: :query) { search }
   on(:esc) { quit }
@@ -31,6 +32,7 @@ Picker = Kudamono.app do
   # Most lines are plain ASCII and are taken as they are, and only what holds a sequence
   # or an overstrike is cleaned, so that a long list stays fast.
   def plain(text)
+    text = text.scrub unless text.valid_encoding?
     return text if text.ascii_only? && !text.match?(/[\e\b]/)
 
     text = Kudamono::Width.clean(text).tr("\n", " ") if text.match?(/[\e\b\u0080-\u009F]/)
@@ -57,7 +59,8 @@ Picker = Kudamono.app do
   view do
     vertical keys: { %i[up ctrl_p] => -> { move(-1) }, %i[down ctrl_n] => -> { move(1) } } do
       input(:query, placeholder: "Type to filter") { pick }
-      shown = [state.found.size, 10].min
+      # Leaving a row for the query and one for the count.
+      shown = [state.found.size, 10, [screen.height - 2, 1].max].min
       vertical count: state.found.size, scroll_to: state.selected, height: shown do |index|
         label one_row(state.found[index]), wrap: false, reverse: index == state.selected
       end

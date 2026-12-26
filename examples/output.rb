@@ -4,6 +4,10 @@ require_relative "../lib/kudamono"
 require "open3"
 
 Output = Kudamono.app do
+  # Nothing but colours and private modes, such as the one that shows the cursor, the last of
+  # which may still be on its way.
+  SILENT = /\A(?:\e\[[0-9;:]*m|\e\[\?[0-9;]*[hl])*(?:\e(?:\[\??[0-9;:]*)?)?\z/
+
   title "Output"
   state lines: [], note: "running"
 
@@ -53,8 +57,14 @@ Output = Kudamono.app do
     receive("\n") unless @rest.to_s.empty?
   end
 
-  # Without what a carriage return has printed over, but with that return.
-  def still_shown(bytes) = bytes.end_with?("\r") ? "#{after_return(bytes)}\r" : after_return(bytes)
+  # Without what a carriage return has printed over. That return stays, and what follows it,
+  # while nothing shows there: more may be read that does.
+  def still_shown(bytes)
+    before, found, tail = bytes.rpartition("\r")
+    return bytes if found.empty? || !tail.match?(SILENT)
+
+    "#{after_return(before)}\r#{tail}"
+  end
 
   # A line that doesn't end is broken off, so that it can't grow without limit.
   def bounded(bytes)
@@ -74,7 +84,7 @@ Output = Kudamono.app do
   # As a terminal shows it: what follows the last carriage return that has text after it.
   def as_shown(line) = after_return(line.b).force_encoding(Encoding::UTF_8)
 
-  def after_return(bytes) = bytes.split("\r").last.to_s
+  def after_return(bytes) = bytes.split("\r").reverse_each.find { |part| !part.match?(SILENT) }.to_s
 
   # Runs the command in its own process group, so `stop` reaches its children too.
   def follow(*command)
