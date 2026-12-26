@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.3]
+
 ### Fixed
 
 - The text of a focused `input` that is longer than its room stays in place while the cursor moves through it. Before, the
