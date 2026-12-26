@@ -20,11 +20,14 @@ Search = Kudamono.app do
   end
 
   view do
+    # The name makes the list keep its place, but typing stays in the input.
+    focus(:query) if focused?(:found)
+
     overlay grow: 1 do
       moves = { up: -> { choose state.selected - 1 }, down: -> { choose state.selected + 1 } }
       vertical title: "Search", border: :round, fg: :cyan, grow: 1, keys: moves do
         input(:query, placeholder: "Type a fruit") { state.picked = state.found[state.selected] }
-        vertical grow: 1, scroll_to: state.selected do
+        vertical name: :found, grow: 1, scroll_to: state.selected do
           state.found.each_with_index do |fruit, index|
             label fruit, wrap: false, reverse: index == state.selected
           end

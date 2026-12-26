@@ -10,6 +10,8 @@ Supply = Struct.new(:name, :amount, :price) do
     # `Float` reads hexadecimal and Ruby's underscores, which are no numbers for a table.
     return 0 if text.match?(/\A\s*[+-]?0x|_/i)
 
+    # Commas are read only where each one sets off three digits of the whole part.
+    text = text.delete(",") if text.match?(/\A\s*[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?\s*\z/)
     # Ruby before 3.4 refuses a point with no digit after it.
     value = quiet_float(text.sub(/(?<=\d)\.(?=\s*\z)/, ""))
     value&.finite? ? value : 0
@@ -70,8 +72,11 @@ Table = Kudamono.app do
 
   def sort_value(item)
     value = item[state.sorted]
-    state.sorted == :name ? value.downcase : Supply.number(value)
+    state.sorted == :name ? unaccented(value) : Supply.number(value)
   end
+
+  # So that an accented letter sorts with its plain one, not after z.
+  def unaccented(name) = name.scrub.unicode_normalize(:nfd).gsub(/\p{Mn}/, "").downcase
 
   # Records added or edited since the last sort may be out of its order.
   def sorted?

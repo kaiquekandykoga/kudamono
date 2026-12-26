@@ -24,7 +24,7 @@ Signup = Kudamono.app do
     vertical title: "Sign up", border: :round, padding: 1, gap: 1 do
       grid columns: [:auto, :grow], column_gap: 2 do
         label "Name"
-        input :name, placeholder: "Ada"
+        input(:name, placeholder: "Ada") { focus :password }
         label "Password"
         input(:password, mask: true) { submit }
       end

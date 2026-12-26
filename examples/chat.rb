@@ -14,6 +14,15 @@ Chat = Kudamono.app do
   # What the draft doesn't have the focus to take, as after a click on the messages.
   on(:paste) { |text| write(text) }
   on { |key| write(key) if key.is_a?(String) }
+  on(:enter) { send_message(state.draft) }
+  on(:backspace) { erase }
+
+  def erase
+    return if state.draft.empty?
+
+    state.draft = state.draft.grapheme_clusters[0...-1].join
+    focus :draft
+  end
 
   # Goes on at the end of the draft.
   def write(text)
@@ -29,6 +38,7 @@ Chat = Kudamono.app do
     state.messages << ["You", message]
     state.draft = ""
     state.waiting += 1
+    focus :draft
     scroll :messages, :end
     after(1.5) { answer(message) }
   end
@@ -39,7 +49,7 @@ Chat = Kudamono.app do
   end
 
   def reply_to(message)
-    return "Good question. What would you try first?" if message.end_with?("?")
+    return "Good question. What would you try first?" if message.end_with?("?", "？", "؟")
 
     replies = ["Nice. How is it going?", "Tell me more.", "I would love to see that.", "And then?"]
     replies[state.messages.size / 2 % replies.size]

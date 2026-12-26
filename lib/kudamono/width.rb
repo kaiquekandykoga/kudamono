@@ -85,16 +85,20 @@ module Kudamono
     BLANK = /\A[#{SPACE}]*\z/
     SOLID = /[^#{SPACE}]/
     private_constant :SPACE, :TOKENS, :BLANK, :SOLID
+    # Fullwidth punctuation is part of that writing, so that a Latin word next to it stays
+    # whole. Not the round brackets, which are also set around Latin text without a space,
+    # where the words stay whole.
+    FULLWIDTH_MARKS = "\u3001-\u3003\u3008-\u3011\u3014-\u301F\u30FB\u30FC\uFF01-\uFF07\uFF0A-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65"
     # Writing without spaces between words, where a line can break at most characters,
-    CJK = /[\p{Han}\p{Hiragana}\p{Katakana}]/
+    CJK = /[\p{Han}\p{Hiragana}\p{Katakana}#{FULLWIDTH_MARKS}]/
     # but not before punctuation and marks that belong to what they follow, nor after what
     # opens, nor next to a character that is there to prevent a break.
     GLUE = "\u00A0\u2007\u202F\u2060"
     # Iteration marks, halfwidth punctuation and small kana, units and the rarer brackets.
-    MARKS_AFTER = "ゝゞヽヾゕゖㇰ-ㇿ｡､･｣ｰｧ-ｯ〜～％%℃°‰〟｠〙〗,.!?:;)\\]}"
+    MARKS_AFTER = "ゝゞヽヾゕゖㇰ-ㇿ｡､･｣ｰｧ-ｯ〜～％%℃°‰〟｠〙〗‼⁇⁈⁉‥〻゠゛゜‐–/／\\-»›,.!?:;)\\]}"
     NOT_FIRST = /\A[、。，．・：；？！ー々）」』】〕〉》］｝’”…ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ#{MARKS_AFTER}#{GLUE}]/
-    NOT_LAST = /\A[（「『【〔〈《［｛‘“｢〝｟〘〖(\[{#{GLUE}]/
-    private_constant :CJK, :GLUE, :MARKS_AFTER, :NOT_FIRST, :NOT_LAST
+    NOT_LAST = /\A[（「『【〔〈《［｛‘“｢〝｟〘〖«‹(\[{#{GLUE}]/
+    private_constant :FULLWIDTH_MARKS, :CJK, :GLUE, :MARKS_AFTER, :NOT_FIRST, :NOT_LAST
     # Widths of clusters longer than one byte, which are slow to work out.
     WIDTHS = {}
     MAX_CACHED_WIDTHS = 4096

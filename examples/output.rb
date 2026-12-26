@@ -15,14 +15,17 @@ Output = Kudamono.app do
   )*+
   (?:\e(?:\[(?:\?[0-9;]*|[0-9;:]*|[0-9]*\ )?|\][^\a\e]*\e?|[()*+])?)?\z/x
 
+  # To the first column, or further left than any line is long: as good as "\r".
+  TO_LINE_START = /\e\[(?:[01]?G|\d{3,}D)/n
+
   title "Output"
-  state lines: [], note: "running"
+  state lines: [], note: "running", pasted: nil
 
   on("q", :esc) { quit }
   on(:ctrl_l) { redraw }
   on(:paste) do |text|
     count = text.each_grapheme_cluster.count
-    state.note = "pasted #{count} character#{"s" unless count == 1}"
+    state.pasted = "pasted #{count} character#{"s" unless count == 1}"
   end
 
   view do
@@ -31,7 +34,7 @@ Output = Kudamono.app do
     vertical title: "Output", grow: 1, count: state.lines.size, scroll_to: newest do |index|
       label expand_tabs(state.lines[index]), wrap: false
     end
-    label "#{state.note} · q to quit", dim: true, wrap: false
+    label [state.note, state.pasted, "q to quit"].compact.join(" · "), dim: true, wrap: false
   end
 
   # As in a terminal, a tab goes to the next multiple of 8 columns. The line may hold
@@ -69,7 +72,9 @@ Output = Kudamono.app do
   # last one, and is replaced as more of it arrives.
   def receive(bytes)
     state.lines.pop if @open
-    *whole, @rest = (@rest.to_s + bytes).split("\n", -1)
+    # The unfinished line is kept as it came, so this also finds a move cut between reads.
+    text = (@rest.to_s.b + bytes.b).gsub(TO_LINE_START, "\r")
+    *whole, @rest = text.split("\n", -1)
     whole.each { |line| add line }
     @rest = bounded(still_shown(@rest.to_s))
     partial = without_cut_character(@rest)

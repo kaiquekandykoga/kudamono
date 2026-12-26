@@ -630,3 +630,26 @@ class MultilineTextEndsTest < AppTestCase
     end
   end
 end
+
+# Dragging past the right edge, to where a row ends.
+class MultilineDragRightTest < AppTestCase
+  def copied_by_drag(text, from: [0, 0], to: [7, 0])
+    ui = start(width: 8, height: 4) do
+      state body: text
+      view { horizontal { input :body, multiline: true, width: 5; label "|" } }
+    end
+    ui.drag(from, to)
+    ui.press(:ctrl_c).copied
+  end
+
+  test "a drag past the right edge selects to the end of a soft wrapped row" do
+    assert_equal "abcde", copied_by_drag("abcdefghij")
+    assert_equal "漢字", copied_by_drag("漢字漢字")
+  end
+
+  test "a drag past the right edge stops before a line break, and at the end of the text" do
+    assert_equal "ab", copied_by_drag("ab\ncd")
+    assert_equal "abcde", copied_by_drag("abcde\nfg")
+    assert_equal "cd", copied_by_drag("ab\ncd", from: [0, 1], to: [7, 1])
+  end
+end

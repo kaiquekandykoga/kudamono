@@ -32,6 +32,9 @@ module Kudamono
         @starts[row]...stop
       end
 
+      # After the last glyph that a row shows: the start of the next one if it is wrapped.
+      def end_of(row) = drawn(row).end
+
       def column(position) = @widths[@starts[row_of(position)]...position].sum
 
       # The last position in the row that is not beyond `column`.

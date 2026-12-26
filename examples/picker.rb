@@ -47,8 +47,15 @@ Picker = Kudamono.app do
   # it a second row. Only for the latter are the colours given up.
   def one_row(text)
     text = text.scrub.gsub(/\R/, " ")
-    seen = Kudamono::Width.clean(text)
+    seen = Kudamono::Width.clean(text, tabs: true)
     seen.include?("\n") ? seen.tr("\n", " ") : text
+  end
+
+  # As in a terminal, a tab goes to the next multiple of 8 columns. The line may hold
+  # colours, which take none.
+  def expand_tabs(line)
+    *cells, last = line.split("\t", -1)
+    cells.map { |cell| cell + " " * (8 - (Kudamono::Width.of(Kudamono::Width.clean(cell)) % 8)) }.join + last.to_s
   end
 
   def pick
@@ -57,12 +64,15 @@ Picker = Kudamono.app do
   end
 
   view do
+    # The name makes the list keep its place, but typing stays in the input.
+    focus(:query) if focused?(:found)
+
     vertical keys: { %i[up ctrl_p] => -> { move(-1) }, %i[down ctrl_n] => -> { move(1) } } do
       input(:query, placeholder: "Type to filter") { pick }
       # Leaving a row for the query and one for the count.
       shown = [state.found.size, 10, [screen.height - 2, 1].max].min
-      vertical count: state.found.size, scroll_to: state.selected, height: shown do |index|
-        label one_row(state.found[index]), wrap: false, reverse: index == state.selected
+      vertical name: :found, count: state.found.size, scroll_to: state.selected, height: shown do |index|
+        label expand_tabs(one_row(state.found[index])), wrap: false, reverse: index == state.selected
       end
       label "#{state.found.size}/#{state.items.size}", dim: true
     end

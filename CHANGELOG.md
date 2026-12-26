@@ -5,6 +5,29 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Dragging past the right edge of an `input` with `multiline: true` selects to the end of a wrapped row. Before, its last
+  character was left out.
+- A `label` and an `input` with `multiline: true` can break a line between fullwidth punctuation, such as "。" or "「", and
+  Latin text. Before, the word next to it was cut in two.
+- Chinese and Japanese text no longer breaks before "‼", "‥", "/", "-" and the like, nor after "«".
+- A `label` with `wrap: :ellipsis` or `wrap: :middle` doesn't count the spaces at the end of a line. Before, it showed a
+  "…" where only spaces were cut, and `:middle` could keep nothing but them of the end.
+- The todo, search and picker examples move the selection up through the rows in sight. Before, each press scrolled the
+  whole list once it had been scrolled down.
+- The picker example lines up columns with tabs.
+- The output example shows only the latest state of a line that is written over with an escape sequence such as `\e[1G`,
+  as spinners do. Before, each state was a row of its own.
+- It keeps saying how the command ended after a paste. Before, the note about the paste took its place.
+- The chat example sends the draft with Enter, and deletes from it with Backspace, while the messages have the focus.
+  Before, these keys did nothing.
+- It takes a message that ends in "？" or "؟" for a question.
+- The files example opens the editor that `VISUAL` names, and only without one that of `EDITOR`.
+- The signup example goes on to the password with Enter in the name. Before, it did nothing.
+- The table example reads an amount such as "1,000". Before, it counted as 0.
+- It sorts names with accented letters among the others. Before, they came after "z".
+
 ## [0.5.3]
 
 ### Fixed

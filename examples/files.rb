@@ -116,7 +116,7 @@ Files = Kudamono.app do
   def edit
     return state.status = "cannot edit #{path}" unless File.file?(path)
 
-    editor = ENV["EDITOR"].to_s.strip.empty? ? "vi" : ENV["EDITOR"]
+    editor = ENV.values_at("VISUAL", "EDITOR").find { |value| !value.to_s.strip.empty? } || "vi"
     ran = run_editor(editor)
     relist
     state.status = "cannot run #{editor}" if ran.nil?

@@ -577,4 +577,19 @@ class WidthCjkWrapTest < Test::Unit::TestCase
       .each { |text| [2, 80, 500_000].each { |columns| W.wrap(text, columns) } }
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 5
   end
+
+  test "no line starts with marks that belong to what they follow" do
+    "‼⁇⁈⁉‥〻゠゛゜‐–/／-»›".each_char { |mark| assert_false W.break_between?("字", mark), mark }
+    assert_equal ["漢", "字‼", "漢字"], W.wrap("漢字‼漢字", 4)
+  end
+
+  test "no line ends with an opening guillemet" do
+    "«‹".each_char { |mark| assert_false W.break_between?(mark, "字"), mark }
+  end
+
+  test "wrap breaks between fullwidth punctuation and Latin words" do
+    assert_equal ["漢字。", "Ruby"], W.wrap("漢字。Ruby", 6)
+    assert_equal ["Ruby", "「漢", "字」"], W.wrap("Ruby「漢字」", 6)
+    assert_equal ["漢字！", "Go"], W.wrap("漢字！Go", 6)
+  end
 end

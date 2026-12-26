@@ -256,6 +256,18 @@ class LabelTest < WidgetTestCase
     assert_equal ["e\u0301\u2026\u{1F600}"], lines(label("e\u0301\u{1F600}x\u{1F600}", wrap: :middle), 4, 1)
   end
 
+  test "trailing spaces are not text to cut" do
+    assert_equal ["abcd"], lines(label("abcd     ", wrap: :ellipsis), 6, 1)
+    assert_equal ["abcd\u2026hij"], lines(label("abcdefghij\u3000         ", wrap: :middle), 8, 1)
+    assert_equal ["  abcd"], lines(label("abcd     ", wrap: :ellipsis, align: :right), 6, 1)
+    assert_equal ["  ab\u2026"], lines(label("  abcdef   ", wrap: :ellipsis), 5, 1)
+  end
+
+  test "a padded coloured line keeps the colours of its end when cut in the middle" do
+    node = label("\e[31mabcdefg\e[32mhij\e[0m          ", wrap: :middle)
+    assert_equal [["abcd\u2026", style(fg: :red)], ["hij", style(fg: :green)]], runs(node, 8)
+  end
+
   test "cut lines are aligned as cut" do
     assert_equal [" \u6F22\u2026"], lines(label("\u6F22\u5B57\u6F22", wrap: :ellipsis, align: :right), 4, 1)
     assert_equal ["  ab\u2026"], lines(label("ab \u6F22\u5B57", wrap: :ellipsis, align: :right), 5, 1)

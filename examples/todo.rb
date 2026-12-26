@@ -19,6 +19,9 @@ Todo = Kudamono.app do
   end
 
   view do
+    # The name makes the list keep its place, but typing stays in the input.
+    focus(:draft) if focused?(:items)
+
     vertical title: "Todo", border: :round, fg: :cyan, grow: 1 do
       input(:draft, placeholder: "New item") do |value|
         # Without the spaces around it, Unicode ones too; nil if that is all there is.
@@ -30,7 +33,7 @@ Todo = Kudamono.app do
         end
         state.draft = ""
       end
-      vertical grow: 1, scroll_to: state.selected do
+      vertical name: :items, grow: 1, scroll_to: state.selected do
         state.items.each_with_index do |item, index|
           label item, wrap: false, reverse: index == state.selected
         end

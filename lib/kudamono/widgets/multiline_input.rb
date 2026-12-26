@@ -199,7 +199,14 @@ module Kudamono
       end
 
       # A row further than what is shown, above or below, so that the view follows.
-      def dragged(x, y) = pointed(x, y, beyond: 1)
+      # Past the right edge is the end of the row.
+      def dragged(x, y)
+        position = pointed(x, y, beyond: 1)
+        return position if x < @drawn.x + @drawn.width
+
+        layout = rows(@drawn.width)
+        layout.end_of(layout.row_of(position))
+      end
 
       def draw_rows(canvas, rect, layout, top)
         bottom = rect.y + [rect.height, layout.count - top].min

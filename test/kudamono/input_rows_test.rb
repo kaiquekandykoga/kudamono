@@ -93,4 +93,12 @@ class InputRowsTest < Test::Unit::TestCase
     end
     assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
   end
+
+  test "keeps a mark that can't start a row with what it follows" do
+    assert_equal ["漢", "字‼", "漢字", ""], shown("漢字‼漢字", 4)
+  end
+
+  test "wraps between fullwidth punctuation and Latin words, as a label does" do
+    assert_equal ["漢字。", "Ruby"], shown("漢字。Ruby", 6)
+  end
 end

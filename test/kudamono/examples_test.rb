@@ -449,7 +449,13 @@ class ExamplesTest < AppTestCase
       File.write(File.join(dir, ".hidden"), "no")
       screen = Kudamono::Testing.start(Files, width: 80, height: height)
       screen.app.browse(dir)
-      yield screen.deliver, dir
+      # One in the environment of the tests would be run instead of their $EDITOR.
+      visual = ENV.delete("VISUAL")
+      begin
+        yield screen.deliver, dir
+      ensure
+        ENV["VISUAL"] = visual
+      end
     end
   end
 
@@ -1436,6 +1442,115 @@ class ExamplesTest < AppTestCase
       assert_include screen.to_s, "nothing to list"
     end
   end
+
+  test "output takes a move to the start of the line like a carriage return" do
+    ["\e[1G", "\e[G", "\e[0G", "\e[1000D"].each do |home|
+      screen = start(Output, width: 30, height: 6)
+      lines = reading(screen, "#{home}- a\e[0K", "#{home}\ ab\e[0K", "#{home}| abc\e[0K")
+      assert_equal ["| abc"], seen(lines), home.inspect
+    end
+  end
+
+  test "output takes such a move when it is cut between two reads" do
+    screen = start(Output, width: 30, height: 6)
+    assert_equal ["de"], seen(reading(screen, "abc\e[1", "Gde"))
+  end
+
+  test "output rewrites a spinner between lines, and keeps a move to another column" do
+    screen = start(Output, width: 30, height: 8)
+    lines = reading(screen, "start\n", "\e[2K\e[1G- a", "\e[2K\e[1G\ ab", "\e[2K\e[G| abc\n", "done\n")
+    assert_equal ["start", "| abc", "done"], seen(lines)
+    assert_equal "a\e[20Gb", reading(screen, "a\e[20Gb\n").last
+  end
+
+  test "output keeps the note of the command next to that of a paste" do
+    screen = start(Output, width: 60, height: 6)
+    screen.app.post { state.note = "exited with 1" }
+    screen.deliver
+    screen.paste("hey")
+    assert_include screen.to_s, "exited with 1 · pasted 3 characters · q to quit"
+  end
+
+  test "files edits with $VISUAL before $EDITOR, unless it is blank" do
+    browsing do |screen, dir|
+      editor, visual = ENV.values_at("EDITOR", "VISUAL")
+      writer = ->(text) { "#{RbConfig.ruby} -e 'File.write(ARGV[0], %(#{text}))'" }
+      select(screen, "a.txt")
+      ENV["VISUAL"], ENV["EDITOR"] = writer.call("visual"), nil
+      screen.press("e")
+      assert_equal "visual", File.read(File.join(dir, "a.txt"))
+      ENV["VISUAL"], ENV["EDITOR"] = " ", writer.call("editor")
+      screen.press("e")
+      assert_equal "editor", File.read(File.join(dir, "a.txt"))
+    ensure
+      ENV["EDITOR"], ENV["VISUAL"] = editor, visual
+    end
+  end
+
+  # The rows in sight must stay while the selection moves up through them.
+  def assert_up_moves_the_selection(screen, from, to)
+    before = rows(screen)
+    row_of = ->(text) { rows(screen).index { |row| row.include?(text) } }
+    assert screen.style_at(from).reverse
+    was = row_of.call(from)
+    screen.press(:up, :up)
+    assert_equal before, rows(screen)
+    assert screen.style_at(to).reverse
+    assert_equal was - 2, row_of.call(to)
+  end
+
+  def assert_tab_leaves_the_typing(screen, field)
+    screen.press(:tab)
+    assert screen.app.focused?(field)
+    screen.press(:shift_tab)
+    assert screen.app.focused?(field)
+  end
+
+  test "todo moves the selection up through the rows in sight before it scrolls" do
+    screen = start(Todo, width: 40, height: 10)
+    1.upto(10) do |n|
+      screen.type("item#{n}")
+      screen.press(:enter)
+    end
+    assert_up_moves_the_selection(screen, "item10", "item8")
+    assert_tab_leaves_the_typing(screen, :draft)
+  end
+
+  test "search moves the selection up through the rows in sight before it scrolls" do
+    screen = start(Search, width: 60, height: 10)
+    screen.press(*[:down] * 11)
+    assert_up_moves_the_selection(screen, "Plum", "Peach")
+    assert_tab_leaves_the_typing(screen, :query)
+    screen.press(:enter)
+    assert_false screen.app.focused?(:query)
+    screen.press(:tab, :enter)
+    assert screen.app.focused?(:query)
+  end
+
+  test "picker moves the selection up through the rows in sight before it scrolls" do
+    screen = picker(*(1..30).map { |n| "item #{n}." })
+    screen.press(*[:down] * 19)
+    assert_up_moves_the_selection(screen, "item 20.", "item 18.")
+    assert_tab_leaves_the_typing(screen, :query)
+    screen.type("item")
+    assert_match(/item 1\. *\nitem 2\./, screen.to_s)
+    assert screen.style_at("item 1.").reverse
+  end
+
+  test "picker lines up the columns of tab separated lines, and picks them as they were" do
+    screen = picker("4.0K\ta", "12M\tb", "\e[31mred\e[0m\tc")
+    assert_match(/4\.0K    a *\n12M     b *\nred     c *\n3\/3/, screen.to_s)
+    screen.press(:down, :enter)
+    assert_equal "12M\tb", screen.state.picked
+  end
+
+  test "signup moves on to the password with enter in the name" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.type("Ada")
+    screen.press(:enter)
+    assert screen.app.focused?(:password)
+    assert_equal "", screen.state.message
+  end
 end
 
 class NewExamplesTest < AppTestCase
@@ -1574,6 +1689,40 @@ class NewExamplesTest < AppTestCase
       assert_equal "", screen.state.draft
       screen.press(:esc)
       assert_false screen.running?
+    end
+  end
+
+  test "chat sends the draft with enter while the messages have the focus" do
+    chatting do |screen|
+      screen.type("Hello")
+      screen.click("Hi!")
+      screen.press(:enter)
+      assert_equal ["You", "Hello"], screen.state.messages.last
+      assert_equal "", screen.state.draft
+      assert screen.app.focused?(:draft)
+    end
+  end
+
+  test "chat deletes the last character with backspace while the messages have the focus" do
+    chatting do |screen|
+      screen.type("Hi e\u0301\u{1F469}\u200D\u{1F4BB}")
+      screen.click("Hi!")
+      screen.press(:backspace)
+      assert_equal "Hi \u00E9", screen.state.draft.unicode_normalize(:nfc)
+      assert screen.app.focused?(:draft)
+      screen.type("!")
+      assert_equal "Hi \u00E9!", screen.state.draft.unicode_normalize(:nfc)
+    end
+  end
+
+  test "chat takes fullwidth and Arabic question marks for questions" do
+    ["why？", "why؟"].each do |question|
+      chatting do |screen|
+        screen.type(question)
+        screen.press(:enter)
+        screen.advance(2)
+        assert_include screen.state.messages.last.last, "Good question", question
+      end
     end
   end
 
@@ -1972,5 +2121,22 @@ class NewExamplesTest < AppTestCase
       tea = screen.state.items.first
       assert screen.app.focused?(screen.app.cell(tea, field)), field.to_s
     end
+  end
+
+  test "table reads a number with thousands separators" do
+    assert_equal [1000, 12_345.5, -1_234_567], ["1,000", " 12,345.50 ", "-1,234,567"].map { |text| Supply.number(text) }
+    assert_equal [0] * 5, ["1,5", "1,00", ",100", "1,0000", "1.5,000"].map { |text| Supply.number(text) }
+  end
+
+  test "table sorts names with accented letters among the others" do
+    screen = stock
+    screen.state.items.zip(["Fruit", "Éclair", "Açúcar"]) { |item, name| item.name = name }
+    screen.state.items << Supply.new("Azeite", "1", "1")
+    screen.deliver
+    screen.press(:ctrl_o)
+    assert_equal ["Açúcar", "Azeite", "Éclair", "Fruit"], names(screen)
+    assert_include screen.to_s, "sorted by name"
+    screen.state.items.first.name = "Z\xFF".dup.force_encoding(Encoding::UTF_8)
+    assert_nothing_raised { screen.app.sorted? }
   end
 end

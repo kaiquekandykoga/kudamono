@@ -120,6 +120,11 @@ module Kudamono
 
       # Cut after the looks are found, as they can't be found for what is cut.
       def cut(line, looks, columns)
+        return line, looks if Width.fits?(line, columns)
+
+        # Spaces at the end are not worth cutting anything for.
+        line = Width.trim(line)
+        looks &&= looks.first(line.size)
         head, tail = Width.elide(line, columns, middle: @cut == :middle)
         return line, looks unless head
 
