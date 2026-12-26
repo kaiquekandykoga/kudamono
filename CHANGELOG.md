@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.4]
+
 ### Fixed
 
 - Dragging past the right edge of an `input` with `multiline: true` selects to the end of a wrapped row. Before, its last
