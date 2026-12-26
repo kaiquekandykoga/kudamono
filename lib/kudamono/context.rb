@@ -70,7 +70,7 @@ module Kudamono
     def self.binding_key(name)
       return name unless name.is_a?(String) || name.is_a?(Symbol) || name.is_a?(Numeric)
 
-      text = lower_control(composed(name.to_s))
+      text = shifted(lower_control(composed(name.to_s)))
       return text if cluster?(text)
       return NAMES.fetch(text.to_sym) { spelled_space(text) } if text.length > 1
       return text unless text.match?(/\A[\x00-\x1F\x7F]\z/)
@@ -84,6 +84,17 @@ module Kudamono
 
     # Control takes no notice of the case of a letter.
     def self.lower_control(name) = name.sub(/\A((?:alt_)?ctrl_)([A-Z])\z/) { "#{$1}#{$2.downcase}" }
+
+    # The parser gives a letter typed with Shift as its capital, and Shift+Space as a space.
+    def self.shifted(name)
+      name.sub(/\A(alt_)?shift_(space|\p{Ll})\z/) do |whole|
+        alt, key = $1, $2
+        next "#{alt}space" if key == "space"
+
+        capital = key.upcase
+        capital.length == 1 && capital != key ? "#{alt}#{capital}" : whole
+      end
+    end
 
     # A character of several code points, which the parser gives as one key.
     def self.cluster?(text) = !text.ascii_only? && text.grapheme_clusters.size == 1
@@ -137,8 +148,8 @@ module Kudamono
       utf8 = Width.utf8(text)
       utf8.grapheme_clusters.size < utf8.length ? utf8.unicode_normalize(:nfc) : utf8
     end
-    private_class_method :composed, :spelled_space, :lower_control, :cluster?, :each_in_range, :numbered, :numbered_name,
-                         :refuse_endless
+    private_class_method :composed, :spelled_space, :lower_control, :shifted, :cluster?, :each_in_range, :numbered,
+                         :numbered_name, :refuse_endless
 
     # Stands in `covered` for a layer that covered `keys` while nothing had focus.
     Blur = Data.define(:keys)

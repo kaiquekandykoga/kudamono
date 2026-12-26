@@ -27,6 +27,26 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - Ctrl+D keeps the focus in the same column. Before, it went to the name.
 - The files example says when it shows only the first 256 KB of a file.
 - It says "nothing to list" for an empty folder. Before, the pane was blank.
+- Dragging past the left or right edge of an `input` selects on beyond what is in sight. Before, not even the last
+  character in sight could be selected.
+- Dragging above or below an `input` with `multiline: true` selects on in the same way.
+- Shift+Home and Shift+End with Ctrl or Alt select. Before, they only moved the cursor.
+- So do Shift+Up and Shift+Down with Ctrl or Alt in an `input` with `multiline: true`.
+- Ctrl+Home and Ctrl+End go to the start and the end of the text of an `input` with `multiline: true`. Before, they stayed
+  on the line.
+- Ctrl+Delete and Alt+Delete delete to the end of the next word in an `input`. Before, they deleted one character.
+- Chinese and Japanese text no longer breaks before halfwidth punctuation, marks such as "ゞ" and "〜", or units such
+  as "％", nor after "｢" and the like.
+- An `input` with `multiline: true` can wrap at a zero width space, as a `label` does.
+- `on(:shift_a)` and `on(:shift_space)` run. Before, they never did, as terminals send these as `"A"` and `" "`.
+- The output example keeps a line that ends in a carriage return and a sequence that shows nothing, such as what
+  `tput sgr0` prints, a window title or a bell. Before, it was blank.
+- The files example says when it shows only the start of a file in `/proc`, whose size is given as 0.
+- It takes a file for binary wherever its zero byte is in what is read. Before, only the first 1024 bytes counted.
+- It says that it cannot edit a folder. Before, "e" did nothing.
+- The table example rounds half a cent up. Before, 1.5 at 0.35 came to 0.52.
+- The steps example names the class of an error without a message. Before, the reason was blank.
+- The chat example goes on in the draft when you type or paste while the messages have the focus. Before, that was lost.
 
 ## [0.5.2]
 

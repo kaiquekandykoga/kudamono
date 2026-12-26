@@ -1237,6 +1237,40 @@ class ExamplesTest < AppTestCase
     assert_operator screen.app.instance_variable_get(:@rest).bytesize, :<, 20
   end
 
+  NOTHING_SHOWN = [
+    "\e(B\e[m", "\e]9;4;0;0\e\\", "\e]0;title\a", "\a", "\0", "\x0E\x0F", "\e)0\e*B\e+A", "\e=\e>\e7\e8", "\e[2 q"
+  ].freeze
+
+  test "output keeps a line that ends in a return and only what shows nothing, however it is read" do
+    NOTHING_SHOWN.each do |silent|
+      bytes = "build\r#{silent}\n"
+      1.upto(bytes.bytesize - 1) do |cut|
+        screen = start(Output, width: 30, height: 6)
+        first = seen(reading(screen, bytes.byteslice(0, cut)))
+        assert_equal ["build"[0, cut]], first, "#{bytes.inspect} cut after #{cut}"
+        assert_equal ["build"], seen(reading(screen, bytes.byteslice(cut..))), "#{bytes.inspect} cut after #{cut}"
+      end
+    end
+  end
+
+  test "output leaves a line blank that is erased after a return" do
+    screen = start(Output, width: 30, height: 6)
+    assert_equal ["", "", ""], seen(reading(screen, "abc\r\e[K\n", "abc\r\e[2K\n", "abc\r\e[J\e]0;t\a\n"))
+  end
+
+  test "output gets through a long run of unfinished titles quickly" do
+    screen = start(Output, width: 30, height: 6)
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    reading(screen, "abc\r#{"\e]0;" * 15_000}", "\n")
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2
+  end
+
+  test "output bounds a title that never ends" do
+    screen = start(Output, width: 30, height: 6)
+    reading(screen, "abc\r\e]0;", *["x" * 16_384] * 9)
+    assert_operator screen.app.instance_variable_get(:@rest).bytesize, :<=, 65_536
+  end
+
   test "picker gives its list no more rows than leave the count in sight" do
     screen = picker(*(1..12).map { |n| "item #{n}" }, height: 6)
     assert_include screen.to_s, "12/12"
@@ -1336,6 +1370,61 @@ class ExamplesTest < AppTestCase
       assert_include screen.to_s, "big.log (first 256 KB)"
       select(screen, "whole.log")
       assert_not_include screen.to_s, "256 KB"
+    end
+  end
+
+  # Has File.stat give a size of 0 for every file, as it does for those in /proc.
+  def without_sizes
+    stat = File.method(:stat)
+    verbose, $VERBOSE = $VERBOSE, nil
+    File.define_singleton_method(:stat) do |path|
+      stat.call(path).tap { |found| found.define_singleton_method(:size) { 0 } }
+    end
+    yield
+  ensure
+    File.define_singleton_method(:stat, stat)
+    $VERBOSE = verbose
+  end
+
+  test "files says that a file was cut even when its size is reported as 0" do
+    browsing do |screen, dir|
+      File.write(File.join(dir, "big.log"), "x\n" * 131_073)
+      File.write(File.join(dir, "whole.log"), "x\n" * 131_072)
+      screen.app.browse(dir)
+      screen.deliver
+      without_sizes do
+        select(screen, "big.log")
+        assert_include screen.to_s, "big.log (first 256 KB)"
+        assert_equal 131_072, screen.state.lines.size
+        select(screen, "whole.log")
+        assert_not_include screen.to_s, "256 KB"
+      end
+    end
+  end
+
+  test "files takes a file for binary wherever its zero byte is in what it read" do
+    browsing do |screen, dir|
+      File.binwrite(File.join(dir, "late"), "#{"text\n" * 1000}\0\x01")
+      screen.app.browse(dir)
+      screen.deliver
+      select(screen, "late")
+      assert_include screen.to_s, "binary file"
+    end
+  end
+
+  test "files says that it cannot edit a folder, the folder above or a broken link" do
+    browsing do |screen, dir|
+      File.symlink("nowhere", File.join(dir, "broken"))
+      screen.app.browse(dir)
+      screen.deliver
+      { "src/" => File.join(dir, "src"), "../" => File.dirname(dir),
+        "broken" => File.join(dir, "broken") }.each do |name, path|
+        select(screen, name)
+        screen.press("e")
+        assert_equal "cannot edit #{path}", screen.state.status, name
+      end
+      screen.press(:up)
+      assert_nil screen.state.status
     end
   end
 
@@ -1454,6 +1543,37 @@ class NewExamplesTest < AppTestCase
       screen.press(*[:page_up] * 6)
       screen.advance(2)
       assert_include screen.to_s, "Hi!"
+    end
+  end
+
+  test "chat goes on in the draft with what is typed or pasted while the messages have the focus" do
+    chatting do |screen|
+      screen.type("Hel")
+      footer = screen.to_s.lines.last
+      screen.press(:home)
+      screen.click("Hi!")
+      assert_true screen.app.focused?(:messages)
+      screen.type("l")
+      assert_true screen.app.focused?(:draft)
+      screen.type("o")
+      assert_equal "Hello", screen.state.draft
+      screen.press(:tab)
+      screen.paste(" there")
+      assert_true screen.app.focused?(:draft)
+      screen.type("!")
+      assert_equal "Hello there!", screen.state.draft
+      assert_equal footer, screen.to_s.lines.last
+    end
+  end
+
+  test "chat leaves other keys to the messages that have the focus" do
+    chatting do |screen|
+      screen.click("Hi!")
+      screen.press(:up, :page_up, :home, :end, :enter, :backspace, :ctrl_u)
+      assert_true screen.app.focused?(:messages)
+      assert_equal "", screen.state.draft
+      screen.press(:esc)
+      assert_false screen.running?
     end
   end
 
@@ -1657,6 +1777,15 @@ class NewExamplesTest < AppTestCase
     end
   end
 
+  test "table rounds half a cent away from zero, whatever a float makes of it" do
+    screen = stock
+    { ["1.5", "0.35"] => "0.53", ["1.5", "1.13"] => "1.70", ["-1.5", "0.35"] => "-0.53" }.each do |(amount, price), total|
+      screen.state.items.replace([Supply.new("Nails", amount, price)])
+      screen.deliver
+      assert_include screen.to_s, "total #{total}", "#{amount} x #{price}"
+    end
+  end
+
   test "table shows a total that rounds to nothing without a minus" do
     screen = stock
     screen.state.items.replace([Supply.new("Refund", "-0.001", "1")])
@@ -1769,11 +1898,21 @@ class NewExamplesTest < AppTestCase
 
   test "steps gives the first line of a failure's message that is not blank" do
     { "\nboom\nbacktrace" => "✗ Fetch boom", "\n \u3000\u00A0\r\nboom" => "✗ Fetch boom",
-      "\n\u3000\n \n" => "✗ Fetch", "\n\xFF boom" => "✗ Fetch \uFFFD boom" }.each do |message, said|
+      "\n\u3000\n \n" => "✗ Fetch RuntimeError", "\n\xFF boom" => "✗ Fetch \uFFFD boom" }.each do |message, said|
       stepping do |screen|
         screen.app.work([["Fetch", 1]]) { raise message }.join
         screen.deliver
         assert_equal said, screen.said, message.inspect
+      end
+    end
+  end
+
+  test "steps names the error's class when its message gives no reason" do
+    ["", " \n\u3000", "\e[0m"].each do |message|
+      stepping do |screen|
+        screen.app.work([["Fetch", 1]]) { raise ArgumentError, message }.join
+        screen.deliver
+        assert_equal "✗ Fetch ArgumentError", screen.said, message.inspect
       end
     end
   end

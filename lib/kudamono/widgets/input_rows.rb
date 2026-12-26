@@ -79,7 +79,8 @@ module Kudamono
         wrap_word(at) if !space && width.positive? && overflows?(width)
         start_row(at) if overflows?(width) && at > @starts.last
         @used += width
-        @break = [at + 1, @used] if space
+        # A zero width space is there to allow a break, though none that leaves a row empty.
+        @break = [at + 1, @used] if space || (glyph == "\u200B" && @used.positive?)
       end
 
       # Moves the word that is being written to a row of its own.

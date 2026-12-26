@@ -51,7 +51,8 @@ Steps = Kudamono.app do
 
   def abandon(name, error)
     # Cleaned first: a pattern raises on broken text, and a line of sequences looks blank.
-    reason = Kudamono::Width.clean(error.message).lines.find { |line| line.match?(/[^[:space:]]/) }.to_s.chomp
+    reason = Kudamono::Width.clean(error.message).lines.find { |line| line.match?(/[^[:space:]]/) }&.chomp
+    reason ||= error.class.to_s
     say [["✗ ", { fg: :red }], "#{name} ", [reason, { dim: true }]]
     state.failed = true
     state.working = false

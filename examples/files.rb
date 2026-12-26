@@ -78,11 +78,14 @@ Files = Kudamono.app do
     # A FIFO or a device may never end.
     return [:note, ["not a regular file"]] unless stat.file?
 
-    data = File.binread(path, 256 * 1024).to_s
+    # A byte more than is shown tells of a cut, as a size such as that of a file in /proc can't.
+    limit = 256 * 1024
+    data = File.binread(path, limit + 1).to_s
+    cut = data.bytesize > limit
+    data = data.byteslice(0, limit)
     return [:note, ["empty file"]] if data.empty?
-    return [:note, ["binary file"]] if data.byteslice(0, 1024).include?("\0")
+    return [:note, ["binary file"]] if data.include?("\0")
 
-    cut = stat.size > data.bytesize
     data = without_cut_character(data) if cut
     [:text, data.force_encoding(Encoding::UTF_8).scrub.lines(chomp: true), cut]
   rescue SystemCallError
@@ -111,7 +114,7 @@ Files = Kudamono.app do
   end
 
   def edit
-    return unless File.file?(path)
+    return state.status = "cannot edit #{path}" unless File.file?(path)
 
     editor = ENV["EDITOR"].to_s.strip.empty? ? "vi" : ENV["EDITOR"]
     ran = run_editor(editor)

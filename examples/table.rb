@@ -23,11 +23,14 @@ Supply = Struct.new(:name, :amount, :price) do
     $VERBOSE = verbose
   end
 
-  # Two finite numbers can still multiply to more than a number holds.
-  def cost
-    product = Supply.number(amount) * Supply.number(price)
-    product.finite? ? product : 0
-  end
+  # Exact, as a float makes a little less than 0.525 of 1.5 times 0.35. From the number
+  # rather than the text, as the digits of "1e999999999" would take for ever.
+  def self.exact(text) = Rational(number(text).to_s)
+
+  # What is beyond what a float holds counts as 0.
+  def self.bounded(value) = value.abs <= Float::MAX.to_r ? value : 0
+
+  def cost = Supply.bounded(Supply.exact(amount) * Supply.exact(price))
 end
 
 Table = Kudamono.app do
@@ -82,16 +85,16 @@ Table = Kudamono.app do
     end
   end
 
-  # A cost that would take the sum beyond what a number holds counts as 0.
+  # A cost that would take the sum beyond what a float holds counts as 0.
   def sum
     state.items.reduce(0) do |sum, item|
       with_item = sum + item.cost
-      with_item.finite? ? with_item : sum
+      Supply.bounded(with_item) == with_item ? with_item : sum
     end
   end
 
-  # Adding 0.0 takes the minus off a sum that rounds to -0.0.
-  def total = format("%.2f", sum.round(2) + 0.0)
+  # Rounds half away from zero.
+  def total = format("%.2f", sum.round(2))
 
   def footer = help.map { |keys, text| "#{keys.first.to_s.sub("_", "+")}: #{text}" }.join("  ")
 

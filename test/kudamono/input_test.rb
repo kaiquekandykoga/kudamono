@@ -1272,3 +1272,81 @@ class InputViewHoldTest < AppTestCase
     assert_equal "jklmnop", ui.press(:tab).to_s.split("\n").first.rstrip
   end
 end
+
+# Dragging past the ends of an input whose text is longer than it is.
+class InputDragScrollTest < AppTestCase
+  def editor(text = "abcdefghijklmnopqrst", width: 10)
+    start(width: 20, height: 1) do
+      state text: text
+      view { horizontal { label "> "; input :text, width: width } }
+    end.press(:home)
+  end
+
+  # What Ctrl+C takes after a drag from the first cell to each of the others in turn.
+  def dragged(ui, from, *cells)
+    ui.drag([from, 0], [cells.first, 0])
+    cells.drop(1).each { |x| ui.send(:send_keys, [Kudamono::Keys::Mouse.new(:drag, x, 0)]) }
+    ui.press(:ctrl_c).copied
+  end
+
+  test "a drag past the right edge goes on beyond what is shown, a glyph at a time" do
+    assert_equal "cdefghij", dragged(editor, 4, 17)
+    assert_equal "cdefghij", dragged(editor, 4, 12)
+    assert_equal "cdefghijkl", dragged(editor, 4, 17, 17, 17)
+    assert_equal "cdefghi", dragged(editor, 4, 11)
+  end
+
+  test "a drag past the left edge goes back beyond what is shown, a glyph at a time" do
+    ui = editor.press(:end)
+    # Shows "lmnopqrst", with "o" under x 5.
+    assert_equal "klmn", dragged(ui, 5, 0)
+    ui = editor.press(:end)
+    assert_equal "ijklmn", dragged(ui, 5, 1, 1, 1)
+    ui = editor.press(:end)
+    assert_equal "lmn", dragged(ui, 5, 2)
+  end
+end
+
+# Home and End with Shift and Ctrl or Alt.
+class InputModifiedSelectTest < AppTestCase
+  def editor = start { state text: "abcdef"; view { input :text } }.press(:left, :left, :left)
+
+  test "ctrl or alt with shift_home and shift_end select to the ends" do
+    %i[ctrl_shift_home alt_shift_home].each do |key|
+      assert_equal "abc", editor.press(key, :ctrl_c).copied, key.to_s
+    end
+    %i[ctrl_shift_end alt_shift_end].each do |key|
+      assert_equal "def", editor.press(key, :ctrl_c).copied, key.to_s
+    end
+  end
+end
+
+# Ctrl or Alt with Delete, which deletes the word after the cursor.
+class InputDeleteWordTest < AppTestCase
+  KEYS = %i[ctrl_delete alt_delete].freeze
+
+  def editor(text = "one two  three", **options) = start { state text: text; view { input :text, **options } }.press(:home)
+
+  test "ctrl_delete and alt_delete delete to the end of the next word, undone in one step" do
+    KEYS.each do |key|
+      ui = editor.press(:right, :right, :right, key)
+      assert_equal "one  three", ui.state.text, key.to_s
+      assert_equal "one two  three", ui.press(:ctrl_underscore).state.text, key.to_s
+    end
+  end
+
+  test "they delete everything after the cursor of a masked input" do
+    KEYS.each { |key| assert_equal "o", editor(mask: true).press(:right, key).state.text, key.to_s }
+  end
+
+  test "they delete a selection" do
+    KEYS.each { |key| assert_equal "e two  three", editor.press(:shift_right, :shift_right, key).state.text, key.to_s }
+  end
+
+  test "they delete the word after the cursor of a multiline input" do
+    KEYS.each do |key|
+      ui = start { state text: "one\ntwo three"; view { input :text, multiline: true } }
+      assert_equal " three", ui.press(:ctrl_home, :ctrl_right, key).state.text.delete_prefix("one"), key.to_s
+    end
+  end
+end

@@ -544,7 +544,7 @@ An emoji made of several code points, such as `"👍🏽"`, is one key.
 `on` also takes ranges, such as `on(:f1..:f12)`, a printable key as a symbol or a number,
 such as `on(:q)` or `on(1..9)`, the space as `:space`, and the others as strings, such as
 `on("enter")` or `on("\n")`. `on("ctrl_/")` is `on(:ctrl_underscore)`, as `on(:ctrl_6)` is `on(:ctrl_caret)` and `on("ctrl_]")` is
-`on(:ctrl_right_bracket)`. `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs above, but a range
+`on(:ctrl_right_bracket)`. `on(:shift_a)` is `on("A")`. `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs above, but a range
 such as `on(:ctrl_a..:ctrl_z)` leaves those out. The block always gets the key as listed
 here.
 
@@ -570,12 +570,12 @@ A focused input therefore receives `"q"` before your `on("q")` does.
 
 | Focused | Keys it uses |
 | ------- | ------------ |
-| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:ctrl_w`, `:alt_backspace` or `:ctrl_backspace` (delete the word before the cursor), `:ctrl_left` and `:ctrl_right` or with Alt, `:alt_b` and `:alt_f` (move by a word), `:enter` (with a block), pasted text, `:ctrl_underscore` (undo, also Ctrl+/), `:ctrl_y` (redo), the moves with Shift (select), `:ctrl_x` and `:ctrl_c` (cut and copy what is selected) |
-| `input` with `multiline: true` | Also `:up` and `:down`, except on the first and the last row, `:enter`, `:alt_enter`, `:shift_enter`; `:home`, `:end` and `:ctrl_u` stay on the line |
+| `input` | Printable keys, `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e`, `:backspace`, `:delete`, `:ctrl_u` (delete to the start), `:ctrl_w`, `:alt_backspace` or `:ctrl_backspace` (delete the word before the cursor), `:ctrl_delete` or `:alt_delete` (delete to the end of the next word), `:ctrl_left` and `:ctrl_right` or with Alt, `:alt_b` and `:alt_f` (move by a word), `:enter` (with a block), pasted text, `:ctrl_underscore` (undo, also Ctrl+/), `:ctrl_y` (redo), the moves with Shift (select), `:ctrl_x` and `:ctrl_c` (cut and copy what is selected) |
+| `input` with `multiline: true` | Also `:up` and `:down`, except on the first and the last row, `:enter`, `:alt_enter`, `:shift_enter`; `:home`, `:end` and `:ctrl_u` stay on the line, and `:ctrl_home` and `:ctrl_end` go to the ends of the text |
 | `button` | `:enter`, `" "` |
 | `vertical` with `scroll:` | `:up`, `:down`, `:page_up`, `:page_down`, `:home`, `:end`, while they can scroll it |
 
-Typing over a selection replaces it, and dragging with the mouse selects too. Ctrl+C copies only while something
+Typing over a selection replaces it, and dragging with the mouse selects too, also past the edges of the input. Ctrl+C copies only while something
 is selected, and then ends the selection, so pressing it twice always quits. What a `mask:`
 hides is never copied. With nothing to undo or redo, those keys go on to your bindings. When the app
 changes the text itself, or a named input goes on to another object, there is nothing left to undo.

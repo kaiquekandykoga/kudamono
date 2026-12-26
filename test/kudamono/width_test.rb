@@ -534,6 +534,20 @@ class WidthCjkWrapTest < Test::Unit::TestCase
     end
   end
 
+  test "no line starts with halfwidth punctuation, small kana, iteration marks or units" do
+    "｡､･｣ｰｧｨｩｪｫｬｭｮｯゝゞヽヾゕゖㇰㇿ〜～％%℃°‰〟｠〙〗".each_char do |char|
+      assert_false Kudamono::Width.break_between?("あ", char), char
+    end
+    assert_equal %w[いすゞ いすゞ].join, Kudamono::Width.wrap("いすゞいすゞ", 6).join
+    assert_equal ["い", "すゞ"], Kudamono::Width.wrap("いすゞ", 4)
+    assert_false Kudamono::Width.wrap("ﾃｽﾄﾃｽﾄ｡ﾃｽﾄ", 6).any? { |line| line.start_with?("｡") }
+  end
+
+  test "no line ends with a halfwidth or double opening bracket" do
+    "｢〝｟〘〖".each_char { |char| assert_false Kudamono::Width.break_between?(char, "あ"), char }
+    assert_false Kudamono::Width.wrap("ｱｱｱ｢ｱ｣", 4).any? { |line| line.end_with?("｢") }
+  end
+
   test "wrap keeps breaking Hangul and Latin at spaces" do
     assert_equal ["한글", "한글"], W.wrap("한글 한글", 6)
     assert_equal ["ab", "한글"], W.wrap("ab 한글", 5)

@@ -8,23 +8,30 @@ module Kudamono
     # A text field of several lines, soft wrapped, which scrolls to the cursor's row.
     class MultilineInput < Input
       # Up and down, which only a text of several lines has, and the step of each.
-      ROWS = { up: -1, down: 1, shift_up: -1, shift_down: 1 }.freeze
+      ROWS = {
+        up: -1, down: 1, shift_up: -1, shift_down: 1,
+        ctrl_shift_up: -1, ctrl_shift_down: 1, alt_shift_up: -1, alt_shift_down: 1
+      }.freeze
+
+      # To the start and end of the whole text, where Home and End stay in the line.
+      TEXT_ENDS = %i[ctrl_home ctrl_end].freeze
 
       # Up and down only count with a row to go to, as they otherwise go on further.
       def takes?(key)
         step = ROWS[key]
-        return key.start_with?("shift_") ? !@chars.empty? : row?(moving_rows.row_of(cursor) + step) if step
+        return selecting?(key) ? !@chars.empty? : row?(moving_rows.row_of(cursor) + step) if step
 
-        %i[enter alt_enter shift_enter].include?(key) || super
+        %i[enter alt_enter shift_enter].include?(key) || TEXT_ENDS.include?(key) || super
       end
 
       def handle(key)
         take_over_changes
-        return move_by_rows(ROWS[key], selecting: key.start_with?("shift_")) if ROWS.key?(key)
+        return move_by_rows(ROWS[key], selecting: selecting?(key)) if ROWS.key?(key)
 
         handled = case key
                   when :alt_enter, :shift_enter then insert("\n")
                   when :enter then @on_enter ? submit : insert("\n")
+                  when *TEXT_ENDS then go(target(key))
                   else super
                   end
         # Only going up and down keeps the column it started from.
@@ -43,6 +50,8 @@ module Kudamono
       end
 
       private
+
+      def selecting?(key) = key.name.include?("shift_")
 
       # Before the first draw, the rows are the lines of the text.
       def moving_rows = rows(@memory.fetch(:width, Float::INFINITY))
@@ -186,8 +195,11 @@ module Kudamono
 
       def position_at(column, row)
         layout = rows(@drawn.width)
-        layout.position([first_row(layout, @drawn.height) + row, layout.count - 1].min, column)
+        layout.position((first_row(layout, @drawn.height) + row).clamp(0, layout.count - 1), column)
       end
+
+      # A row further than what is shown, above or below, so that the view follows.
+      def dragged(x, y) = pointed(x, y, beyond: 1)
 
       def draw_rows(canvas, rect, layout, top)
         bottom = rect.y + [rect.height, layout.count - top].min

@@ -546,3 +546,87 @@ class MultilineTabTest < AppTestCase
     assert_equal "a bz", ui.type("z").state.body
   end
 end
+
+# Dragging above and below the rows shown.
+class MultilineDragScrollTest < AppTestCase
+  # On the first cell of l1, which is shown with l2 and l3.
+  def at_top
+    ui = start(width: 10, height: 5) do
+      state body: (1..9).map { |number| "l#{number}" }.join("\n")
+      view { vertical { label "-"; input :body, multiline: true, height: 3; label "-" } }
+    end
+    ui.press(*[:up] * 8, :home)
+  end
+
+  def move_to(ui, x, y) = ui.send(:send_keys, [Kudamono::Keys::Mouse.new(:drag, x, y)])
+
+  test "a drag below the bottom goes to the row after the last one shown" do
+    ui = at_top
+    ui.drag([0, 1], [0, 4])
+    assert_equal "l1\nl2\nl3\n", ui.press(:ctrl_c).copied
+    ui = at_top
+    ui.drag([0, 1], [0, 4])
+    move_to(ui, 0, 4)
+    assert_equal "l1\nl2\nl3\nl4\n", ui.press(:ctrl_c).copied
+  end
+
+  test "a drag above the top goes to the row before the first one shown" do
+    ui = at_top.press(*[:down] * 8, :home)
+    # Shows l7 to l9.
+    ui.drag([0, 3], [0, 0])
+    assert_equal "l6\nl7\nl8\n", ui.press(:ctrl_c).copied
+    ui = at_top
+    ui.drag([0, 3], [0, 0])
+    assert_equal "l1\nl2\n", ui.press(:ctrl_c).copied
+  end
+end
+
+# Up and Down with Shift and Ctrl or Alt.
+class MultilineModifiedRowsTest < AppTestCase
+  def editor(text = "abc\ndef\nghi")
+    start(width: 8, height: 4) { state body: text; view { input :body, multiline: true } }.press(:up, :left, :left)
+  end
+
+  test "ctrl or alt with shift_up and shift_down select by rows" do
+    %i[ctrl_shift_up alt_shift_up].each do |key|
+      assert_equal "bc\nd", editor.press(key, :ctrl_c).copied, key.to_s
+    end
+    %i[ctrl_shift_down alt_shift_down].each do |key|
+      assert_equal "ef\ng", editor.press(key, :ctrl_c).copied, key.to_s
+    end
+  end
+
+  test "it takes them when it would use them" do
+    %i[ctrl_shift_up alt_shift_up ctrl_shift_down alt_shift_down].each do |key|
+      { "abc" => true, "" => false }.each do |text, taken|
+        node = Kudamono::Widgets::MultilineInput.new(:body, state: Kudamono::State.new(body: text), memory: {})
+        assert_equal taken, node.takes?(key), "#{key} #{text.inspect}"
+      end
+    end
+  end
+end
+
+# Home and End with Ctrl, which go to the ends of the whole text.
+class MultilineTextEndsTest < AppTestCase
+  def editor
+    start(width: 8, height: 4) { state body: "abc\ndef\nghi"; view { input :body, multiline: true } }.press(:up, :left)
+  end
+
+  test "ctrl_home and ctrl_end go to the start and end of the text" do
+    assert_equal "|abc\ndef\nghi", editor.press(:ctrl_home).type("|").state.body
+    assert_equal "abc\ndef\nghi|", editor.press(:ctrl_end).type("|").state.body
+  end
+
+  test "ctrl_shift_home and ctrl_shift_end select to them" do
+    assert_equal "abc\nde", editor.press(:ctrl_shift_home, :ctrl_c).copied
+    assert_equal "f\nghi", editor.press(:ctrl_shift_end, :ctrl_c).copied
+  end
+
+  test "a one line input leaves ctrl_home and ctrl_end, which fall back to home and end" do
+    node = Kudamono::Widgets::Input.new(:body, state: Kudamono::State.new(body: "abc"), memory: {})
+    %i[ctrl_home ctrl_end].each do |key|
+      assert_false node.takes?(key), key.to_s
+      assert_false node.handle(key), key.to_s
+    end
+  end
+end

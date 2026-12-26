@@ -4,9 +4,16 @@ require_relative "../lib/kudamono"
 require "open3"
 
 Output = Kudamono.app do
-  # Nothing but colours and private modes, such as the one that shows the cursor, the last of
-  # which may still be on its way.
-  SILENT = /\A(?:\e\[[0-9;:]*m|\e\[\?[0-9;]*[hl])*(?:\e(?:\[\??[0-9;:]*)?)?\z/
+  # Nothing but what a terminal shows nothing of, the last of which may still be on its way.
+  # What erases or moves is left out.
+  SILENT = /\A(?:
+    \e\[(?:[0-9;:]*m|\?[0-9;]*[hl]|[0-9]*\ q) # colours, private modes and the cursor's shape
+    | \e\][^\a\e]*(?:\a|\e\\)                 # titles, progress and other OSC
+    | \e[()*+][0-~]                           # character sets
+    | \e[=>78]                                # keypad modes, the cursor saved and restored
+    | [\x00-\x07\x0E\x0F]                     # controls, among them the bell
+  )*+
+  (?:\e(?:\[(?:\?[0-9;]*|[0-9;:]*|[0-9]*\ )?|\][^\a\e]*\e?|[()*+])?)?\z/x
 
   title "Output"
   state lines: [], note: "running"

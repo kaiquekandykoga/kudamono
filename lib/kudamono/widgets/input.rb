@@ -13,11 +13,12 @@ module Kudamono
       # these move it and select, each as the move it is named after,
       SELECTS = {
         shift_left: :left, shift_right: :right, shift_home: :home, shift_end: :end, ctrl_shift_left: :ctrl_left,
-        alt_shift_left: :alt_left, ctrl_shift_right: :ctrl_right, alt_shift_right: :alt_right
+        alt_shift_left: :alt_left, ctrl_shift_right: :ctrl_right, alt_shift_right: :alt_right,
+        ctrl_shift_home: :ctrl_home, ctrl_shift_end: :ctrl_end, alt_shift_home: :home, alt_shift_end: :end
       }.freeze
       # and these delete. Besides them: text, pastes, :enter, :ctrl_underscore and
       # :ctrl_y to undo and redo, :ctrl_c and :ctrl_x to copy and cut.
-      DELETES = %i[backspace delete ctrl_u ctrl_w alt_backspace ctrl_backspace].freeze
+      DELETES = %i[backspace delete ctrl_u ctrl_w alt_backspace ctrl_backspace alt_delete ctrl_delete].freeze
       # The ones that are always of use, for `takes?`.
       EDITING = [:paste, *MOVES, *DELETES].freeze
 
@@ -69,6 +70,7 @@ module Kudamono
         when :delete then delete(cursor...(cursor + 1), :delete)
         when :ctrl_u then delete(line_start...cursor)
         when :ctrl_w, :alt_backspace, :ctrl_backspace then delete(previous_word_start...cursor)
+        when :alt_delete, :ctrl_delete then delete(cursor...next_word_end)
         when :left then go(selected&.begin || target(key))
         when :right then go(selected&.end || target(key))
         when *MOVES then go(target(key))
@@ -88,10 +90,11 @@ module Kudamono
       end
 
       # Moves the cursor to the cell dragged to, selecting from where it was. A cell
-      # outside of the input counts as the nearest one in it.
+      # outside of the input counts as the nearest one in it, or one glyph further than
+      # what is shown if it is past either end, so that the view follows.
       def drag(x, y)
         take_over_changes
-        extend_to(pointed(x, y))
+        extend_to(dragged(x, y))
       end
 
       private
@@ -126,6 +129,8 @@ module Kudamono
         when :ctrl_right, :alt_right, :alt_f then next_word_end
         when :home, :ctrl_a then line_start
         when :end, :ctrl_e then line_end
+        when :ctrl_home then 0
+        when :ctrl_end then @chars.size
         end
       end
 
@@ -135,14 +140,23 @@ module Kudamono
 
       # The position at a cell of the screen. The view of an input without focus, which
       # shows the start, is held as it is for the focused one that the cell is of.
-      def pointed(x, y)
+      # `beyond` is how many rows above and below the input count as they are.
+      def pointed(x, y, beyond: 0)
         column = (x - @drawn.x).clamp(0, [@drawn.width - 1, 0].max)
-        row = (y - @drawn.y).clamp(0, [@drawn.height - 1, 0].max)
+        row = (y - @drawn.y).clamp(-beyond, [@drawn.height - 1, 0].max + beyond)
         @memory[:first] = shown_first
         position_at(column, row)
       end
 
       def shown_first = first_shown(@drawn.width)
+
+      def dragged(x, y)
+        position = pointed(x, y)
+        return position + 1 if x >= @drawn.x + @drawn.width
+        return shown_first - 1 if x < @drawn.x
+
+        position
+      end
 
       # The view stays where it was last drawn, moving only as far as the cursor makes it:
       # no further back than `least`, nor on beyond `most`, which it may be on a text,

@@ -11,6 +11,15 @@ Chat = Kudamono.app do
 
   on(:esc, help: "quit") { quit }
   on(:page_up, :page_down, help: "scroll") { |key| scroll :messages, key }
+  # What the draft doesn't have the focus to take, as after a click on the messages.
+  on(:paste) { |text| write(text) }
+  on { |key| write(key) if key.is_a?(String) }
+
+  # Goes on at the end of the draft.
+  def write(text)
+    state.draft += text
+    focus :draft
+  end
 
   def send_message(text)
     # Without the spaces around it, Unicode ones too; nil if that is all there is.

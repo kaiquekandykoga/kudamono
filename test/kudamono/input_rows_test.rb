@@ -50,6 +50,12 @@ class InputRowsTest < Test::Unit::TestCase
     assert_equal ["abc", "\u200B"], shown("abc\u200B", 3)
   end
 
+  test "wraps after a zero width space, as a label does" do
+    assert_equal ["aaaa\u200B", "bbbb\u200B", "cccc"], shown("aaaa\u200Bbbbb\u200Bcccc", 6)
+    # One that starts a row is no place to leave it empty.
+    assert_equal ["abc", "\u200Bdef", "g"], shown("abc\u200Bdefg", 3)
+  end
+
   test "the row and column of a cursor position" do
     layout = rows("abc def\n世x", 4)
     assert_equal ["abc ", "def", "世x"], shown("abc def\n世x", 4)

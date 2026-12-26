@@ -1518,3 +1518,38 @@ class ConditionalTimerTest < AppTestCase
     assert_equal 1.0, runtime.next_due
   end
 end
+
+# A letter with Shift is the capital, which is how the parser gives it.
+class ShiftedLetterBindingTest < AppTestCase
+  def editor
+    start do
+      state got: []
+      on(:shift_a, "shift_é", :alt_shift_x, :shift_space, "alt_shift_space") { |key| state.got += [key] }
+      view { label "x" }
+    end
+  end
+
+  test "shift with a letter or space is bound as what it types" do
+    ui = editor
+    ["A", "É", :alt_X, " ", :alt_space].each { |key| ui.press(key) }
+    assert_equal ["A", "É", :alt_X, " ", :alt_space], ui.state.got
+  end
+
+  test "a layout's keys: takes the same names" do
+    ui = start do
+      state got: []
+      view { vertical(keys: { shift_b: -> { state.got += ["B"] } }) { button("x") {} } }
+    end
+    assert_equal ["B"], ui.press("B").state.got
+  end
+
+  test "press takes the same names" do
+    assert_equal ["A", :alt_X, "É"], editor.press(:shift_a, "alt_shift_x", "shift_e\u0301").state.got
+  end
+
+  test "other shifted names stay as they are" do
+    %i[shift_tab shift_up alt_shift_up ctrl_shift_a alt_ctrl_shift_a shift_ß shift_1 shift_ab].each do |name|
+      assert_equal name, Kudamono::Context.binding_key(name), name.to_s
+    end
+  end
+end
