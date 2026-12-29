@@ -61,7 +61,8 @@ gem build kudamono.gemspec                       # check packaging
   its path matches its name (`Kudamono::Canvas` is `lib/kudamono/canvas.rb`).
 - Tests mirror `lib/`: `test/kudamono/<name>_test.rb`, using `Test::Unit::TestCase`
   and `test "description" do`. Test apps through `Kudamono::Testing`.
-- User-visible changes update `README.md` and `CHANGELOG.md`.
+- User-visible changes update `doc/REFERENCE.md` and `CHANGELOG.md`, and `doc/USAGE.md` when the guide should show them.
+  `README.md` stays short: what Kudamono is, how to install it, one example and links.
 - A new version in `lib/kudamono/version.rb` is published to RubyGems.org as soon as it
   reaches `master` and CI passes. Bump it only when asked to release.
 
