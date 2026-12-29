@@ -5,6 +5,11 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The documentation has moved out of the README into a guide, `doc/USAGE.md`, and a reference, `doc/REFERENCE.md`, which
+  come with the gem.
+
 ## [0.5.4]
 
 ### Fixed
