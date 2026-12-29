@@ -634,7 +634,7 @@ class IntegrationTest < Test::Unit::TestCase
     session("sh", "-c", command) do |writer|
       expect(/1\/1/)
       writer.write("\r")
-      expect(/63 61 66 e9 0a/)
+      expect(/63 +61 +66 +e9 +0a/)
       assert_restored(status: 0)
     end
   end
