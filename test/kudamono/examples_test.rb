@@ -371,7 +371,7 @@ class ExamplesTest < AppTestCase
 
   test "picker matches the query's characters in order, ignoring case and spaces" do
     screen = picker("Makefile", "lib/app.rb", "README.md", "a+b.[c]")
-    screen.type("L A R")
+    screen.type("l a r")
     assert_equal ["lib/app.rb"], screen.state.found
     assert_include screen.to_s, "1/4"
     screen.press(:ctrl_u)
@@ -380,6 +380,64 @@ class ExamplesTest < AppTestCase
     screen.press(:ctrl_u)
     screen.type("e")
     assert_equal ["Makefile", "README.md"], screen.state.found
+  end
+
+  test "picker's match wants every character in order, and minds case only for a query with a capital" do
+    assert_nil Picker.match("ba", "abc")
+    assert_equal [0, 2], Picker.match("ac", "abc").last
+    assert_equal [0, 2], Picker.match("ac", "ABC").last
+    assert_nil Picker.match("Ac", "abc")
+    assert_equal [0, 2], Picker.match("Ac", "AbcD").last
+    assert_equal [0, []], Picker.match("", "abc")
+    assert_equal [0, []], Picker.match("  ", "abc")
+  end
+
+  test "picker's match wants every word, in any order" do
+    assert_equal [0, 1, 4, 5], Picker.match("cd ab", "abxxcd").last
+    assert_nil Picker.match("ab zz", "abxxcd")
+  end
+
+  test "picker's match prefers runs, starts of words, early places and shorter texts" do
+    score = ->(query, text) { Picker.match(query, text).first }
+    { "abc" => ["xxabcx", "xaxbxc"], "fb" => ["foo_bar", "fooxbar"], "b" => ["foo-b", "fooxb"],
+      "m" => ["a/m", "amx"], "d" => ["read.d", "readxd"], "p" => ["wrapPer", "wrapper"],
+      "x" => ["xaaaa", "aaaax"], "q" => ["qa", "qaaaaaaa"] }.each do |query, (better, worse)|
+      assert_operator score.(query, better), :>, score.(query, worse), "#{query}: #{better} over #{worse}"
+    end
+    assert_equal [0, 7], Picker.match("fb", "fabric_bar").last
+    assert_equal [4, 5], Picker.match("ab", "a_x_ab").last
+  end
+
+  test "picker sorts its lines by score, ties and no query in the order given" do
+    screen = picker("xaxbx", "zz", "ab", "ab.", "yab", "ab")
+    screen.type("ab")
+    assert_equal ["ab", "ab", "ab.", "yab", "xaxbx"], screen.state.found
+    screen.press(:ctrl_u)
+    assert_equal ["xaxbx", "zz", "ab", "ab.", "yab", "ab"], screen.state.found
+  end
+
+  test "picker highlights what matched, and keeps the selected row apart" do
+    screen = picker("lib/app.rb", "other/app.rb")
+    screen.type("ar")
+    look = ->(x, y) { screen.style_at(x, y).to_h.values_at(:bold, :fg, :reverse) }
+    assert_equal [true, :cyan, true], look.(4, 1)
+    assert_equal [false, nil, true], look.(5, 1)
+    assert_equal [true, :cyan, true], look.(8, 1)
+    assert_equal [true, :cyan, false], look.(6, 2)
+    assert_equal [false, nil, false], look.(7, 2)
+    screen.press(:ctrl_u)
+    assert_equal [false, nil, true], look.(0, 1)
+  end
+
+  test "picker highlights a coloured, tabbed or decomposed line in its own places" do
+    screen = picker("\e[31mred\e[0m\tcafe\u0301 x")
+    screen.type("d \u00E9x")
+    assert_equal [true, :red], screen.style_at(2, 1).to_h.values_at(:bold, :fg)
+    assert_equal [false, :red], screen.style_at(1, 1).to_h.values_at(:bold, :fg)
+    assert_equal [true, :cyan], screen.style_at(11, 1).to_h.values_at(:bold, :fg)
+    assert_equal [true, :cyan], screen.style_at(13, 1).to_h.values_at(:bold, :fg)
+    assert_equal [false, nil], screen.style_at(10, 1).to_h.values_at(:bold, :fg)
+    assert_include screen.to_s, "red     cafe\u0301 x"
   end
 
   test "picker moves with up, down, ctrl+p and ctrl+n, and typing selects the first again" do
@@ -1318,6 +1376,12 @@ class ExamplesTest < AppTestCase
     end
   end
 
+  test "output carries the kind and colour of an underline on to the following lines" do
+    screen = start(Output, width: 30, height: 8)
+    reading(screen, "\e[4:3;58:5:1;9mred\nstill\n")
+    assert_equal [:curly, 1, true], screen.style_at("still").to_h.values_at(:underline, :underline_colour, :strike)
+  end
+
   test "output takes a reset that was printed over" do
     screen = start(Output, width: 30, height: 6)
     reading(screen, "\e[31mred\n\e[0m10%\r", "20%\n")
@@ -1550,6 +1614,57 @@ class ExamplesTest < AppTestCase
     screen.press(:enter)
     assert screen.app.focused?(:password)
     assert_equal "", screen.state.message
+  end
+
+  test "files goes to the top and the end of a pane with g g and g e" do
+    browsing do |screen|
+      screen.press("g e")
+      assert_equal "b.txt", selected_entry(screen)
+      screen.press("g g")
+      assert_equal "../", selected_entry(screen)
+      select(screen, "b.txt")
+      screen.press(:enter, "g e")
+      assert_equal 39, screen.state.line
+      screen.press("g g")
+      assert_equal 0, screen.state.line
+    end
+  end
+
+  test "files shows what can follow a g" do
+    browsing do |screen|
+      screen.press("g")
+      assert_equal "g g: top  g e: end", rows(screen).last[/g g.*/]
+      screen.press(:esc)
+      assert screen.running?
+    end
+  end
+
+  test "files opens with a double click what enter opens, and does it once" do
+    browsing do |screen, dir|
+      screen.double_click("src/")
+      assert_equal File.join(dir, "src"), screen.state.folder
+      screen.double_click("main.rb")
+      assert screen.app.focused?(:text)
+      screen.double_click("../")
+      assert_equal dir, screen.state.folder
+    end
+  end
+
+  test "files does nothing on a double click below the entries" do
+    browsing do |screen, dir|
+      screen.double_click(3, 8)
+      assert_equal dir, screen.state.folder
+      assert screen.app.focused?(:files)
+    end
+  end
+
+  test "files shows a scrollbar on a text that does not all fit" do
+    browsing do |screen|
+      select(screen, "a.txt")
+      assert_not_include screen.to_s, "┃"
+      select(screen, "b.txt")
+      assert_include screen.to_s, "┃"
+    end
   end
 end
 
@@ -2138,5 +2253,126 @@ class NewExamplesTest < AppTestCase
     assert_include screen.to_s, "sorted by name"
     screen.state.items.first.name = "Z\xFF".dup.force_encoding(Encoding::UTF_8)
     assert_nothing_raised { screen.app.sorted? }
+  end
+
+  test "chat brings back what was sent with up" do
+    chatting do |screen|
+      %w[one two].each do |text|
+        screen.type(text)
+        screen.press(:enter)
+      end
+      screen.press(:up)
+      assert_equal "two", screen.state.draft
+      screen.press(:up)
+      assert_equal "one", screen.state.draft
+    end
+  end
+
+  test "chat shows a scrollbar once the messages do not all fit" do
+    chatting do |screen|
+      assert_not_include screen.to_s, "┃"
+      8.times do |n|
+        screen.type("message #{n}")
+        screen.press(:enter)
+      end
+      assert_include screen.to_s, "┃"
+    end
+  end
+
+  test "todo strikes through what ctrl+t marks as done, and keeps the mark with its item" do
+    screen = start(Todo, width: 50, height: 10)
+    screen.type("Milk")
+    screen.press(:enter, :ctrl_t)
+    assert screen.style_at("Milk").strike
+    assert_false screen.style_at("Buy fruit").strike
+    screen.press(:up, :ctrl_d)
+    assert screen.style_at("Milk").strike
+    screen.press(:ctrl_t)
+    assert_false screen.style_at("Milk").strike
+  end
+
+  test "todo marks nothing as done in an empty list" do
+    screen = start(Todo, width: 50, height: 10)
+    screen.press(:ctrl_d, :ctrl_t)
+    screen.type("Milk")
+    screen.press(:enter)
+    assert_false screen.style_at("Milk").strike
+  end
+
+  test "search shows a scrollbar when the fruit do not all fit" do
+    screen = start(Search, width: 40, height: 10)
+    assert_include screen.to_s, "┃"
+    screen.type("ap")
+    assert_not_include screen.to_s, "┃"
+  end
+
+  test "steps tells the terminal how far it is, and clears that at the end" do
+    stepping do |screen|
+      release = Thread::Queue.new
+      thread = screen.app.work([["Fetch", 1], ["Build", 2]]) { release.pop }
+      release << true
+      sleep 0.01 until screen.app.kudamono.posts.size >= 3
+      screen.deliver
+      assert_equal 0.5, screen.progress
+      release << true
+      thread.join
+      screen.deliver
+      assert_nil screen.progress
+    end
+  end
+
+  test "steps clears the progress when a step fails" do
+    stepping do |screen|
+      release = Thread::Queue.new
+      thread = screen.app.work([["Fetch", 1]]) { raise "no" if release.pop }
+      screen.deliver
+      assert_equal 0, screen.progress
+      release << true
+      thread.join
+      screen.deliver
+      assert_nil screen.progress
+    end
+  end
+
+  test "steps notifies when all are done, but not when one fails or there are none" do
+    stepping do |screen|
+      screen.app.work([["Fetch", 1], ["Build", 2]]) { nil }.join
+      screen.deliver
+      assert_equal ["All steps done"], screen.notified
+    end
+    stepping do |screen|
+      screen.app.work([["Fetch", 1]]) { raise "no" }.join
+      screen.deliver
+      assert_empty screen.notified
+    end
+    stepping do |screen|
+      screen.app.work([]).join
+      screen.deliver
+      assert_empty screen.notified
+    end
+  end
+
+  test "signup underlines the error, and not the welcome" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.press(:tab, :enter)
+    look = screen.style_at("Name and password are required")
+    assert_equal [:curly, :red], [look.underline, look.underline_colour]
+    screen.press(:shift_tab)
+    screen.type("Ada")
+    screen.press(:tab)
+    screen.type("secret")
+    screen.press(:enter)
+    assert_false screen.style_at("Welcome").underline
+  end
+
+  test "output scrolls long lines sideways" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.receive("#{"a" * 30}END\n")
+    screen.deliver
+    assert_not_include screen.to_s, "END"
+    screen.press(:end)
+    assert_include screen.to_s, "END"
+    screen.press(:home)
+    assert_not_include screen.to_s, "END"
   end
 end

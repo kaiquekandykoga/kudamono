@@ -164,6 +164,19 @@ module Kudamono
       nil
     end
 
+    # Tells the user, such as in another window, with a notification or else the bell.
+    def notify(text)
+      kudamono.notify(text)
+      nil
+    end
+
+    # Shows how far some work is, a number from 0 to 1, or true when that isn't known,
+    # where the terminal can, such as on its tab. nil shows none.
+    def progress(value)
+      kudamono.progress = value
+      nil
+    end
+
     # What the keys do now, as pairs of keys and a text, for those described.
     def help = kudamono.help
 
@@ -181,7 +194,8 @@ module Kudamono
     def hovered?(name, index = nil) = kudamono.hovered?(name, index)
 
     # Scrolls the `vertical` with `scroll:` called `name` by :up, :down, :page_up,
-    # :page_down, :home, :end or a number of rows, negative ones going up.
+    # :page_down, :home, :end or a number of rows, negative ones going up; or the
+    # `horizontal` by :left, :right, :home, :end or a number of columns.
     def scroll(name, by)
       kudamono.scroll(name, by)
       nil

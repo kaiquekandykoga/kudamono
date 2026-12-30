@@ -152,9 +152,13 @@ Files = Kudamono.app do
     last = [count - 1, 0].max
     to = { up: at - 1, down: at + 1, page_up: at - page, page_down: at + page, home: 0, end: last }
     keys = to.transform_values { |row| -> { move.call(row.clamp(0, last)) } }
+    keys.merge! "g g" => keys[:home], "g e" => keys[:end]
     # A drag that starts in a pane is not for the line between them.
     keys.merge(click: ->(row) { move.call(row) if row }, drag: ->(*) {})
   end
+
+  # The footer shows these once a "g" waits for the next key.
+  def ends_help = { "g g" => "top", "g e" => "end" }
 
   def frame(pane) = { border: :round, fg: focused?(pane) ? :cyan : :bright_black }
 
@@ -215,15 +219,16 @@ Files = Kudamono.app do
       # A third of the screen up to 30 columns, until it has been dragged.
       vertical name: :files, width: split, grow: 1, max_width: split || 30,
                title: File.basename(state.folder), **frame(:files), count: state.entries.size, scroll_to: state.selected,
-               keys: moves.merge(enter: -> { open_entry }, left: -> { leave }),
-               help: { tab: "pane", enter: "open" } do |index|
+               keys: moves.merge(enter: -> { open_entry }, left: -> { leave },
+                                double_click: ->(row) { open_entry if row }),
+               help: { **ends_help, tab: "pane", enter: "open" } do |index|
         name_label(state.entries[index], **marked(index == state.selected, :files))
       end
       divider
       vertical name: :text, grow: 2, title: text_title, **frame(:text),
-               count: state.lines.size, scroll_to: state.line,
+               count: state.lines.size, scroll_to: state.line, scrollbar: true,
                keys: list_keys(state.line, state.lines.size) { |row| state.line = row },
-               help: { tab: "pane" } do |index|
+               help: { **ends_help, tab: "pane" } do |index|
         text_row(index)
       end
     end

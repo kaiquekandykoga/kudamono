@@ -28,6 +28,8 @@ Every word, option and key of Kudamono. For a guide with examples of how they go
 - [Keys](#keys)
   - [Names](#names)
   - [What `on` takes](#what-on-takes)
+  - [Sequences](#sequences)
+  - [The window](#the-window)
   - [Which binding gets a key](#which-binding-gets-a-key)
   - [Keys of the widgets](#keys-of-the-widgets)
   - [Pasted text](#pasted-text)
@@ -53,7 +55,7 @@ A block may also be a symbol that names a method of the app, private ones includ
 | ---- | ------- |
 | `title "name"` | Terminal title |
 | `state name: default, ...` | Declares state; see [State](#state) |
-| `on(*keys, help: nil) { \|key\| }` | Binds keys, also ranges of them, or `:paste`; `help:` describes them for [`help`](#help); see [Keys](#keys) |
+| `on(*keys, help: nil) { \|key\| }` | Binds keys, also ranges and [sequences](#sequences) of them, `:paste`, or `:focus` and `:blur`; `help:` describes them for [`help`](#help); see [Keys](#keys) |
 | `on { \|key\| }` | Catches every key that nothing else takes |
 | `on(change: :name) { \|value, before\| }` | Runs when `state.name` has changed; see [Changes to the state](#changes-to-the-state) |
 | `every(seconds, if: nil) { }` | Timer; see [Timers and posts](#timers-and-posts) |
@@ -95,7 +97,8 @@ change: an `input` edits the state too.
 | `theme(name: colour, ...)` | Colours for any background |
 | `theme(:light, name: colour, ...)`, `theme(:dark, ...)` | Replace the others where the terminal has such a background |
 
-Kudamono asks the terminal for its background, and takes it to be dark if it doesn't answer. A theme can also redefine a
+Kudamono asks the terminal for its background, and takes it to be dark if it doesn't answer. Where the terminal reports
+it, the app follows a change between light and dark while it runs. A theme can also redefine a
 colour, such as `theme red: "#ff5f5f"`, and `nil` is the terminal's own.
 
 ## Methods of the app
@@ -114,10 +117,12 @@ They work inside the blocks and in your own methods.
 | `help` | The described keys that work now; see [help](#help) |
 | `suspend { }` | Gives the terminal back while the block runs, for example to an editor |
 | `copy(text)` | Puts the text on the clipboard, in terminals that allow it (OSC 52) |
+| `notify(text)` | Tells the user, also in another window; see [notify](#notify) |
+| `progress(value)` | Shows how far some work is on the tab or in the taskbar; see [progress](#progress) |
 | `focus(:name)` | Focuses the input, button or layout called `name`, if the view has it; `focus(nil)` blurs |
 | `focused?(:name)` | Whether it has focus; `focused?(nil)` is whether nothing has |
 | `hovered?(:name)` | Whether the pointer is over it, with `run(mouse: :hover)`; `hovered?(:name, index)` is about one child of a layout |
-| `scroll(:name, by)` | Scrolls a [`vertical`](#vertical) that has `scroll:`, by a number of rows or a key such as `:page_up` |
+| `scroll(:name, by)` | Scrolls a [`vertical`](#vertical) or [`horizontal`](#horizontal) that has `scroll:`, by a number of rows or columns, or a key such as `:page_up` |
 
 #### redraw
 
@@ -130,6 +135,17 @@ that the block runs, and doesn't end the app. `suspend` returns what the block d
 
 A block may also run another app. The first one waits, and is drawn again when the other has quit.
 
+#### notify
+
+A notification in the terminals known to show them, which are iTerm2, Ghostty, kitty, WezTerm, foot and Warp, and the bell
+in others and inside tmux and screen. The text is put on one line and cut to 200 columns.
+
+#### progress
+
+Takes a number from 0 to 1, `true` when the length isn't known, or `nil` for none. It holds until it is changed, and goes
+away with the app. Windows Terminal, ConEmu, Ghostty and iTerm2 from 3.6.6 on show it; elsewhere, and inside tmux and
+screen, nothing is sent. It may also be called in the view.
+
 #### help
 
 Returns the described keys that work now, as pairs of an array of keys and their text: those of the layouts around the
@@ -139,6 +155,8 @@ while an input has the focus.
 Keys are described with `help:`, a text for `on` and a hash for a layout, as in
 `help: { %i[up down] => "move", enter: "open" }`. The keys in the `help:` of a layout needn't be in its `keys:`, so it can
 also describe what a button or an input inside it does.
+
+While a [sequence](#sequences) waits for its next key, only the sequences that can still follow are returned.
 
 ## Running
 
@@ -179,7 +197,10 @@ gets.
 
 With `mouse: true`, a click focuses the input, button or layout under it. It also presses the button, or puts the cursor
 of the input there. The wheel is `:up` and `:down` for the layouts under the pointer, and then for your bindings. For
-`:click` and `:drag`, see [Focus and keys of a layout](#focus-and-keys-of-a-layout).
+`:click`, `:drag` and the others, see [Focus and keys of a layout](#focus-and-keys-of-a-layout).
+
+In an input, a double click selects a word and a triple click the line. The right and the middle button focus what is under
+them, but press no button and move no cursor. The sideways wheel only scrolls a `horizontal` with `scroll:`.
 
 While the mouse is on, most terminals select text only with Shift or Option held.
 
@@ -209,7 +230,9 @@ With `mouse: :hover`, the terminal also reports where the pointer is, for `hover
 | `min_width:`, `max_width:`, `min_height:`, `max_height:` | Bounds for the size that it would have otherwise |
 | `grow:` | A weight for sharing the leftover space of a `vertical` or `horizontal` |
 | `fg:`, `bg:` | `:black`, `:red`, `:green`, `:yellow`, `:blue`, `:magenta`, `:cyan`, `:white`, their `:bright_` forms, `0..255`, `"#rrggbb"`, or a name of the [theme](#themes) |
-| `bold:`, `dim:`, `italic:`, `underline:`, `reverse:` | `true` or `false` |
+| `bold:`, `dim:`, `italic:`, `strike:`, `reverse:` | `true` or `false` |
+| `underline:` | `true` or `false`, or `:curly`, `:double`, `:dotted` or `:dashed`, which are plain lines in terminals not known to have them |
+| `underline_colour:` | A colour as for `fg:`, in the same terminals |
 | `link:` | A URL to open when the text is clicked, in terminals that support it (OSC 8) |
 
 - When space is short, a fixed size is kept and the other widgets get what is left, as long as all the fixed ones fit. The
@@ -237,12 +260,13 @@ The view itself is a `vertical` that fills the screen. Layouts nest freely. Ever
 
 ### vertical
 
-`vertical(scroll_to: nil, count: nil, scroll: false) { }` puts its children top to bottom.
+`vertical(scroll_to: nil, count: nil, scroll: false, scrollbar: false) { }` puts its children top to bottom.
 
 | Option | Meaning |
 | ------ | ------- |
 | `scroll_to:` | The index of a child to keep in view when they don't all fit |
 | `scroll:` | `true` lets the user scroll, `:end` also starts at the end and stays there; needs a `name:` |
+| `scrollbar:` | `true` shows where it is scrolled to, when not all of it fits |
 | `count:` | How many children there are; the block is called with an index, and only for those that can be in sight |
 
 With `scroll_to:`, a `vertical` with a `name:` remembers where it is scrolled to, and moves only as far as it must to show
@@ -262,12 +286,20 @@ With `scroll:`, it scrolls row by row, whatever is in it:
   start in an input instead, call `focus` before `run`, or `focus(:message) if focused?(nil)` in the view.
 - It goes with `count:`, but not with `scroll_to:`, which is for lists with a selection.
 
+A `scrollbar:` is drawn on the right border, or without one in a column of its own. With `scroll:`, the mouse can drag it, and
+a press above or below its thumb goes a page that way.
+
 With `count:`, the block must add one widget each time, at least one cell high. The list scrolls by its own `scroll_to:`,
 not by that of a layout around it. Without a `width:` or `grow:` in a `horizontal`, it is as wide as the rows in sight.
 
 ### horizontal
 
-`horizontal { }` puts its children side by side.
+`horizontal(scroll: false) { }` puts its children side by side.
+
+With `scroll: true` and a `name:`, the user scrolls it by columns. Its children are then as wide as their content, so give
+long labels `wrap: false`. While the focus is on it or inside it, it takes `:left` and `:right`, which go 4 columns, `:home`
+and `:end`; a key that can't scroll it further goes on, as in a `vertical`. The sideways wheel scrolls it too, and so does
+`scroll(:name, :right)`. Put a `vertical` with `scroll:` inside it to scroll both ways.
 
 ### grid
 
@@ -305,6 +337,7 @@ its name. It looks the same with it, so show it yourself.
   symbols that name a method of the app. The block gets the key.
 - `:click` runs when the mouse is clicked on the layout. Its block gets the index of the child that was clicked, or `nil`
   if it was none.
+- `:double_click`, `:right_click` and `:middle_click` do the same. A double click runs `:click` twice too, before it.
 - `:drag` runs as the mouse is dragged, from a press on the layout until the button is let go. Its block gets the column
   and the row of the pointer, counted from the top left cell of the layout.
 
@@ -339,6 +372,8 @@ along a line or to the next one count as the spaces or the line break they make.
 | `placeholder: ""` | Text to show while it is empty |
 | `mask: nil` | `true` or a character such as `"*"` hides what is typed |
 | `multiline: false` | `true` for several lines |
+| `history: nil` | `true`, or an array of the app's own, to bring back what was submitted with `:up` and `:down` |
+| `suggest: nil` | A text, or an array of them, to complete what is typed |
 
 **With `in:`**, the focus and the cursor go with the object, also when the list is sorted. If your app replaces its objects
 by new ones, give the input a `name:` that stays the same. As with other changes, `on(change:)` notices edits in hashes,
@@ -352,6 +387,17 @@ example to upcase it, moves the cursor to the end; one that leaves the text equa
 **With `multiline: true`**, it wraps its lines, and is as high as they are, unless it has a `height:` or `grow:`; then it
 scrolls. Enter starts a new line. If it has a block, Enter runs that, and Alt+Enter starts a new line, as does Shift+Enter
 in terminals that can tell it from Enter. Tabs stay in the text, each drawn as one space.
+
+**With `history:`**, what Enter submits is remembered, and Up and Down bring it back, and then the draft that was being
+typed. Empty texts, repeated ones and those of a `mask:` are left out. `true` keeps up to 1000 for as long as the input is in
+the view. An array, such as one in the state, is read and added to, oldest first, so the app can save it. With
+`multiline: true` this works from the first and the last row.
+
+**With `suggest:`**, the first of the texts that starts with what is typed is shown dim after it, while the cursor is at the
+end. Right or End takes all of it, and Ctrl+Right or Alt+F a word. It doesn't go with `multiline: true`.
+
+**The terminal's cursor** is in the focused input, in its own shape, so that input methods and screen readers find it. An
+inline app draws one instead.
 
 **Selecting and undoing**: typing over a selection replaces it, and dragging with the mouse selects too, also past the
 edges of the input. Ctrl+C copies only while something is selected, and then ends the selection, so pressing it twice
@@ -403,7 +449,8 @@ A special key with modifiers that nothing takes counts as the one without them: 
 
 Most terminals send the same for Enter with and without Shift or Ctrl. In those known to support the kitty keyboard
 protocol, which are kitty, Ghostty, WezTerm, foot, Alacritty, Rio, iTerm2 and Warp, Kudamono turns it on, which tells them
-apart. There Ctrl also works on keyboard layouts without Latin letters. That doesn't work inside tmux or screen.
+apart. There Ctrl also works on keyboard layouts without Latin letters. That doesn't work inside
+screen. Inside tmux it does with `set -s extended-keys on` in its configuration.
 
 ### What `on` takes
 
@@ -419,6 +466,21 @@ The names above, and also:
 
 `on(:ctrl_h)` is `on(:backspace)`, and so on for the pairs [above](#names), but a range such as `on(:ctrl_a..:ctrl_z)`
 leaves those out. The block always gets the key as listed under [Names](#names).
+
+### Sequences
+
+`on("g g")` is for keys pressed one after another, as are `"ctrl_x ctrl_s"` in the `keys:` or `help:` of a layout. The names
+are separated by a space, and the space bar is written `space`. The block gets the sequence as a string.
+
+- The first key goes the way of [any key](#which-binding-gets-a-key), so a focused input takes a `"g"` itself. Where a key is
+  also bound alone, that runs at once, and the sequence never starts.
+- The next key goes to the sequence before anything else. One that doesn't go on with it ends the wait and does what it
+  always does, but for `:esc`, which only ends it. So do a click and a paste. There is no time limit.
+
+### The window
+
+`on(:focus)` and `on(:blur)` run when the terminal's window, or the pane, gets and loses the focus, in terminals that say so.
+They only work in `on`.
 
 ### Which binding gets a key
 
@@ -437,22 +499,25 @@ The first of these that takes it:
 | ------- | ------------ |
 | `button` | `:enter`, `" "` |
 | `vertical` with `scroll:` | `:up`, `:down`, `:page_up`, `:page_down`, `:home`, `:end`, while they can scroll it |
+| `horizontal` with `scroll:` | `:left`, `:right`, `:home`, `:end`, while they can scroll it |
 | `input` | Printable keys, pasted text, `:enter` with a block, and those below |
 
 | Keys of an `input` | What they do |
 | ------------------ | ------------ |
-| `:left`, `:right`, `:home`, `:end`, `:ctrl_a`, `:ctrl_e` | Move the cursor |
+| `:left`, `:right`, `:home`, `:end`, `:ctrl_b`, `:ctrl_f`, `:ctrl_a`, `:ctrl_e` | Move the cursor |
+| `:up`, `:down` | Bring back what was submitted, with `history:` |
 | `:ctrl_left` and `:ctrl_right`, or with Alt, `:alt_b` and `:alt_f` | Move by a word |
 | The moves with Shift | Select |
 | `:backspace`, `:delete` | Delete a character |
-| `:ctrl_u` | Delete to the start |
+| `:ctrl_u`, `:ctrl_k` | Delete to the start, and to the end |
 | `:ctrl_w`, `:alt_backspace` or `:ctrl_backspace` | Delete the word before the cursor |
-| `:ctrl_delete` or `:alt_delete` | Delete to the end of the next word |
+| `:ctrl_delete`, `:alt_delete` or `:alt_d` | Delete to the end of the next word |
 | `:ctrl_x`, `:ctrl_c` | Cut and copy what is selected |
 | `:ctrl_underscore` (also Ctrl+/), `:ctrl_y` | Undo and redo |
+| `:ctrl_y` with nothing to redo | Put back the word or the part of a line that was last deleted, also in another input |
 
 With `multiline: true` it also uses `:up` and `:down`, except on the first and the last row, `:enter`, `:alt_enter` and
-`:shift_enter`. `:home`, `:end` and `:ctrl_u` stay on the line, and `:ctrl_home` and `:ctrl_end` go to the ends of the text.
+`:shift_enter`. `:home`, `:end`, `:ctrl_u` and `:ctrl_k` stay on the line, and `:ctrl_home` and `:ctrl_end` go to the ends of the text.
 
 ### Pasted text
 
@@ -474,12 +539,13 @@ screen. Pass `inline: true` to get only the rows that an inline app takes, and `
 
 | Method of the screen | Meaning |
 | -------------------- | ------- |
-| `press(*keys)` | Presses keys, in every form that `on` takes, such as `press("enter")` or `press("a".."c")` |
+| `press(*keys)` | Presses keys, in every form that `on` takes, such as `press("enter")`, `press("a".."c")`, `press("g g")` or `press(:blur)` |
 | `type("text")` | Types a text, one key for each character |
 | `paste("text")` | Pastes it |
-| `click("Save")` | Clicks there |
+| `click("Save")` | Clicks there, once however soon after another |
+| `double_click("Save")`, `right_click("Save")`, `middle_click("Save")` | The other clicks |
 | `hover("Save")` | Only moves the pointer there |
-| `scroll("Save", :down)` | Turns the wheel there, `:up` or `:down` |
+| `scroll("Save", :down)` | Turns the wheel there, `:up`, `:down`, `:left` or `:right` |
 | `drag("│", [30, 2])` | Drags from one place to another |
 | `advance(seconds)` | Lets time pass, for timers |
 | `resize(width, height)` | Resizes the terminal |
@@ -489,9 +555,11 @@ screen. Pass `inline: true` to get only the rows that an inline app takes, and `
 | `state`, `app` | The state, and the app itself |
 | `running?` | Whether the app has not quit |
 | `copied` | The text that was last given to `copy`, or `nil` |
+| `notified` | The texts given to `notify`, as an array |
+| `progress` | What `progress` was last given |
 | `said` | The text of all that an inline app said |
 
-A text stands for the first place that shows it. `click`, `hover`, `scroll` and `style_at` also take a column and a row,
+A text stands for the first place that shows it. The clicks, `hover`, `scroll` and `style_at` also take a column and a row,
 counted from 0, as in `click(3, 1)` and `scroll(3, 1, :down)`. `drag` takes them as `[3, 1]`.
 
 ## Errors

@@ -45,12 +45,29 @@ module Kudamono
       @path.reverse_each.any? { |widget| (widget.focused || widget.is_a?(Widgets::Layout)) && widget.wheel(key) }
     end
 
+    # A turn of the sideways wheel, for the layouts under the pointer only, as
+    # trackpads send it by accident; true if one took it.
+    def pan(direction) = @path.reverse_each.any? { |widget| widget.pan(direction) }
+
     # Lets the widget that was clicked react, or else the layouts around it, the
     # innermost first.
     def click
-      @path.last.click(@x, @y) || @path.zip(@path.drop(1)).reverse_each.any? do |widget, child|
-        widget.click_on(child)
+      @path.last.click(@x, @y) || run_keys(:click)
+    end
+
+    # What the second and the third press at a cell add to the first.
+    def repeated(count)
+      case count
+      when 2
+        @path.last.select_word(@x, @y)
+        run_keys(:double_click)
+      when 3 then @path.last.select_line(@x, @y)
       end
+    end
+
+    # Runs the block for `name` in the `keys:` of the innermost layout that has one.
+    def run_keys(name)
+      @path.zip(@path.drop(1)).reverse_each.any? { |widget, child| widget.click_on(child, name) }
     end
   end
 end

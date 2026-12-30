@@ -226,6 +226,9 @@ class ScrollTest < AppTestCase
     assert_equal 26, first(screen)
     [:left, 1.5, "up", nil].each do |by|
       assert_raise(ArgumentError) { screen.app.scroll(:messages, by) }
+    end
+    # A name that isn't there may yet be a horizontal's, which :left is a move of.
+    [:sideways, 1.5, "up", nil].each do |by|
       assert_raise(ArgumentError) { screen.app.scroll(:nothing, by) }
     end
   end

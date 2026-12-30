@@ -5,6 +5,7 @@ require_relative "error"
 require_relative "keys"
 require_relative "painter"
 require_relative "pointer"
+require_relative "sequence"
 require_relative "terminal"
 require_relative "watcher"
 
@@ -24,6 +25,10 @@ module Kudamono
     EPSILON = 1e-9
     # What the mouse may be asked for.
     MOUSE_MODES = [true, false, nil, :hover].freeze
+    # How soon after a press another at the same cell counts with it.
+    CLICK_WAIT = 0.4
+    # :click and the like only name what the mouse does, in `keys:`.
+    MOUSE_NAMES = %i[click right_click middle_click double_click drag move].freeze
     # A view can move the focus on every build, so there has to be an end.
     MAX_BUILDS = 5
     # What `every` declares, and a run's schedule for it.
@@ -42,8 +47,10 @@ module Kudamono
       # What the terminal is opened with.
       @modes = inline ? { inline: true } : {}
       @modes[:mouse] = mouse if mouse && !inline
+      @modes[:focus] = true if app.class.kudamono(:bindings).values_at(:focus, :blur).any?
       @context = app.kudamono
       @view = app.class.view or raise Error, "#{app.class} has no view; declare one with `view do ... end`"
+      @modes[:scheme] = true if @context.asks_background?
       @bindings = app.class.kudamono(:bindings)
       @catch_all = app.class.kudamono(:catch_all)
       @helps = app.class.kudamono(:helps)
@@ -53,6 +60,12 @@ module Kudamono
       @screen = nil
       # The name of the counted list around the focus, the innermost that has one.
       @list = nil
+      # The last press of the left button: its cell, its time and how many in a row.
+      @last_press = nil
+      # What the terminal was last told of the progress.
+      @progressed = nil
+      # The keys of a sequence pressed so far, while it waits for the rest.
+      @pending = nil
       # Where the mouse was last reported, while it reports every move.
       @pointer = nil
       @clock = clock
@@ -123,11 +136,17 @@ module Kudamono
     # Returns true if the view was to be built again for it.
     def press(key)
       return learn_background(key.light ? :light : :dark) if key.is_a?(Keys::Background)
+      return window_changed(key.focused ? :focus : :blur) if key.is_a?(Keys::Window)
       return false unless running? && usable?(key)
 
-      changed = key.is_a?(Keys::Mouse) ? point(key) : (dispatch(key) || true)
+      changed = key.is_a?(Keys::Mouse) ? point(key) : (strike(key) || true)
       refresh if changed && running?
       changed
+    end
+
+    # Has the next press be the first of its row, as for tests that click.
+    def forget_presses
+      @last_press = nil
     end
 
     # Draws the view again for what changed outside of an event.
@@ -213,6 +232,16 @@ module Kudamono
       true
     end
 
+    # The window's news is for the app's own bindings, and nothing else.
+    def window_changed(name)
+      binding = @bindings[name]
+      return false unless running? && binding
+
+      @context.run_block(app, binding, name)
+      refresh if running?
+      true
+    end
+
     # Inline, as high as the view is, within the screen.
     def canvas_height
       return @screen.height unless inline?
@@ -220,22 +249,22 @@ module Kudamono
       [@root.natural_height(@screen.width).clamp(1, nil), @screen.height].min
     end
 
-    # :click and the like only name what the mouse does, in `keys:`. Another program
-    # may have left the mouse on, so its reports may come unasked.
-    def usable?(key) = !%i[click drag move].include?(key) && (mouse? || !key.is_a?(Keys::Mouse))
+    # Another program may have left the mouse on, so its reports may come unasked.
+    def usable?(key) = !MOUSE_NAMES.include?(key) && (mouse? || !key.is_a?(Keys::Mouse))
 
     # One run on the terminal, from opening to restoring it.
     def serve(terminal)
       parser = Keys.new(kitty: terminal.keyboard?)
       @context.restart
-      # A copy made when nothing ran was made for nothing.
+      # A copy or a notification made when nothing ran was made for nothing.
       @context.take_unsent
+      @context.take_notifications
       terminal.open(**@modes) do
         @context.wake = terminal.method(:wake)
         @context.suspender = method(:suspend)
         set_title(terminal)
         ask_background(terminal) if @context.asks_background?
-        @painter = Painter.new(inline: inline?, colours: terminal.colours)
+        @painter = Painter.new(inline: inline?, colours: terminal.colours, underlines: terminal.underlines?)
         resize(*terminal.size)
         paint(terminal)
         nil while running? && step(terminal, parser)
@@ -291,9 +320,9 @@ module Kudamono
     end
 
     def feed(data, parser)
-      # An answer read on its own during a paste is no part of what was pasted.
+      # What the terminal says on its own during a paste is no part of what was pasted.
       answer = lone_key(data) if parser.pasting?
-      return [answer] if answer.is_a?(Keys::Background)
+      return [answer] if answer.is_a?(Keys::Background) || answer.is_a?(Keys::Window)
 
       keys = parser.pasting? && typed?(data, parser) ? parser.flush : []
       @heard = @clock.call
@@ -333,7 +362,10 @@ module Kudamono
     def paint(terminal)
       # Also when the app has just quit.
       send_copy(terminal)
+      @context.take_notifications.each { |text| terminal.notify(text) }
       return print_said(terminal) unless running?
+
+      send_progress(terminal)
 
       if @context.redraw
         take_back(terminal) if @painter.painted?
@@ -353,7 +385,9 @@ module Kudamono
       terminal.write(output) unless output.empty?
     end
 
-    def said_rows(terminal) = take_said.flat_map { |canvas| canvas.printed(colours: terminal.colours) }
+    def said_rows(terminal)
+      take_said.flat_map { |canvas| canvas.printed(colours: terminal.colours, underlines: terminal.underlines?) }
+    end
 
     # The screen may be anything after the block, so all of it is painted again.
     def suspend(&block)
@@ -373,6 +407,13 @@ module Kudamono
     def send_copy(terminal)
       text = @context.take_unsent
       terminal.write("\e]52;c;#{[text].pack("m0")}\a") if text
+    end
+
+    # The terminal is only told by an app that asks, and leaves out what it shows already.
+    def send_progress(terminal)
+      value = @context.progress
+      terminal.progress = value if value || @progressed
+      @progressed = value
     end
 
     # What a program run by the app may have changed, besides what the paint redoes.
@@ -427,11 +468,13 @@ module Kudamono
     def help_waits_for_draw?
       path = path_to_focus(@context.focus)
       # Which keys a list or a text of several lines takes depends on its size on the screen.
-      sized = path.any?(Widgets::ScrollingVertical) || path.any?(Widgets::MultilineInput)
+      sized = path.any?(Widgets::Scrolled) || path.any?(Widgets::MultilineInput)
       sized && !(@helps.empty? && path.all? { |widget| widget.descriptions.empty? })
     end
 
-    def outdated_help? = @context.outdated_help?(Help.usable(path_to_focus(@context.focus), @helps))
+    def usable_help(focus) = Help.usable(path_to_focus(focus), @helps, @pending)
+
+    def outdated_help? = @context.outdated_help?(usable_help(@context.focus))
 
     # Builds again while the focus, or `help`, turns out to be another than the
     # build was told, so that they were right while building, and while the view changes
@@ -525,7 +568,7 @@ module Kudamono
       return if asked == @context.previous_focus || !held.include?(asked) || !@context.asked_for?(asked)
 
       node = @root.enum_for(:each).find { |widget| widget.key == asked }
-      @root.path_to(node).grep(Widgets::ScrollingVertical).each(&:forget_aside)
+      @root.path_to(node).grep(Widgets::Scrolled).each(&:forget_aside)
     end
 
     # Only what has just been covered: the rest is accounted for, or never was in reach.
@@ -574,8 +617,14 @@ module Kudamono
       when :move then hover(pointer)
       when :drag then [hover(pointer), drag(event.x, event.y)].any?
       when :click
-        click(pointer)
+        @pending = nil
+        click(pointer, event)
         true
+      when :right_click, :middle_click
+        @pending = nil
+        other_click(pointer, event.action)
+        true
+      when :left, :right then !!pointer&.pan(event.action)
       else
         wheel(pointer, event.action) if pointer
         true
@@ -594,20 +643,47 @@ module Kudamono
       true
     end
 
-    def click(pointer)
-      hover(pointer)
+    def click(pointer, event)
+      count = count_press(event.x, event.y)
       # Taken from the tree that was pressed, before the click changes anything.
       @grab = pointer&.grab
+      focus_under(pointer) or return
+
+      pointer.click
+      pointer.repeated(count) if running?
+    end
+
+    # A right or middle click presses no button, moves no cursor and starts no drag.
+    def other_click(pointer, name)
+      @last_press = @grab = nil
+      focus_under(pointer)&.run_keys(name)
+    end
+
+    # Focuses what the pointer is over, and gives it back, if there is any.
+    def focus_under(pointer)
+      hover(pointer)
       return unless pointer
 
       target = pointer.innermost(@focusables)
       focus_clicked(target) if target
-      pointer.click
+      pointer
     end
 
-    # A click in an input doesn't scroll the lists around it: what was clicked is in sight.
+    # 1, 2 or 3 for a press, going by the ones just before it at the cell.
+    def count_press(x, y)
+      now = @clock.call
+      cell, time, count = @last_press
+      count = cell == [x, y] && now - time <= CLICK_WAIT + EPSILON ? (count % 3) + 1 : 1
+      @last_press = [[x, y], now, count]
+      count
+    end
+
+    # A click doesn't scroll sideways, and one in an input no list around it: what was
+    # clicked is in sight.
     def focus_clicked(target)
-      lists_around(target.key).each { |list| list.note_focus(target.key) } if target.edit_mark
+      lists = lists_around(target.key)
+      lists = lists.select(&:sideways?) unless target.edit_mark
+      lists.each { |list| list.note_focus(target.key) }
       @context.focus_on(target.key)
     end
 
@@ -639,6 +715,46 @@ module Kudamono
       @context.run_block(app, binding, key) if binding
     end
 
+    # A key that isn't the next of a sequence ends the wait, and is then handled as
+    # any other, but for Escape, which only ends it. A paste ends it too.
+    def strike(key)
+      prefix, @pending = @pending, nil
+      return if prefix && !key.is_a?(Keys::Paste) && (go_on(prefix, key) || key == :esc)
+
+      dispatch(key)
+    end
+
+    # The next key of a sequence is offered to the sequences before all else.
+    def go_on(prefix, key)
+      [key, Keys.plain(key)].compact.any? { |tried| take_sequence("#{prefix} #{Sequence.written(tried)}") }
+    end
+
+    # To the layouts around the focus, the innermost first, and then to the bindings.
+    def take_sequence(name)
+      layouts_around_focus.any? { |layout| layout.handle(name) || (layout.begins?(name) && wait_after(name)) } ||
+        run_binding(name)
+    end
+
+    def layouts_around_focus
+      focused = @focusables.find(&:focused) or return []
+      @root.path_to(focused).grep(Widgets::Layout).reverse
+    end
+
+    # The exact binding of a key, or else a wait for the rest of a sequence.
+    def run_binding(key)
+      binding = @bindings[key]
+      return wait_after(key) if !binding && Sequence.begins?(@bindings, key)
+      return false unless binding
+
+      @context.run_block(app, binding, key)
+      true
+    end
+
+    def wait_after(key)
+      @pending = Sequence.written(key)
+      true
+    end
+
     # A modified key that nothing takes is tried again without the modifier. The
     # catch-all gets what is left, as it was.
     def dispatch(key)
@@ -654,12 +770,10 @@ module Kudamono
     # Offers the key to the widgets, the bindings and the defaults; true if
     # one of them took it.
     def take(key)
-      return true if widgets_take?(key)
+      return true if widgets_take?(key) || run_binding(key)
 
-      if (binding = @bindings[key])
-        @context.run_block(app, binding, key)
       # Shift+Tab is ESC TAB on the Linux console, which reads as Alt+Tab.
-      elsif %i[tab shift_tab alt_tab].include?(key) && !@focusables.empty?
+      if %i[tab shift_tab alt_tab].include?(key) && !@focusables.empty?
         cycle_focus(key == :tab ? 1 : -1)
       elsif key == :ctrl_c
         app.quit
@@ -676,9 +790,17 @@ module Kudamono
     def widgets_take?(key)
       focused = @focusables.find(&:focused) or return false
       mark = focused.edit_mark
-      taken = @root.path_to(focused).reverse_each.any? { |widget| widget.handle(key) }
+      taken = @root.path_to(focused).reverse_each.any? { |widget| offer(widget, key) }
       follow_cursor(focused.key) if taken && focused.edit_mark != mark
       taken
+    end
+
+    # An exact key of a layout's runs before a sequence that starts with it can be
+    # waited for, and that before its own use of the key.
+    def offer(widget, key)
+      return wait_after(key) if widget.begins?(key) && !widget.bound?(key)
+
+      widget.handle(key)
     end
 
     # A paste is not a key, so it has no defaults and no catch-all.
@@ -741,12 +863,12 @@ module Kudamono
       build
     end
 
-    # The scrolling lists that the widget with that key is strictly inside.
+    # The scrolling layouts that the widget with that key is strictly inside.
     def lists_around(key) = rows_around(key).map(&:first)
 
-    # Each of those lists, outermost first, with its child that the widget is in.
+    # Each of those layouts, outermost first, with its child that the widget is in.
     def rows_around(key)
-      path_to_focus(key).each_cons(2).select { |widget, _| widget.is_a?(Widgets::ScrollingVertical) }
+      path_to_focus(key).each_cons(2).select { |widget, _| widget.is_a?(Widgets::Scrolled) }
     end
 
     # The first or last that can have focus inside the list of that name, for a

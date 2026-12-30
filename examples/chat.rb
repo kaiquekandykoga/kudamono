@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
-# A chat with a made-up companion: `ruby examples/chat.rb`. Alt+Enter breaks a line.
+# A chat with a made-up companion: `ruby examples/chat.rb`. Alt+Enter breaks a line,
+# and Up brings back what was sent.
 require_relative "../lib/kudamono"
 
 Chat = Kudamono.app do
@@ -61,14 +62,16 @@ Chat = Kudamono.app do
     # To type at once: the messages can have the focus too, and come first.
     focus(:draft) if focused?(nil)
 
-    vertical name: :messages, scroll: :end, grow: 1, title: "Mika", border: :round, fg: :muted do
+    vertical name: :messages, scroll: :end, scrollbar: true, grow: 1, title: "Mika", border: :round, fg: :muted do
       state.messages.each do |who, text|
         label [[who, { bold: true, fg: who.downcase.to_sym }], "  #{text}"]
       end
     end
     label state.waiting.positive? ? "Mika is typing…" : "", dim: true
     vertical border: :round, fg: :you do
-      input(:draft, multiline: true, height: 2, placeholder: "Say something") { |text| send_message(text) }
+      input(:draft, multiline: true, height: 2, history: true, placeholder: "Say something") do |text|
+        send_message(text)
+      end
     end
     label footer, wrap: :ellipsis, dim: true
   end

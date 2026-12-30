@@ -5,7 +5,33 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `input` takes `history:`, to bring back what was submitted with Up and Down, and `suggest:`, to complete what is typed.
+- Ctrl+K, Ctrl+B, Ctrl+F and Alt+D work in an `input` as they do in a shell. Ctrl+Y puts back what was last deleted by a word
+  or up to an end of the line, when there is nothing to redo.
+- Keys pressed one after another can be bound, as in `on("g g")`, also in the `keys:` and `help:` of a layout. While one
+  waits, `help` returns what can follow.
+- `scrollbar: true` for a `vertical`, which the mouse can drag.
+- `horizontal` takes `scroll: true`, for what is wider than the screen.
+- A double click selects a word in an `input` and a triple click the line. `keys:` takes `:double_click`, `:right_click` and
+  `:middle_click`.
+- `notify` shows a notification or rings the bell, and `progress` shows how far some work is on the tab or in the taskbar.
+- `on(:focus)` and `on(:blur)` run when the terminal's window gets and loses the focus.
+- An app with a `theme :light` or `:dark` follows the terminal when that changes while the app runs.
+- `strike:`, `underline:` with `:curly`, `:double`, `:dotted` and `:dashed`, and `underline_colour:`. A `label` also draws them
+  in the text of a command.
+- Shift+Enter and the like work inside tmux, if its `extended-keys` option is on.
+- `Kudamono::Testing` has `double_click`, `right_click`, `middle_click`, `notified` and `progress`.
+
 ### Changed
+
+- A focused `input` takes Ctrl+K, Ctrl+B, Ctrl+F and Alt+D, which went to your bindings before. So does Ctrl+Y once a text was
+  deleted.
+- A full-screen app shows the terminal's own cursor in the focused `input`, in the shape that the user has chosen, so that
+  input methods and screen readers find it. Before, it drew one.
+- The picker example matches the characters of a query wherever they are in a line, puts the best lines first and highlights
+  what matched.
 
 - The documentation has moved out of the README into a guide, `doc/USAGE.md`, and a reference, `doc/REFERENCE.md`, which
   come with the gem.

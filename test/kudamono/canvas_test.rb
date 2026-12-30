@@ -411,3 +411,71 @@ class CanvasLinesTest < Test::Unit::TestCase
     assert_equal ["", "a", ""], canvas(3) { |c| c.write(0, 1, "a ") }.text_rows
   end
 end
+
+class CanvasCursorTest < Test::Unit::TestCase
+  PLAIN = Kudamono::Style.new
+  REVERSE = Kudamono::Style.new(reverse: true)
+
+  def canvas(width = 4, height = 2) = Kudamono::Canvas.new(width, height)
+
+  def noted(canvas, x = 1, y = 0, char = "a") = canvas.write_cursor(x, y, char, REVERSE)
+
+  def place(canvas) = canvas.cursor && [canvas.cursor.x, canvas.cursor.y, canvas.cursor.style]
+
+  test "a canvas has no cursor until one is written" do
+    screen = canvas
+    assert_nil screen.cursor
+    noted(screen)
+    assert_equal [1, 0, PLAIN], place(screen)
+    assert_equal REVERSE, screen.style_at(1, 0)
+  end
+
+  test "a cursor outside of the clip or the canvas is not noted" do
+    screen = canvas
+    screen.clip(Kudamono::Rect.new(0, 0, 1, 1)) { noted(screen) }
+    noted(screen, 4, 0)
+    noted(screen, 0, -1)
+    noted(screen, 0, 2)
+    assert_nil screen.cursor
+  end
+
+  test "a cursor cut in half by the clip still writes what is seen" do
+    screen = canvas
+    screen.clip(Kudamono::Rect.new(2, 0, 2, 1)) { noted(screen, 1, 0, "あ") }
+    assert_nil screen.cursor
+    assert_equal REVERSE, screen.style_at(2, 0)
+  end
+
+  test "what is drawn or cleared over the cursor later drops it" do
+    covers = {
+      "write" => ->(c) { c.write(1, 0, "a", REVERSE) },
+      "clear" => ->(c) { c.clear(Kudamono::Rect.new(1, 0, 1, 1)) },
+      "half of a wide character" => ->(c) { c.write(0, 0, "あ") }
+    }
+    covers.each do |name, cover|
+      screen = canvas
+      noted(screen)
+      cover.call(screen)
+      assert_nil screen.cursor, name
+    end
+    screen = canvas
+    noted(screen)
+    screen.write(2, 0, "z")
+    assert_not_nil screen.cursor
+  end
+
+  test "without the cursor the cell has the style it had before" do
+    screen = canvas
+    screen.write(0, 0, "    ", Kudamono::Style.new(bg: :blue, dim: true))
+    noted(screen)
+    bare = screen.without_cursor
+    assert_equal Kudamono::Style.new(bg: :blue, dim: true), bare.style_at(1, 0)
+    assert_equal screen.to_s, bare.to_s
+    assert_equal Kudamono::Style.new(bg: :blue, reverse: true), screen.style_at(1, 0)
+  end
+
+  test "without a cursor the canvas is itself" do
+    screen = canvas
+    assert_same screen, screen.without_cursor
+  end
+end

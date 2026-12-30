@@ -12,17 +12,19 @@ module Kudamono
     NAMED = { 30 => [:fg, 0], 40 => [:bg, 0], 90 => [:fg, 8], 100 => [:bg, 8] }.flat_map do |base, (member, first)|
       (0..7).map { |n| [base + n, [member, Style::COLOURS[first + n]]] }
     end.to_h.freeze
-    SET = { 1 => :bold, 2 => :dim, 3 => :italic, 4 => :underline, 21 => :underline, 7 => :reverse }.freeze
-    DROP = { 22 => %i[bold dim], 23 => %i[italic], 24 => %i[underline], 27 => %i[reverse], 39 => %i[fg],
-             49 => %i[bg] }.freeze
-    # 58 is the underline colour, which Style has no member for.
-    EXTENDED = { 38 => :fg, 48 => :bg, 58 => nil }.freeze
+    SET = { 1 => [:bold, true], 2 => [:dim, true], 3 => [:italic, true], 4 => [:underline, true],
+            7 => [:reverse, true], 9 => [:strike, true], 21 => [:underline, :double] }.freeze
+    DROP = { 22 => %i[bold dim], 23 => %i[italic], 24 => %i[underline], 27 => %i[reverse], 29 => %i[strike],
+             39 => %i[fg], 49 => %i[bg], 59 => %i[underline_colour] }.freeze
+    EXTENDED = { 38 => :fg, 48 => :bg, 58 => :underline_colour }.freeze
+    # What follows "4:".
+    KINDS = { "1" => true, "2" => :double, "3" => :curly, "4" => :dotted, "5" => :dashed }.freeze
     # The sequences that save and restore the cursor, and with it the colours.
     SAVE = /\A(?:\e7|(?:\e\[|\u009B)s)\z/
     RESTORE = /\A(?:\e8|(?:\e\[|\u009B)u)\z/
     # The full and the soft reset.
     RESET = /\A(?:\ec|(?:\e\[|\u009B)!p)\z/
-    private_constant :SPLIT, :SGR, :NAMED, :SET, :DROP, :EXTENDED, :SAVE, :RESTORE, :RESET
+    private_constant :SPLIT, :SGR, :NAMED, :SET, :DROP, :EXTENDED, :KINDS, :SAVE, :RESTORE, :RESET
 
     module_function
 
@@ -69,15 +71,14 @@ module Kudamono
       state.freeze
     end
 
-    # Sets the colour that follows 38 or 48 and says how many params it took.
+    # Sets the colour that follows 38, 48 or 58 and says how many params it took.
     def extended(state, code, args, colons:)
       mode, *values = args
       colour, taken = case mode
                       when "5" then [number(values[0]), 2]
                       when "2" then [hex(values[colons && values.size > 3 ? 1 : 0, 3]), 4]
                       end
-      member = EXTENDED[code]
-      state[member] = colour if member && colour
+      state[EXTENDED[code]] = colour if colour
       colons ? 0 : [taken.to_i, args.size].min
     end
 
@@ -94,17 +95,16 @@ module Kudamono
 
     def select(state, code)
       if code.zero? then state.clear
-      elsif SET.key?(code) then state[SET[code]] = true
+      elsif SET.key?(code) then state.store(*SET[code])
       elsif DROP.key?(code) then DROP[code].each { |member| state.delete(member) }
       elsif NAMED.key?(code) then state.store(*NAMED[code])
       end
     end
 
     def underline(state, kind)
-      case kind
-      when "0" then state.delete(:underline)
-      when /\A[1-5]\z/ then state[:underline] = true
-      end
+      return state.delete(:underline) if kind == "0"
+
+      state[:underline] = KINDS[kind] if KINDS.key?(kind)
     end
   end
 end

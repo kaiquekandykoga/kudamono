@@ -101,6 +101,16 @@ module Kudamono
       # Takes a turn of the wheel over it, as the :up or :down that it counts as.
       def wheel(key) = handle(key)
 
+      # Whether a sequence of keys in its `keys:` goes on after `key`.
+      def begins?(_key) = false
+
+      # Whether `keys:` has that very key.
+      def bound?(_key) = false
+
+      # Takes a turn of the sideways wheel over it, :left or :right; false if it
+      # does nothing with it.
+      def pan(_direction) = false
+
       # Whether `handle` has a use for the key of that name, for `help`.
       def takes?(_key) = false
 
@@ -121,8 +131,13 @@ module Kudamono
       # does nothing with it.
       def drag(_x, _y) = false
 
-      # Takes a click that came to it, on `child` or, with nil, on no child of it.
-      def click_on(_child) = false
+      # Takes a click that came to it, on `child` or, with nil, on no child of it. `name`
+      # is that of the click in `keys:`.
+      def click_on(_child, _name = :click) = false
+
+      # Take a double and a triple click on the cell; false if they do nothing with it.
+      def select_word(_x, _y) = false
+      def select_line(_x, _y) = false
 
       # The widgets from this one down to `node`; nil if it isn't in here.
       def path_to(node) = ([self] if equal?(node))
@@ -162,8 +177,8 @@ module Kudamono
       def draw(canvas, rect) = fill(canvas, rect)
 
       # The style the whole area is painted with, if it has to be. An underline is
-      # for the text, not for the space around it, and so is a link.
-      def backdrop = (style.with(underline: false, link: nil) if style.bg || style.reverse)
+      # for the text, not for the space around it, and so are strike and a link.
+      def backdrop = (style.with(underline: false, strike: false, link: nil) if style.bg || style.reverse)
 
       def fill(canvas, rect)
         look = backdrop or return

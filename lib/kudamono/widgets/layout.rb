@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require_relative "../sequence"
 require_relative "node"
 
 module Kudamono
@@ -39,7 +40,11 @@ module Kudamono
       # Whether it has a place to be kept from one build to the next.
       def remembers_position? = false
 
-      def takes?(key) = !!@keys&.[](key)
+      def bound?(key) = !!@keys&.[](key)
+
+      def takes?(key) = bound?(key)
+
+      def begins?(key) = !!@keys && Sequence.begins?(@keys, key)
 
       def handle(key)
         return false unless @keys
@@ -50,8 +55,8 @@ module Kudamono
         true
       end
 
-      def click_on(child)
-        action = @keys && @keys[:click] or return false
+      def click_on(child, name = :click)
+        action = @keys && @keys[name] or return false
         action.call(child && index_of(child))
         true
       end

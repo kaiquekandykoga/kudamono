@@ -24,10 +24,44 @@ module Kudamono
     KEYBOARD_PUSH = "\e[>5u"
     KEYBOARD_SET = "\e[=5u"
     KEYBOARD_POP = "\e[<u"
+    # Has the terminal say when its window gets or loses the focus.
+    FOCUS_ON = "\e[?1004h"
+    FOCUS_OFF = "\e[?1004l"
+    # And report when its colour scheme turns light or dark.
+    SCHEME_ON = "\e[?2031h"
+    SCHEME_OFF = "\e[?2031l"
+    # xterm's modifyOtherKeys, which tmux answers to: Shift+Enter and the like get
+    # sequences of their own. Writing it twice does no harm.
+    OTHER_KEYS_ON = "\e[>4;1m"
+    OTHER_KEYS_OFF = "\e[>4;0m"
+
+    # What `keyboard:` true or :tmux turns on, and off again.
+    def self.keyboard_on(keyboard, push)
+      return OTHER_KEYS_ON if keyboard == :tmux
+
+      (push ? KEYBOARD_PUSH : KEYBOARD_SET) if keyboard
+    end
+
+    def self.keyboard_off(keyboard)
+      return OTHER_KEYS_OFF if keyboard == :tmux
+
+      KEYBOARD_POP if keyboard
+    end
 
     # Asks for the background colour (OSC 11), and what an answer looks like.
     BACKGROUND_QUERY = "\e]11;?\e\\"
     BACKGROUND_ANSWER = /(?:\e\]|\xC2?\x9D)11;[^\x00-\x1F\x7F]*(?:\a|\e\\|\xC2?\x9C)/n
+    # OSC 9;4, which shows the progress of some work, such as on the tab.
+    PROGRESS_OFF = "\e]9;4;0\a"
+    PROGRESS_UNKNOWN = "\e]9;4;3\a"
+    # Older terminals show any OSC 9 as a message, so only those known to take it.
+    PROGRESSING_TERMS = /\A(?:xterm-)?ghostty\z/
+    ITERM_WITH_PROGRESS = [3, 6, 6].freeze
+    private_constant :PROGRESS_OFF, :PROGRESS_UNKNOWN, :PROGRESSING_TERMS, :ITERM_WITH_PROGRESS
+    # What names a terminal known to show OSC 9 as a notification.
+    NOTIFYING_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|wezterm)(?:-|\z)/
+    NOTIFYING_PROGRAMS = %w[iTerm.app ghostty WezTerm WarpTerminal].freeze
+    private_constant :NOTIFYING_TERMS, :NOTIFYING_PROGRAMS
     # For this long after asking an answer is taken to be on its way, and on leaving
     # this long is waited for it.
     ANSWER_DUE = 1
@@ -35,19 +69,21 @@ module Kudamono
     private_constant :BACKGROUND_QUERY, :BACKGROUND_ANSWER, :ANSWER_DUE, :ANSWER_WAIT
 
     # What a run turns on: the alternate screen unless it is inline, a hidden cursor,
-    # bracketed paste and, if asked for, the mouse and the keyboard protocol. `push:`
-    # is for entering the mode, once; `unmode` undoes that.
-    def self.mode(inline: false, mouse: false, keyboard: false, push: false)
-      keys = push ? KEYBOARD_PUSH : KEYBOARD_SET if keyboard
-      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{mouse_on(mouse)}#{keys}"
+    # bracketed paste and, if asked for, the mouse, the keyboard protocol and reports of
+    # the window's focus and colour scheme. `push:` is for entering the mode, once;
+    # `unmode` undoes that.
+    def self.mode(inline: false, mouse: false, keyboard: false, focus: false, scheme: false, push: false)
+      "#{"\e[?1049h" unless inline}\e[?25l\e[?2004h#{mouse_on(mouse)}#{keyboard_on(keyboard, push)}" \
+        "#{FOCUS_ON if focus}#{SCHEME_ON if scheme}"
     end
 
     # And what undoes it, with any paint that was cut off. Without an alternate
     # screen, such as on the Linux console, the shell goes on from the cursor, so
     # it is left on a clear bottom row. An inline app's region is erased instead, and
     # its paint may have left autowrap off.
-    def self.unmode(inline: false, mouse: false, keyboard: false)
-      off = "#{KEYBOARD_POP if keyboard}#{mouse_off(mouse)}\e[?2004l\e[?25h"
+    def self.unmode(inline: false, mouse: false, keyboard: false, focus: false, scheme: false, progress: false)
+      reports = "#{PROGRESS_OFF if progress}#{SCHEME_OFF if scheme}#{FOCUS_OFF if focus}"
+      off = "#{reports}#{keyboard_off(keyboard)}#{mouse_off(mouse)}\e[?2004l\e[?25h"
       return "\e[?2026l\e[0m\e[?7h\r\e[J#{off}" if inline
 
       "\e[?2026l\e[0m#{off}\e[999;1H\e[K\e[?1049l"
@@ -61,6 +97,9 @@ module Kudamono
     # request, or take it for "restore cursor".
     KEYBOARD_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|alacritty|wezterm|rio)(?:-|\z)/
     KEYBOARD_PROGRAMS = %w[ghostty wezterm iterm.app warpterminal rio].freeze
+    # What names a terminal known to have styles and colours of underlines.
+    UNDERLINE_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|alacritty|wezterm)(?:-|\z)/
+    UNDERLINE_PROGRAMS = %w[kitty ghostty wezterm foot alacritty iterm.app vscode].freeze
     # How long `stop_job` waits to be stopped and to go on again.
     NAP = 0.01
     STOP_NAPS = 50
@@ -82,6 +121,8 @@ module Kudamono
       @modes = {}
       @away = false
       @asked_at = nil
+      # What shows the progress now, if anything does.
+      @progress = nil
     end
 
     # The colours to paint with: :full, 256, or :none if the user asked for none.
@@ -115,11 +156,20 @@ module Kudamono
     # Whether to ask for the keyboard protocol. A multiplexer is itself the terminal,
     # though the variables of the one around it are still set inside.
     def keyboard?
+      return false if multiplexed?
+
       term = @env["TERM"].to_s
-      return false if set?("TMUX") || set?("STY") || term.start_with?("tmux", "screen")
 
       KEYBOARD_TERMS.match?(term) || set?("KITTY_WINDOW_ID") || set?("ALACRITTY_WINDOW_ID") ||
         KEYBOARD_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
+    end
+
+    # Whether underlines can be curly, dotted and so on, and have a colour of their own.
+    def underlines?
+      return false if multiplexed?
+
+      UNDERLINE_TERMS.match?(@env["TERM"].to_s) || set?("VTE_VERSION") || set?("WT_SESSION") ||
+        UNDERLINE_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
     end
 
     # What a run turned on, to be written again.
@@ -127,7 +177,8 @@ module Kudamono
 
     # `modes` are those of `Terminal.mode`, without the keyboard's, which is decided here.
     def open(**modes)
-      @modes = keyboard? ? modes.merge(keyboard: true) : modes
+      @modes = keyboard_mode ? modes.merge(keyboard: keyboard_mode) : modes
+      @progress = nil
       @input = @given_input || terminal_for($stdin)
       @output = @given_output || terminal_for($stdout)
       unless @input&.tty? && @output&.tty?
@@ -173,7 +224,7 @@ module Kudamono
       return if @suspended
 
       @away = false
-      write(mode)
+      write("#{mode}#{@progress}")
     end
 
     # Back to the main screen until `resume`, for an inline app run from a full-screen one.
@@ -236,7 +287,62 @@ module Kudamono
       write("\e]0;#{Width.clean(title).tr("\n", " ")}\a")
     end
 
+    # `text` is clean and on one line. OSC 9 where it is known to show, or else the bell.
+    def notify(text)
+      return write("\a") if text.empty? || !notifications?
+
+      # A number at the start would be taken for a command.
+      write("\e]9;#{" " if text.match?(/\A\d/)}#{text}\a")
+    end
+
+    # nil, true or a number from 0 to 1. Kept, to be shown again after `suspend`.
+    def progress=(value)
+      return unless progress?
+
+      shown = progress_code(value)
+      return if shown == @progress
+
+      write(shown || PROGRESS_OFF)
+      @progress = shown
+    end
+
     private
+
+    def progress_code(value)
+      return unless value
+
+      value == true ? PROGRESS_UNKNOWN : "\e]9;4;1;#{(value * 100).round}\a"
+    end
+
+    def progress?
+      return false if multiplexed?
+      return true if set?("WT_SESSION") || @env["ConEmuANSI"] == "ON" || PROGRESSING_TERMS.match?(@env["TERM"].to_s)
+
+      case @env["TERM_PROGRAM"]
+      when "ghostty" then true
+      when "iTerm.app" then (program_version <=> ITERM_WITH_PROGRESS) >= 0
+      else false
+      end
+    end
+
+    def program_version = @env["TERM_PROGRAM_VERSION"].to_s.split(".").map(&:to_i)
+
+    def notifications?
+      return false if multiplexed?
+
+      NOTIFYING_PROGRAMS.include?(@env["TERM_PROGRAM"]) || NOTIFYING_TERMS.match?(@env["TERM"].to_s)
+    end
+
+    def keyboard_mode
+      return true if keyboard?
+
+      :tmux if tmux?
+    end
+
+    def multiplexed? = set?("TMUX") || set?("STY") || @env["TERM"].to_s.start_with?("tmux", "screen")
+
+    # Not inside screen, which would hand the request on.
+    def tmux? = !set?("STY") && (set?("TMUX") || @env["TERM"].to_s.start_with?("tmux"))
 
     def stop_until_continued
       continued = false
@@ -307,12 +413,12 @@ module Kudamono
     def set?(name) = !@env[name].to_s.empty?
 
     # Saves the title and enters the mode; and the reverse.
-    def enter = "\e[22;0t#{Terminal.mode(**@modes, push: true)}"
+    def enter = "\e[22;0t#{Terminal.mode(**@modes, push: true)}#{@progress}"
 
     def leave
       # A run that ends after `leave_screen` pushed on the screen it left.
-      back = "\e[?1049h" if @away && @modes[:keyboard]
-      "#{back}#{Terminal.unmode(**@modes)}\e[23;0t"
+      back = "\e[?1049h" if @away && @modes[:keyboard] == true
+      "#{back}#{Terminal.unmode(**@modes, progress: !@progress.nil?)}\e[23;0t"
     end
 
     # Terminals get the text's own UTF-8 bytes. An output with an encoding would

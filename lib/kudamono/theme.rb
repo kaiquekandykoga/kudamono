@@ -7,6 +7,9 @@ module Kudamono
   class Theme
     # What `theme` can declare colours for; nil is for both backgrounds.
     BACKGROUNDS = [nil, :light, :dark].freeze
+    # The styles that name a colour.
+    COLOURED = %i[fg bg underline_colour].freeze
+    private_constant :COLOURED
 
     # The colours of one `theme` word, checked and copied.
     def self.declaration(background, colours)
@@ -30,11 +33,11 @@ module Kudamono
       @colours = colours.transform_values { |colour| colour || false }.freeze
     end
 
-    # `options` with the names in fg: and bg: replaced by their colours.
+    # `options` with the names in fg:, bg: and underline_colour: replaced by their colours.
     def resolve(options)
-      return options unless options.key?(:fg) || options.key?(:bg)
+      return options unless options.key?(:fg) || options.key?(:bg) || options.key?(:underline_colour)
 
-      options.to_h { |key, value| [key, %i[fg bg].include?(key) ? @colours.fetch(value, value) : value] }
+      options.to_h { |key, value| [key, COLOURED.include?(key) ? @colours.fetch(value, value) : value] }
     end
 
     # The same for the style hashes in the spans of a label.

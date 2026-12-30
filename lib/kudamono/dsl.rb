@@ -14,7 +14,8 @@ module Kudamono
 
     # With `count:`, the block is called with an index, once for each child that can
     # be in sight, and adds that one child. With `scroll:`, true or :end, the user
-    # scrolls it, and it needs a name.
+    # scrolls it, and it needs a name. A list that scrolls, or that has `scroll_to:`,
+    # takes `scrollbar:`.
     def vertical(count: nil, name: nil, keys: nil, scroll: nil, **options, &block)
       options = kudamono.themed(options)
       list = scroll ? Widgets::ScrollingVertical.new(scroll: scroll, **options) : Widgets::Vertical.new(**options)
@@ -25,8 +26,13 @@ module Kudamono
       kudamono.repeat(self, list, count, name: name, keys: keys, &block)
     end
 
-    def horizontal(name: nil, keys: nil, **options, &block)
-      kudamono.nest(self, Widgets::Horizontal.new(**kudamono.themed(options)), name: name, keys: keys, &block)
+    # With `scroll:` true, the user scrolls it sideways, and it needs a name.
+    def horizontal(name: nil, keys: nil, scroll: nil, **options, &block)
+      raise ArgumentError, "invalid scroll #{scroll.inspect}" unless [true, false, nil].include?(scroll)
+      raise ArgumentError, "scroll needs a name" if scroll && !name
+
+      layout = scroll ? Widgets::ScrollingHorizontal : Widgets::Horizontal
+      kudamono.nest(self, layout.new(**kudamono.themed(options)), name: name, keys: keys, &block)
     end
 
     def grid(name: nil, keys: nil, **options, &block)
@@ -61,7 +67,7 @@ module Kudamono
     # With `in:` it edits that field of another object than the state. `name:` is
     # what `focus` calls it.
     def input(key, multiline: false, **options, &block)
-      Widgets::Node.refuse(options.keys & %i[state field memory on_enter copy])
+      Widgets::Node.refuse(options.keys & %i[state field memory on_enter copy kill])
       widget = multiline ? Widgets::MultilineInput : Widgets::Input
       # `in` is a keyword, so it can't be a parameter; nor is `in: nil` the same as none.
       binding = kudamono.binding_for(self, key, block, options.slice(:in, :name))

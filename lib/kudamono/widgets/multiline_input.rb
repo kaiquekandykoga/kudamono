@@ -19,14 +19,14 @@ module Kudamono
       # Up and down only count with a row to go to, as they otherwise go on further.
       def takes?(key)
         step = ROWS[key]
-        return selecting?(key) ? !@chars.empty? : row?(moving_rows.row_of(cursor) + step) if step
+        return selecting?(key) ? !@chars.empty? : row?(moving_rows.row_of(cursor) + step) || super if step
 
         %i[enter alt_enter shift_enter].include?(key) || TEXT_ENDS.include?(key) || super
       end
 
       def handle(key)
         take_over_changes
-        return move_by_rows(ROWS[key], selecting: selecting?(key)) if ROWS.key?(key)
+        return up_or_down(key) if ROWS.key?(key)
 
         handled = case key
                   when :alt_enter, :shift_enter then insert("\n")
@@ -41,6 +41,8 @@ module Kudamono
 
       def cursor_row = rows(@drawn.width).row_of(cursor) - shown_first
 
+      def cursor_column = rows(@drawn.width).column(cursor)
+
       def click(x, y)
         super.tap { @memory.delete(:column) }
       end
@@ -49,9 +51,25 @@ module Kudamono
         super.tap { @memory.delete(:column) }
       end
 
+      def select_word(x, y)
+        super.tap { @memory.delete(:column) }
+      end
+
+      def select_line(x, y)
+        super.tap { @memory.delete(:column) }
+      end
+
       private
 
+      def recall(key) = super.tap { |shown| @memory.delete(:column) if shown }
+
       def selecting?(key) = key.name.include?("shift_")
+
+      # Recalls where there is no row to move to, though not while selecting.
+      def up_or_down(key)
+        selecting = selecting?(key)
+        move_by_rows(ROWS[key], selecting: selecting) || (!selecting && recall(key))
+      end
 
       # Before the first draw, the rows are the lines of the text.
       def moving_rows = rows(@memory.fetch(:width, Float::INFINITY))
@@ -83,7 +101,16 @@ module Kudamono
         break_before ? break_before + 1 : 0
       end
 
+      def line_break?(index) = @chars[index] == "\n"
+
       def line_end = (cursor...@chars.size).find { |index| @chars[index] == "\n" } || @chars.size
+
+      # There is no one place for the rest of a suggestion in a text of several lines.
+      def suggestions(suggest)
+        return [] if super.empty?
+
+        raise ArgumentError, "suggest can't be used with multiline"
+      end
 
       # Kept in lines, as the value is.
       def placeholder_text(text) = text

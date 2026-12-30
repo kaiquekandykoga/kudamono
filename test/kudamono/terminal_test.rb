@@ -347,6 +347,20 @@ class TerminalTest < Test::Unit::TestCase
     assert_equal :none, Kudamono::Terminal.new(env: { "TERM" => "foot", "NO_COLOR" => "1" }).colours
   end
 
+  test "styles of underlines are known to work only in some terminals" do
+    [{ "TERM" => "xterm-kitty" }, { "TERM" => "xterm-ghostty" }, { "TERM" => "foot" }, { "TERM" => "alacritty" },
+     { "TERM" => "wezterm" }, { "TERM_PROGRAM" => "iTerm.app" }, { "TERM_PROGRAM" => "vscode" },
+     { "TERM_PROGRAM" => "WezTerm" }, { "VTE_VERSION" => "7600" }, { "WT_SESSION" => "1" }].each do |env|
+      assert_true Kudamono::Terminal.new(env: env).underlines?, env.inspect
+    end
+    [{}, { "TERM" => "xterm-256color" }, { "TERM" => "linux" }, { "VTE_VERSION" => "" },
+     { "TERM" => "xterm-kitty", "TMUX" => "x" }, { "VTE_VERSION" => "7600", "STY" => "x" },
+     { "TERM" => "screen", "WT_SESSION" => "1" }, { "TERM" => "tmux-256color", "TERM_PROGRAM" => "vscode" }]
+      .each do |env|
+      assert_false Kudamono::Terminal.new(env: env).underlines?, env.inspect
+    end
+  end
+
   test "leave_screen goes back to the main screen" do
     @terminal.open do
       received
@@ -621,6 +635,143 @@ class TerminalTest < Test::Unit::TestCase
       received
     end
     assert_not_include received, "\e[?1049h"
+  end
+
+  test "inside tmux, modified keys are asked for, and turned off again" do
+    [{ "TMUX" => "/tmp/tmux" }, { "TERM" => "tmux-256color" }].each do |env|
+      terminal = keyboard_terminal(env)
+      terminal.open do
+        assert_equal "\e[22;0t#{Kudamono::Terminal::MODE}\e[>4;1m", received
+        assert_false terminal.keyboard?
+        terminal.resume
+        assert_equal "#{Kudamono::Terminal::MODE}\e[>4;1m", received
+        terminal.suspend { assert_include received, "\e[>4;0m" }
+        assert_include received, "\e[>4;1m"
+      end
+      assert_include received, "\e[>4;0m"
+    end
+  end
+
+  test "modified keys are not asked for in screen, or outside of a multiplexer" do
+    [{ "TMUX" => "/tmp/tmux", "STY" => "1.pts" }, { "TERM" => "screen" }, { "TERM" => "xterm-256color" },
+     { "TERM" => "xterm-kitty" }].each do |env|
+      keyboard_terminal(env).open { nil }
+      assert_not_include received, "\e[>4;", env.inspect
+    end
+  end
+
+  def notification(env, text)
+    terminal = keyboard_terminal(env)
+    received_by = nil
+    terminal.open do
+      received
+      terminal.notify(text)
+      received_by = received
+    end
+    received_by
+  end
+
+  test "a notification is OSC 9 in terminals known to show it" do
+    [*%w[iTerm.app ghostty WezTerm WarpTerminal].map { |name| { "TERM_PROGRAM" => name } },
+     *%w[xterm-kitty xterm-ghostty wezterm foot foot-extra].map { |term| { "TERM" => term } }].each do |env|
+      assert_equal "\e]9;done\a", notification(env, "done"), env.inspect
+    end
+  end
+
+  test "elsewhere, and inside tmux or screen, a notification rings the bell" do
+    [{}, { "TERM" => "xterm-256color" }, { "TERM_PROGRAM" => "Apple_Terminal" },
+     { "TERM_PROGRAM" => "ghostty", "TMUX" => "/tmp/tmux" }, { "TERM" => "xterm-kitty", "STY" => "1" }].each do |env|
+      assert_equal "\a", notification(env, "done"), env.inspect
+    end
+  end
+
+  test "an empty notification is the bell, and a number is no command" do
+    env = { "TERM_PROGRAM" => "ghostty" }
+    assert_equal "\a", notification(env, "")
+    assert_equal "\e]9; 4 files\a", notification(env, "4 files")
+  end
+
+  test "a run that wants focus reports turns them on, and off again, also while suspended" do
+    terminal = keyboard_terminal({})
+    terminal.open(focus: true) do
+      assert_include received, "\e[?1004h"
+      terminal.suspend { assert_include received, "\e[?1004l" }
+      assert_include received, "\e[?1004h"
+      terminal.resume
+      assert_include received, "\e[?1004h"
+    end
+    assert_include received, "\e[?1004l"
+  end
+
+  test "a run that follows the colour scheme asks for reports, and stops them" do
+    terminal = keyboard_terminal({})
+    terminal.open(scheme: true) do
+      assert_include received, "\e[?2031h"
+      terminal.suspend { assert_include received, "\e[?2031l" }
+      assert_include received, "\e[?2031h"
+    end
+    assert_include received, "\e[?2031l"
+  end
+
+  PROGRESSING = { "TERM_PROGRAM" => "ghostty" }.freeze
+
+  def reported(env, *values)
+    terminal = keyboard_terminal(env)
+    received_by = nil
+    terminal.open do
+      received
+      values.each { |value| terminal.progress = value }
+      received_by = received
+    end
+    received
+    received_by
+  end
+
+  test "progress is OSC 9;4, and only sent when it differs" do
+    assert_equal "\e]9;4;1;25\a\e]9;4;3\a\e]9;4;0\a",
+                 reported(PROGRESSING, nil, 0.25, 0.251, true, true, nil, nil)
+  end
+
+  test "progress is sent only where it is known to work" do
+    [{ "WT_SESSION" => "1" }, { "ConEmuANSI" => "ON" }, { "TERM" => "xterm-ghostty" }, PROGRESSING,
+     { "TERM_PROGRAM" => "iTerm.app", "TERM_PROGRAM_VERSION" => "3.6.6" },
+     { "TERM_PROGRAM" => "iTerm.app", "TERM_PROGRAM_VERSION" => "3.10.0" }].each do |env|
+      assert_equal "\e]9;4;3\a", reported(env, true), env.inspect
+    end
+    [{}, { "TERM" => "xterm-kitty" }, { "ConEmuANSI" => "OFF" }, { "TERM_PROGRAM" => "iTerm.app" },
+     { "TERM_PROGRAM" => "iTerm.app", "TERM_PROGRAM_VERSION" => "3.6.5" },
+     { "WT_SESSION" => "1", "TMUX" => "/tmp/tmux" }, { "TERM_PROGRAM" => "ghostty", "STY" => "1" }].each do |env|
+      assert_equal "", reported(env, true), env.inspect
+    end
+  end
+
+  test "progress shown is cleared while suspended and on leaving, and comes back" do
+    terminal = keyboard_terminal(PROGRESSING)
+    terminal.open do
+      terminal.progress = 0.5
+      received
+      terminal.suspend { assert_include received, "\e]9;4;0\a" }
+      assert_include received, "\e]9;4;1;50\a"
+      terminal.resume
+      assert_include received, "\e]9;4;1;50\a"
+    end
+    assert_include received, "\e]9;4;0\a"
+  end
+
+  test "nothing is cleared when no progress is shown" do
+    terminal = keyboard_terminal(PROGRESSING)
+    terminal.open do
+      terminal.progress = 0.5
+      terminal.progress = nil
+      received
+      terminal.suspend { nil }
+    end
+    assert_not_include received, "\e]9;4"
+  end
+
+  test "unmode clears the progress too" do
+    assert_include Kudamono::Terminal.unmode(progress: true), "\e]9;4;0\a"
+    assert_not_include Kudamono::Terminal.unmode, "\e]9;4"
   end
 
   QUESTION = "\e]11;?\e\\"

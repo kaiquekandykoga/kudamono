@@ -93,6 +93,9 @@ module Kudamono
     BACKGROUND_REPLY = %r{\A(?:\e\]|\xC2?\x9D)11;rgba?:(\h{1,4})/(\h{1,4})/(\h{1,4})(?:/\h{1,4})?
                           (?:\a|\e\\|\xC2?\x9C)\z}xn
     private_constant :BACKGROUND_REPLY
+    # The parameters of CSI ? 997 ; scheme n.
+    COLOUR_SCHEME = /\A\?997;([12])\z/
+    private_constant :COLOUR_SCHEME
     # So that a reply or a sequence that never ends is not held for ever.
     LONGEST_REPLY = 4096
     # In bytes, far more than any emoji takes; endless accents are not joined for ever.
@@ -107,14 +110,20 @@ module Kudamono
     # What the terminal says about its background colour, when it was asked.
     Background = Data.define(:light)
 
+    # The terminal's window got or lost the focus, once asked to say so.
+    Window = Data.define(:focused)
+
     # A click, a drag, a move or a turn of the wheel at a cell, counted from 0.
     Mouse = Data.define(:action, :x, :y)
 
     # ESC [ < button ; column ; row, then M for a press and m for a release.
     SGR_MOUSE = /\A<(\d{1,3});(\d{1,5});(\d{1,5})\z/
-    # The left button and the wheel, and motion with that button (32) or none (35);
-    # other buttons and a sideways wheel are none.
-    MOUSE_BUTTONS = { 0 => :click, 32 => :drag, 35 => :move, 64 => :up, 65 => :down }.freeze
+    # The buttons and the wheel, also turned sideways, and motion with the left button
+    # (32) or none (35); other buttons are none.
+    MOUSE_BUTTONS = {
+      0 => :click, 1 => :middle_click, 2 => :right_click, 32 => :drag, 35 => :move,
+      64 => :up, 65 => :down, 66 => :left, 67 => :right
+    }.freeze
     # The bits of the button that say which modifiers are held.
     MOUSE_HELD = 4 | 8 | 16
     # Further out than any screen, so a report there is garbled.
@@ -327,6 +336,7 @@ module Kudamono
 
     def csi_key(params, final)
       return mouse_report(params, final) if params.start_with?("<")
+      return colour_scheme(params) if final == "n" && params.start_with?("?")
 
       found = EVENT.match(params)
       return if found && found[2] == RELEASE
@@ -347,12 +357,18 @@ module Kudamono
       # st sends Delete as a bare CSI P, which is F1 only under the kitty protocol.
       when "P" then params.empty? && !@kitty ? :delete : csi_final(params, final)
       when "h" then :insert if params == "4" # st again
-      # mintty's Ctrl+Tab. A bare CSI I says that the window has got the focus.
-      when "I" then Keys.modified(:tab, held_in(params)) if params.match?(/\A1;[2-8]\z/)
+      when "I", "O" then window_or_tab(params, final)
       # Two numbers that do not start with 1 report where the cursor is.
       when "R" then csi_final(params, final) unless params.match?(/\A(?!1;)\d+;\d+\z/)
       else csi_final(params, final) || ST["#{params}#{final}"]
       end
+    end
+
+    # A bare CSI I or O is a window report; with parameters, CSI I is mintty's Ctrl+Tab.
+    def window_or_tab(params, final)
+      return Window.new(final == "I") if params.empty?
+
+      Keys.modified(:tab, held_in(params)) if final == "I" && params.match?(/\A1;[2-8]\z/)
     end
 
     def csi_final(params, final)
@@ -524,6 +540,12 @@ module Kudamono
       return unless action && [column, row].all? { |number| number.between?(1, FARTHEST_CELL) }
 
       Mouse.new(action, column - 1, row - 1)
+    end
+
+    # What a terminal asked to report its colour scheme says: 1 is dark, 2 light.
+    def colour_scheme(params)
+      found = COLOUR_SCHEME.match(params)
+      Background.new(found[1] == "2") if found
     end
 
     # An X10 mouse report, left on by a program that crashed: three bytes follow.

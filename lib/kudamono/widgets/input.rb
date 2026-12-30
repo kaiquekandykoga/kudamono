@@ -2,7 +2,9 @@
 
 require_relative "focusable"
 require_relative "input_history"
+require_relative "input_recall"
 require_relative "input_selection"
+require_relative "kill_buffer"
 
 module Kudamono
   module Widgets
@@ -16,15 +18,24 @@ module Kudamono
         alt_shift_left: :alt_left, ctrl_shift_right: :ctrl_right, alt_shift_right: :alt_right,
         ctrl_shift_home: :ctrl_home, ctrl_shift_end: :ctrl_end, alt_shift_home: :home, alt_shift_end: :end
       }.freeze
-      # and these delete. Besides them: text, pastes, :enter, :ctrl_underscore and
-      # :ctrl_y to undo and redo, :ctrl_c and :ctrl_x to copy and cut.
-      DELETES = %i[backspace delete ctrl_u ctrl_w alt_backspace ctrl_backspace alt_delete ctrl_delete].freeze
+      # and these delete. Besides them: text, pastes, :enter, :ctrl_underscore to undo,
+      # :ctrl_y to redo or else yank, :up and :down to recall, :ctrl_c and :ctrl_x to
+      # copy and cut.
+      DELETES = %i[backspace delete ctrl_k ctrl_u ctrl_w alt_backspace ctrl_backspace alt_delete ctrl_delete].freeze
+      # The moves that take in the suggestion when made at the end of the text, all of
+      # it or a word.
+      ACCEPTS = { right: :all, end: :all, ctrl_e: :all, ctrl_right: :word, alt_right: :word, alt_f: :word }.freeze
+      # Readline's names for some of them.
+      ALIASES = { ctrl_b: :left, ctrl_f: :right, alt_d: :alt_delete }.freeze
+      # Of those, the ones whose text Ctrl+Y puts back.
+      KILLS = (DELETES - %i[backspace delete]).freeze
       # The ones that are always of use, for `takes?`.
       EDITING = [:paste, *MOVES, *DELETES].freeze
 
       # `memory` outlives the widget, which is rebuilt after every event, for as long
       # as the input stays in the view.
       def initialize(key, state:, memory:, field: key, on_enter: nil, copy: nil, placeholder: "", mask: nil,
+                     kill: KillBuffer.new, history: nil, suggest: nil,
                      **options)
         super(key.is_a?(String) ? key.to_sym : key, **options)
         @state = state
@@ -32,6 +43,9 @@ module Kudamono
         @memory = memory
         @on_enter = on_enter
         @copy = copy
+        @kill = kill
+        @recall = InputRecall.new(memory, history)
+        @suggestions = suggestions(suggest)
         @placeholder = placeholder_text(Width.clean(placeholder || ""))
         @mask = mask && mask_glyph(mask)
         @value = cleaned(@state[@field])
@@ -43,41 +57,47 @@ module Kudamono
 
       # Whether `handle` would use the key as things are, writing nothing to find out.
       def takes?(key)
+        key = ALIASES.fetch(key, key)
         case key
         when String then true
         when :enter then !@on_enter.nil?
         when :ctrl_underscore then history.back?
-        when :ctrl_y then history.forward?
+        when :ctrl_y then history.forward? || !@kill.text.nil?
         when :ctrl_c, :ctrl_x then copyable?
+        when :up then @recall.older?
+        when :down then @recall.newer?
         else SELECTS.key?(key) ? !@chars.empty? : EDITING.include?(key)
         end
       end
 
       def edit_mark = [cursor, @value]
 
-      # The row of the cursor, counted from the top of what was last drawn.
+      # The row and column of the cursor, counted from the top left of what was last drawn.
       def cursor_row = 0
+
+      def cursor_column = Width.of((shown_first...cursor).map { |index| glyph(index) }.join)
 
       def handle(key)
         take_over_changes
+        key = ALIASES.fetch(key, key)
         return !@chars.empty? && extend_to(target(SELECTS[key])) if SELECTS.key?(key)
         return delete(selected) if selected && DELETES.include?(key)
+        return accept(ghost, ACCEPTS[key]) if ACCEPTS.key?(key) && ghost
 
         case key
         when String then type(cleaned(key))
         when Keys::Paste then paste(cleaned(key.text))
         when :backspace then cursor.zero? || delete((cursor - 1)...cursor, :backspace)
         when :delete then delete(cursor...(cursor + 1), :delete)
-        when :ctrl_u then delete(line_start...cursor)
-        when :ctrl_w, :alt_backspace, :ctrl_backspace then delete(previous_word_start...cursor)
-        when :alt_delete, :ctrl_delete then delete(cursor...next_word_end)
+        when *KILLS then kill(killed(key))
         when :left then go(selected&.begin || target(key))
         when :right then go(selected&.end || target(key))
         when *MOVES then go(target(key))
         when :ctrl_underscore then restore(history.back(snapshot))
-        when :ctrl_y then restore(history.forward(snapshot))
+        when :ctrl_y then restore(history.forward(snapshot)) || yank
         when :ctrl_c then copy_out(cut: false)
         when :ctrl_x then copy_out(cut: true)
+        when :up, :down then recall(key)
         when :enter then submit
         else false
         end
@@ -97,9 +117,77 @@ module Kudamono
         extend_to(dragged(x, y))
       end
 
+      # Selects the run of spaces, or of other text, at a cell of the screen, leaving
+      # the cursor after it. Dragging on extends from its start.
+      def select_word(x, y)
+        take_over_changes
+        select_span(word_at(pointed(x, y)))
+      end
+
+      # Selects the line at a cell, without the line break.
+      def select_line(x, y)
+        take_over_changes
+        move(pointed(x, y))
+        select_span(line_start...line_end)
+      end
+
       private
 
+      def select_span(range)
+        go(range.begin)
+        extend_to(range.end)
+      end
+
+      def word_at(position)
+        return 0...@chars.size if @mask
+
+        index = position
+        # Past the end of a line is its last run.
+        index -= 1 if (index == @chars.size || line_break?(index)) && index.positive? && !line_break?(index - 1)
+        return index...index if index == @chars.size || line_break?(index)
+
+        kind = space?(@chars[index])
+        from = index
+        from -= 1 while from.positive? && same_run?(from - 1, kind)
+        to = index + 1
+        to += 1 while to < @chars.size && same_run?(to, kind)
+        from...to
+      end
+
+      def same_run?(index, kind) = !line_break?(index) && space?(@chars[index]) == kind
+
+      def line_break?(_index) = false
+
       def placeholder_text(text) = text.tr("\n", " ")
+
+      def suggestions(suggest)
+        case suggest
+        when nil, false then return []
+        when String then return [suggest]
+        when Array then return suggest if suggest.all?(String)
+        end
+        raise ArgumentError, "suggest needs a String or an Array of them, not #{suggest.inspect}"
+      end
+
+      # The glyphs of the suggestion that are not typed yet; nil with none to show. A
+      # match is by whole clusters, so that none is split.
+      def ghost
+        return if @mask || @value.empty? || cursor < @chars.size || selected
+
+        @suggestions.each do |suggestion|
+          text = cleaned(suggestion).tr("\n", " ")
+          next unless text.start_with?(@value)
+
+          clusters = Width.clusters(text).to_a
+          return clusters.drop(@chars.size) if clusters.size > @chars.size && clusters.take(@chars.size) == @chars
+        end
+        nil
+      end
+
+      def accept(rest, amount)
+        rest = rest.take(next_word_end(rest, 0)) if amount == :word
+        edit(@value + rest.join, "")
+      end
 
       # What the value, and what goes into it, may hold.
       def cleaned(value) = Width.clean(value)
@@ -111,6 +199,7 @@ module Kudamono
         @memory.delete(:first)
         history.clear
         selection.clear
+        @recall.stop
       end
 
       def history = InputHistory.new(@memory)
@@ -137,6 +226,28 @@ module Kudamono
       def line_start = 0
 
       def line_end = @chars.size
+
+      # What a killing key removes.
+      def killed(key)
+        case key
+        # At the end of a line, the line break is what there is to delete.
+        when :ctrl_k then cursor...(line_end == cursor ? cursor + 1 : line_end)
+        when :ctrl_u then line_start...cursor
+        when :ctrl_w, :alt_backspace, :ctrl_backspace then previous_word_start...cursor
+        else cursor...next_word_end
+        end
+      end
+
+      # Masked text stays in.
+      def kill(range)
+        text = @chars[range].join
+        @kill.text = text unless @mask || text.empty?
+        delete(range)
+      end
+
+      def yank
+        @kill.text ? insert_cleaned(cleaned(@kill.text)) : false
+      end
 
       # The position at a cell of the screen. The view of an input without focus, which
       # shows the start, is held as it is for the focused one that the cell is of.
@@ -235,12 +346,11 @@ module Kudamono
         position
       end
 
-      def next_word_end
-        return @chars.size if @mask
+      def next_word_end(chars = @chars, position = cursor)
+        return chars.size if @mask
 
-        position = cursor
-        position += 1 while position < @chars.size && space?(@chars[position])
-        position += 1 while position < @chars.size && !space?(@chars[position])
+        position += 1 while position < chars.size && space?(chars[position])
+        position += 1 while position < chars.size && !space?(chars[position])
         position
       end
 
@@ -251,6 +361,7 @@ module Kudamono
         text = before + after
         unless text == @value
           history.record(snapshot, kind, space: space?(added))
+          @recall.stop
           replace(text)
         end
         selection.clear
@@ -265,6 +376,7 @@ module Kudamono
 
         text, position = step
         replace(text)
+        @recall.stop
         selection.clear
         move(position)
       end
@@ -276,9 +388,23 @@ module Kudamono
         split_value(text)
       end
 
+      # Shows the one submitted before or after; false with nothing that way.
+      def recall(key)
+        return false unless key == :up ? @recall.older? : @recall.newer?
+
+        entry = key == :up ? @recall.older(@value) : @recall.newer
+        kept = @memory[:recall]
+        # An edit, which ends a recall, so this one is put back.
+        edit(cleaned(entry), "")
+        @memory[:recall] = kept if kept
+        true
+      end
+
       def submit
         return false unless @on_enter
 
+        @recall.add(@value.dup) { |newest| cleaned(newest) } unless @mask
+        @recall.stop
         @on_enter.call(@value.dup)
         true
       end
@@ -303,7 +429,9 @@ module Kudamono
       end
 
       def content_width(max)
-        [[Width.of(fitting(0, max).join), Width.of(@placeholder)].max + 1, max].min
+        text = Width.of(fitting(0, max).join)
+        text += Width.of(ghost.join) if focused && ghost
+        [[text, Width.of(@placeholder)].max + 1, max].min
       end
 
       def content_height(_width) = 1
@@ -326,8 +454,19 @@ module Kudamono
 
         draw_selection(canvas, rect, first) if selected
         column = rect.x + Width.of((first...cursor).map { |index| glyph(index) }.join)
-        draw_cursor(canvas, column, rect.y, glyphs_from(cursor))
+        draw_ghost(canvas, rect, column)
+        draw_cursor(canvas, column, rect.y, rest_from(cursor))
       end
+
+      def draw_ghost(canvas, rect, column)
+        text = ghost or return
+
+        room = rect.x + rect.width - column
+        canvas.write(column, rect.y, Width.truncate(text.join, room), style.merge(dim: true))
+      end
+
+      # What is shown from `position` on, which after the text is the suggestion.
+      def rest_from(position) = (ghost if position == @chars.size) || glyphs_from(position)
 
       def draw_selection(canvas, rect, first)
         from = [selected.begin, first].max
@@ -359,7 +498,7 @@ module Kudamono
       # Told apart from a selection around or next to it by the underline.
       def draw_cursor(canvas, column, row, rest)
         look = selected ? inverse.with(underline: !style.underline) : inverse
-        canvas.write(column, row, under_cursor(rest), look)
+        canvas.write_cursor(column, row, under_cursor(rest), look)
       end
 
       # A zero width glyph has no cell to show the cursor in.
@@ -370,7 +509,7 @@ module Kudamono
       # The first glyph to show so that a cursor at `position` fits in `columns`, found
       # from there back.
       def scroll(columns, position = cursor)
-        room = columns - Width.of(under_cursor(glyphs_from(position)))
+        room = columns - Width.of(under_cursor(rest_from(position)))
         first = position
         while first.positive?
           room -= Width.of(glyph(first - 1))
