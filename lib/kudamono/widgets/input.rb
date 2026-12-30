@@ -55,8 +55,10 @@ module Kudamono
 
       def edit_mark = [cursor, @value]
 
-      # The row of the cursor, counted from the top of what was last drawn.
+      # The row and column of the cursor, counted from the top left of what was last drawn.
       def cursor_row = 0
+
+      def cursor_column = Width.of((shown_first...cursor).map { |index| glyph(index) }.join)
 
       def handle(key)
         take_over_changes

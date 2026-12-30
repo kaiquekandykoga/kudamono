@@ -371,7 +371,7 @@ class ExamplesTest < AppTestCase
 
   test "picker matches the query's characters in order, ignoring case and spaces" do
     screen = picker("Makefile", "lib/app.rb", "README.md", "a+b.[c]")
-    screen.type("L A R")
+    screen.type("l a r")
     assert_equal ["lib/app.rb"], screen.state.found
     assert_include screen.to_s, "1/4"
     screen.press(:ctrl_u)
@@ -380,6 +380,64 @@ class ExamplesTest < AppTestCase
     screen.press(:ctrl_u)
     screen.type("e")
     assert_equal ["Makefile", "README.md"], screen.state.found
+  end
+
+  test "picker's match wants every character in order, and minds case only for a query with a capital" do
+    assert_nil Picker.match("ba", "abc")
+    assert_equal [0, 2], Picker.match("ac", "abc").last
+    assert_equal [0, 2], Picker.match("ac", "ABC").last
+    assert_nil Picker.match("Ac", "abc")
+    assert_equal [0, 2], Picker.match("Ac", "AbcD").last
+    assert_equal [0, []], Picker.match("", "abc")
+    assert_equal [0, []], Picker.match("  ", "abc")
+  end
+
+  test "picker's match wants every word, in any order" do
+    assert_equal [0, 1, 4, 5], Picker.match("cd ab", "abxxcd").last
+    assert_nil Picker.match("ab zz", "abxxcd")
+  end
+
+  test "picker's match prefers runs, starts of words, early places and shorter texts" do
+    score = ->(query, text) { Picker.match(query, text).first }
+    { "abc" => ["xxabcx", "xaxbxc"], "fb" => ["foo_bar", "fooxbar"], "b" => ["foo-b", "fooxb"],
+      "m" => ["a/m", "amx"], "d" => ["read.d", "readxd"], "p" => ["wrapPer", "wrapper"],
+      "x" => ["xaaaa", "aaaax"], "q" => ["qa", "qaaaaaaa"] }.each do |query, (better, worse)|
+      assert_operator score.(query, better), :>, score.(query, worse), "#{query}: #{better} over #{worse}"
+    end
+    assert_equal [0, 7], Picker.match("fb", "fabric_bar").last
+    assert_equal [4, 5], Picker.match("ab", "a_x_ab").last
+  end
+
+  test "picker sorts its lines by score, ties and no query in the order given" do
+    screen = picker("xaxbx", "zz", "ab", "ab.", "yab", "ab")
+    screen.type("ab")
+    assert_equal ["ab", "ab", "ab.", "yab", "xaxbx"], screen.state.found
+    screen.press(:ctrl_u)
+    assert_equal ["xaxbx", "zz", "ab", "ab.", "yab", "ab"], screen.state.found
+  end
+
+  test "picker highlights what matched, and keeps the selected row apart" do
+    screen = picker("lib/app.rb", "other/app.rb")
+    screen.type("ar")
+    look = ->(x, y) { screen.style_at(x, y).to_h.values_at(:bold, :fg, :reverse) }
+    assert_equal [true, :cyan, true], look.(4, 1)
+    assert_equal [false, nil, true], look.(5, 1)
+    assert_equal [true, :cyan, true], look.(8, 1)
+    assert_equal [true, :cyan, false], look.(6, 2)
+    assert_equal [false, nil, false], look.(7, 2)
+    screen.press(:ctrl_u)
+    assert_equal [false, nil, true], look.(0, 1)
+  end
+
+  test "picker highlights a coloured, tabbed or decomposed line in its own places" do
+    screen = picker("\e[31mred\e[0m\tcafe\u0301 x")
+    screen.type("d \u00E9x")
+    assert_equal [true, :red], screen.style_at(2, 1).to_h.values_at(:bold, :fg)
+    assert_equal [false, :red], screen.style_at(1, 1).to_h.values_at(:bold, :fg)
+    assert_equal [true, :cyan], screen.style_at(11, 1).to_h.values_at(:bold, :fg)
+    assert_equal [true, :cyan], screen.style_at(13, 1).to_h.values_at(:bold, :fg)
+    assert_equal [false, nil], screen.style_at(10, 1).to_h.values_at(:bold, :fg)
+    assert_include screen.to_s, "red     cafe\u0301 x"
   end
 
   test "picker moves with up, down, ctrl+p and ctrl+n, and typing selects the first again" do
@@ -1316,6 +1374,12 @@ class ExamplesTest < AppTestCase
       reading(screen, *reads)
       assert_equal :green, screen.style_at("20%").fg, reads.inspect
     end
+  end
+
+  test "output carries the kind and colour of an underline on to the following lines" do
+    screen = start(Output, width: 30, height: 8)
+    reading(screen, "\e[4:3;58:5:1;9mred\nstill\n")
+    assert_equal [:curly, 1, true], screen.style_at("still").to_h.values_at(:underline, :underline_colour, :strike)
   end
 
   test "output takes a reset that was printed over" do

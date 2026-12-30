@@ -45,6 +45,10 @@ module Kudamono
       @path.reverse_each.any? { |widget| (widget.focused || widget.is_a?(Widgets::Layout)) && widget.wheel(key) }
     end
 
+    # A turn of the sideways wheel, for the layouts under the pointer only, as
+    # trackpads send it by accident; true if one took it.
+    def pan(direction) = @path.reverse_each.any? { |widget| widget.pan(direction) }
+
     # Lets the widget that was clicked react, or else the layouts around it, the
     # innermost first.
     def click

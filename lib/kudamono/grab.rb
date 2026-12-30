@@ -10,7 +10,8 @@ module Kudamono
 
     # `path` is what was pressed, from the root down.
     def initialize(path)
-      @widget = place(path, path.size - 1) unless path.last.is_a?(Widgets::Layout)
+      # A layout can be it too, as a list is for its scrollbar.
+      @widget = place(path, path.size - 1)
       index = path.rindex { |node| node.is_a?(Widgets::Layout) && node.drags? }
       @layout = place(path, index) if index
     end

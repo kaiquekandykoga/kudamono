@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "layout"
+require_relative "scrollbar"
 
 module Kudamono
   module Widgets
@@ -11,13 +12,20 @@ module Kudamono
       attr_writer :position
 
       # `scroll_to` is the index of a child to keep in sight when the content overflows.
-      def initialize(scroll_to: nil, **options)
+      # `scrollbar:` shows where in the content the area is.
+      def initialize(scroll_to: nil, scrollbar: nil, **options)
         super(**options)
+        unless [true, false, nil].include?(scrollbar)
+          raise ArgumentError, "invalid scrollbar #{scrollbar.inspect}"
+        end
+
+        @scrollbar = scrollbar
         @scroll_to = scroll_to && child_index(scroll_to)
         # The index, among all of a counted list, of the first child that was built.
         @first = 0
         # How many children a counted list has; nil for any other.
         @count = nil
+        raise ArgumentError, "scrollbar needs scroll: or scroll_to:" if scrollbar && !scrolls?
       end
 
       # Which of `count` children can be in sight on a screen of `rows` rows, each
@@ -43,10 +51,52 @@ module Kudamono
 
       private
 
+      def scrolls? = !@scroll_to.nil?
+
       def child_index(value)
         index = number(:scroll_to, value)
         index.respond_to?(:nan?) && index.nan? ? 0 : index
       end
+
+      # The column that a bar without a border takes, also while the content fits, so
+      # that nothing reflows when it no longer does.
+      def bar_column = @scrollbar && !@border ? 1 : 0
+
+      def content_width(max) = super([max - bar_column, 0].max) + bar_column
+
+      def content_height(width) = super([width - bar_column, 0].max)
+
+      def draw(canvas, rect)
+        @extent = @bar = nil
+        super
+        draw_scrollbar(canvas, rect) if @extent
+      end
+
+      def draw_scrollbar(canvas, rect)
+        above, total, visible = @extent
+        length = @border ? rect.height - 2 : visible
+        return unless total > visible && length.positive?
+
+        x = rect.x + rect.width - 1 - (@border ? 0 : @inset)
+        @bar = Scrollbar.new(x, rect.y + (@border ? 1 : @inset), length, above, visible, total)
+        thumb = @border == BORDERS[:thick].chars ? "█" : "┃"
+        @bar.draw(canvas, style, thumb: thumb, track: !@border)
+      end
+
+      # The area for the children, beside the column of the bar.
+      def beside_bar(rect) = bar_column.zero? ? rect : rect.with(width: rect.width - bar_column)
+
+      # Takes note of where in the content the area is, for the bar. A row that was not
+      # built counts as one, with its gap.
+      def measure(offset, heights, gap, visible)
+        return unless @scrollbar
+
+        row = 1 + gap
+        content = heights.sum + between(heights.size, gap)
+        @extent = [offset + (@first * row), content + ((@first + unbuilt_after) * row), visible]
+      end
+
+      def unbuilt_after = @count ? @count - @first - children.size : 0
 
       def inner_width(max) = children.map { |child| shown_width(child, max) }.max || 0
 
@@ -60,11 +110,16 @@ module Kudamono
       def height_of(child, width) = child.height || shown_height(child, child.width_in(width))
 
       def draw_children(canvas, rect)
+        rect = beside_bar(rect)
+        return if rect.width.zero?
+
         heights = heights_within(rect)
         # A gap as high as the area already hides the neighbours, and an endless one
         # would leave no number to draw at.
         gap = @scroll_to ? [@gap, rect.height].min : @gap
-        top = rect.y - scroll(heights, rect.height, gap)
+        offset = scroll(heights, rect.height, gap)
+        measure(offset, heights, gap, rect.height)
+        top = rect.y - offset
         placed(:height).zip(heights) do |child, height|
           child.render(canvas, Rect.new(rect.x, top, child.width_in(rect.width), height))
           top += height + gap

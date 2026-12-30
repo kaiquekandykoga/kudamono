@@ -7,7 +7,7 @@ class RuntimeTest < AppTestCase
   # Plays back a script: each step is [seconds that pass, bytes read, new size].
   class FakeTerminal
     attr_reader :output, :titles, :timeouts, :size, :now, :state, :wakes, :reclaims, :modes
-    attr_accessor :colours, :keyboard
+    attr_accessor :colours, :keyboard, :underlines
 
     def initialize(*steps)
       @steps = steps
@@ -35,6 +35,7 @@ class RuntimeTest < AppTestCase
     def ask_background = @output << :asked
     def background_answered = @output << :answered
     def keyboard? = @keyboard
+    def underlines? = @underlines
     def mode = Kudamono::Terminal.mode(**@modes, keyboard: keyboard?)
     def resume = @output << :resume
     def leave_screen = @output << :left
@@ -924,6 +925,19 @@ class RuntimeTest < AppTestCase
     assert terminal.output.first.start_with?("#{Kudamono::Terminal::MODE}\e[?2026h\e[0m\e[2J")
     assert terminal.output.all? { |out| out.end_with?("\e[?2026l") }
     assert terminal.output.last.start_with?("\e[?2026h")
+  end
+
+  test "writes styles of underlines only to a terminal that has them" do
+    [[true, "\e[0;4:3ma"], [false, "\e[0;4ma"]].each do |underlines, written|
+      app = Kudamono.app do
+        view { label "a", underline: :curly }
+        on("q") { quit }
+      end
+      terminal = FakeTerminal.new([0, "q"])
+      terminal.underlines = underlines
+      app.run(terminal: terminal)
+      assert_include terminal.output.grep(String).join, written
+    end
   end
 
   test "paints only in the colours the terminal shows" do

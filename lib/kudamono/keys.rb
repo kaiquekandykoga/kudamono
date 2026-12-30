@@ -113,8 +113,9 @@ module Kudamono
     # ESC [ < button ; column ; row, then M for a press and m for a release.
     SGR_MOUSE = /\A<(\d{1,3});(\d{1,5});(\d{1,5})\z/
     # The left button and the wheel, and motion with that button (32) or none (35);
-    # other buttons and a sideways wheel are none.
-    MOUSE_BUTTONS = { 0 => :click, 32 => :drag, 35 => :move, 64 => :up, 65 => :down }.freeze
+    # other buttons are none.
+    MOUSE_BUTTONS = { 0 => :click, 32 => :drag, 35 => :move, 64 => :up, 65 => :down,
+                      66 => :left, 67 => :right }.freeze
     # The bits of the button that say which modifiers are held.
     MOUSE_HELD = 4 | 8 | 16
     # Further out than any screen, so a report there is garbled.

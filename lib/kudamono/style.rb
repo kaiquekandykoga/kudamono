@@ -4,14 +4,24 @@ require_relative "width"
 
 module Kudamono
   # Immutable text appearance. `to_s` is the escape sequence that selects it.
-  Style = Data.define(:fg, :bg, :bold, :dim, :italic, :underline, :reverse, :link) do
-    def initialize(fg: nil, bg: nil, bold: false, dim: false, italic: false, underline: false, reverse: false,
-                   link: nil)
+  Style = Data.define(:fg, :bg, :bold, :dim, :italic, :underline, :underline_colour, :strike, :reverse, :link) do
+    def initialize(fg: nil, bg: nil, bold: false, dim: false, italic: false, underline: false, underline_colour: nil,
+                   strike: false, reverse: false, link: nil)
       fg = Style.own(fg || nil)
       bg = Style.own(bg || nil)
-      [fg, bg].each { |colour| Style.check!(colour) }
+      underline_colour = Style.own(underline_colour || nil)
+      [fg, bg, underline_colour].each { |colour| Style.check!(colour) }
+      underline = Style.underlining(underline)
+      strike ||= false
       link = link ? Style.url(link) : nil
-      super(fg:, bg:, bold:, dim:, italic:, underline:, reverse:, link:)
+      super(fg:, bg:, bold:, dim:, italic:, underline:, underline_colour:, strike:, reverse:, link:)
+    end
+
+    # true, the name of a kind, or false.
+    def self.underlining(underline)
+      return underline || false if [true, false, nil].include?(underline) || Style::UNDERLINES.key?(underline)
+
+      raise ArgumentError, "unknown underline #{underline.inspect}"
     end
 
     # What a hash of styles given by an app changes: checked, copied and cleaned, with
@@ -60,16 +70,29 @@ module Kudamono
       with(**other.to_h.select { |_, value| value })
     end
 
-    # `colours` is what the terminal can show: :full, 256 or :none.
-    def to_s(colours = :full)
+    # `colours` is what the terminal can show: :full, 256 or :none. `underlines` says
+    # that it has styles and colours of underlines.
+    def to_s(colours = :full, underlines = false)
       codes = [0]
-      Style::ATTRIBUTES.each { |name, code| codes << code if public_send(name) }
+      Style::ATTRIBUTES.each do |name, code|
+        value = public_send(name) or next
+        codes << (name == :underline && underlines && value != true ? Style::UNDERLINES[value] : code)
+      end
       codes.concat(colour_codes(fg, 30, colours)) if fg && colours != :none
       codes.concat(colour_codes(bg, 40, colours)) if bg && colours != :none
+      codes << underline_colour_code(colours) if underlines && underline && underline_colour && colours != :none
       "\e[#{codes.join(";")}m"
     end
 
     private
+
+    # In the form with colons, which a terminal that doesn't know it skips as one.
+    def underline_colour_code(colours)
+      # A named colour has no code of its own here, only its number.
+      name = underline_colour.is_a?(Symbol)
+      colour = colour_codes(name ? Style::COLOURS.index(underline_colour) : underline_colour, 50, colours)
+      colour[1] == 2 ? "58:2::#{colour.drop(2).join(":")}" : colour.join(":")
+    end
 
     def colour_codes(colour, base, colours)
       colour = Palette.nearest(colour) if colours == 256 && colour.is_a?(String)
@@ -119,5 +142,6 @@ module Kudamono
 
   names = %i[black red green yellow blue magenta cyan white]
   Style::COLOURS = (names + names.map { |name| :"bright_#{name}" }).freeze
-  Style::ATTRIBUTES = { bold: 1, dim: 2, italic: 3, underline: 4, reverse: 7 }.freeze
+  Style::ATTRIBUTES = { bold: 1, dim: 2, italic: 3, underline: 4, reverse: 7, strike: 9 }.freeze
+  Style::UNDERLINES = { double: "4:2", curly: "4:3", dotted: "4:4", dashed: "4:5" }.freeze
 end

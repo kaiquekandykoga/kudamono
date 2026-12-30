@@ -65,7 +65,7 @@ Output = Kudamono.app do
 
     # On a line of its own, the "x" can't end a sequence that is cut short.
     overrides = Kudamono::Ansi.parse("#{look}#{bytes}\nx").last.last
-    overrides.empty? ? "" : Kudamono::Style.new(**overrides).to_s
+    overrides.empty? ? "" : Kudamono::Style.new(**overrides).to_s(:full, true)
   end
 
   # What the command wrote, in whatever pieces it came. A line without a newline yet is the

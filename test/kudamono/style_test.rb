@@ -69,4 +69,32 @@ class StyleTest < Test::Unit::TestCase
     assert_equal style.to_s, style.to_s(256)
     assert_equal "\e[0;38;2;255;128;0m", S.new(fg: "#ff8000").to_s(:full)
   end
+
+  test "strike is SGR 9" do
+    assert_equal "\e[0;9m", S.new(strike: true).to_s
+    assert_equal false, S.new(strike: nil).strike
+  end
+
+  test "an underline may have a style, and anything else raises" do
+    { curly: "4:3", double: "4:2", dotted: "4:4", dashed: "4:5", true => "4" }.each do |kind, code|
+      assert_equal "\e[0;#{code}m", S.new(underline: kind).to_s(:full, true), kind.inspect
+      assert_equal "\e[0;4m", S.new(underline: kind).to_s, kind.inspect
+    end
+    assert_equal false, S.new(underline: nil).underline
+    [1, "curly", :wavy].each do |kind|
+      assert_raise(ArgumentError, kind.inspect) { S.new(underline: kind) }
+    end
+  end
+
+  test "the underline colour is written only where underlines have styles" do
+    { "#ff8000" => "58:2::255:128:0", 200 => "58:5:200", :bright_red => "58:5:9" }.each do |colour, code|
+      style = S.new(underline: true, underline_colour: colour)
+      assert_equal "\e[0;4;#{code}m", style.to_s(:full, true), colour.inspect
+      assert_equal "\e[0;4m", style.to_s, colour.inspect
+      assert_equal "\e[0;4m", style.to_s(:none, true), colour.inspect
+    end
+    assert_equal "\e[0;4;58:5:196m", S.new(underline: true, underline_colour: "#ff0000").to_s(256, true)
+    assert_equal "\e[0m", S.new(underline_colour: :red).to_s(:full, true)
+    assert_raise(ArgumentError) { S.new(underline_colour: :pink) }
+  end
 end

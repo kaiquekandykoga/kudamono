@@ -24,7 +24,7 @@ class AnsiTest < Test::Unit::TestCase
 
   test "attribute codes set and drop, and several apply in order" do
     { "1" => { bold: true }, "2" => { dim: true }, "3" => { italic: true }, "4" => { underline: true },
-      "21" => { underline: true }, "7" => { reverse: true }, "4:3" => { underline: true }, "4;4:0" => {},
+      "21" => { underline: :double }, "7" => { reverse: true }, "4:3" => { underline: :curly }, "4;4:0" => {},
       "1;2;22" => {}, "3;23" => {}, "4;24" => {}, "7;27" => {}, "31;44;39" => { bg: :blue },
       "31;44;49" => { fg: :red }, "1;31;0" => {}, "31;" => {}, "0;1;31" => { bold: true, fg: :red } }.each do |codes, expected|
       assert_equal expected, overrides(codes), codes
@@ -43,9 +43,18 @@ class AnsiTest < Test::Unit::TestCase
     end
   end
 
-  test "the underline colour is skipped along with its arguments" do
-    ["58;5;1", "58;2;1;2;3", "58:5:1", "58:2::1:2:3"].each do |codes|
-      assert_equal({ italic: true }, overrides("#{codes};3"), codes)
+  test "the underline colour is read with semicolons or colons, and 59 drops it" do
+    { "58;5;1" => 1, "58;2;1;2;3" => "#010203", "58:5:1" => 1, "58:2::1:2:3" => "#010203" }.each do |codes, colour|
+      assert_equal({ underline_colour: colour, italic: true }, overrides("#{codes};3"), codes)
+      assert_equal({}, overrides("#{codes};59"), codes)
+    end
+  end
+
+  test "underlines have kinds, and strike is set and dropped" do
+    { "4:1" => { underline: true }, "4:2" => { underline: :double }, "4:4" => { underline: :dotted },
+      "4:5" => { underline: :dashed }, "4:3;24" => {}, "4:3;4" => { underline: true },
+      "9" => { strike: true }, "9;29" => {} }.each do |codes, expected|
+      assert_equal expected, overrides(codes), codes
     end
   end
 

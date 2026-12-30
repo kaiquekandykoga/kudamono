@@ -11,6 +11,8 @@ module Kudamono
       # A move of more screens than this is not walked through row by row.
       FAR = 4
 
+      def self.move?(move) = move.is_a?(Integer) || KEYS.include?(move)
+
       def initialize
         @pending = []
         # Whether it was left at the end it follows; nil before the first draw.
@@ -28,6 +30,9 @@ module Kudamono
       end
 
       def push(move)
+        # One of a horizontal, asked for by name, is none of its moves.
+        return unless ScrollState.move?(move)
+
         # Nothing before a jump makes a difference.
         @pending.clear if JUMPS.include?(move)
         @pending << move
