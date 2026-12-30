@@ -9,6 +9,7 @@ require_relative "state"
 require_relative "theme"
 require_relative "widgets/input_history"
 require_relative "widgets/input_selection"
+require_relative "widgets/kill_buffer"
 require_relative "width"
 
 module Kudamono
@@ -200,6 +201,7 @@ module Kudamono
       @help = [].freeze
       @help_asked = false
       @copied = @unsent = nil
+      @kill = Widgets::KillBuffer.new
       @memory = {}
       @used = Set.new
       # Where named lists are scrolled to, apart from the inputs' memory.
@@ -499,7 +501,7 @@ module Kudamono
       id = key_for(source[:name]) || (source.key?(:in) ? bound[:state].identity : bound[:field])
       on_enter = block && ->(*args) { run_block(app, block, *args) }
       edited = source.key?(:in) ? bound[:state].identity : bound[:field]
-      { key: id, **bound, memory: memory_of(id, edited), on_enter: on_enter, copy: method(:copy) }
+      { key: id, **bound, memory: memory_of(id, edited), on_enter: on_enter, copy: method(:copy), kill: @kill }
     end
 
     # Drops what is remembered about inputs and lists the latest build didn't have.
@@ -562,6 +564,7 @@ module Kudamono
       if memory.key?(:edited) && memory[:edited] != edited
         Widgets::InputHistory.new(memory).clear
         Widgets::InputSelection.new(memory).clear
+        memory.delete(:recall)
       end
       memory[:edited] = edited
     end

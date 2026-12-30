@@ -121,6 +121,11 @@ module Kudamono
       # does nothing with it.
       def drag(_x, _y) = false
 
+      # Selects the word, or the line, at a cell; false for what has no text to select.
+      def select_word(_x, _y) = false
+
+      def select_line(_x, _y) = false
+
       # Takes a click that came to it, on `child` or, with nil, on no child of it.
       def click_on(_child) = false
 
