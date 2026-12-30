@@ -101,6 +101,12 @@ module Kudamono
       # Takes a turn of the wheel over it, as the :up or :down that it counts as.
       def wheel(key) = handle(key)
 
+      # Whether a sequence of keys in its `keys:` goes on after `key`.
+      def begins?(_key) = false
+
+      # Whether `keys:` has that very key.
+      def bound?(_key) = false
+
       # Whether `handle` has a use for the key of that name, for `help`.
       def takes?(_key) = false
 
@@ -121,13 +127,13 @@ module Kudamono
       # does nothing with it.
       def drag(_x, _y) = false
 
-      # Selects the word, or the line, at a cell; false for what has no text to select.
+      # Takes a click that came to it, on `child` or, with nil, on no child of it. `name`
+      # is that of the click in `keys:`.
+      def click_on(_child, _name = :click) = false
+
+      # Take a double and a triple click on the cell; false if they do nothing with it.
       def select_word(_x, _y) = false
-
       def select_line(_x, _y) = false
-
-      # Takes a click that came to it, on `child` or, with nil, on no child of it.
-      def click_on(_child) = false
 
       # The widgets from this one down to `node`; nil if it isn't in here.
       def path_to(node) = ([self] if equal?(node))

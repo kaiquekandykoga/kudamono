@@ -18,6 +18,7 @@ module Kudamono
       def initialize(app_class, width, height, inline, background)
         @now = 0.0
         @said = []
+        @notified = []
         @runtime = Runtime.new(app_class.new, clock: -> { @now }, inline: inline, mouse: :hover)
         app.kudamono.background = background
         resize(width, height)
@@ -26,7 +27,7 @@ module Kudamono
       # Takes keys as `on` does.
       def press(*keys)
         pressed = []
-        Context.each_of(keys, "press") { |key| pressed << meant(key) }
+        Context.each_of(keys, "press") { |key| pressed.concat(meant(key)) }
         send_keys(pressed)
       end
 
@@ -73,12 +74,17 @@ module Kudamono
       end
 
       # Clicks at a column and row, or where a text on the screen starts.
-      def click(x_or_text, y = nil) = send_keys([Keys::Mouse.new(:click, *cell(x_or_text, y))])
+      def click(x_or_text, y = nil) = press_button(:click, x_or_text, y)
+
+      # The same with two presses, or with the right or the middle button.
+      def double_click(x_or_text, y = nil) = press_button(:click, x_or_text, y, times: 2)
+      def right_click(x_or_text, y = nil) = press_button(:right_click, x_or_text, y)
+      def middle_click(x_or_text, y = nil) = press_button(:middle_click, x_or_text, y)
 
       # Presses at `from` and moves to `to` with the button held. Each is a text on
       # the screen or [x, y]; only `to` may be off it.
       def drag(from, to)
-        send_keys([Keys::Mouse.new(:click, *cell(*from))])
+        press_button(:click, *from)
         send_keys([Keys::Mouse.new(:drag, *target(to))])
       end
 
@@ -103,10 +109,21 @@ module Kudamono
       def running? = @runtime.running?
       # The text the app copied last, or nil.
       def copied = app.kudamono.copied
+      # What `progress` was last told.
+      def progress = app.kudamono.progress
+      # The texts of all notifications so far.
+      def notified = @notified.dup
       # The text of all that has been said so far.
       def said = @said.join("\n")
 
       private
+
+      # Never counted with a press made before, as time only passes with `advance`.
+      def press_button(action, x_or_text, y = nil, times: 1)
+        at = cell(x_or_text, y)
+        @runtime.forget_presses
+        send_keys([Keys::Mouse.new(action, *at)] * times)
+      end
 
       # The column and row that a test names, which has to be on the screen.
       def cell(x_or_text, y = nil)
@@ -131,14 +148,18 @@ module Kudamono
         @canvas.find(Width.utf8(text)) or raise ArgumentError, "#{text.inspect} is not on the screen"
       end
 
-      # A string of several characters that names no key stays as it is.
+      # The keys pressed for `key`: several for a sequence. A string of several
+      # characters that names no key stays as it is.
       def meant(key)
         name = Context.binding_key(key)
-        return name unless key.is_a?(String) && key.length > 1
-        return name if name.is_a?(String) || Keys.name?(name)
+        return [Keys::Window.new(name == :focus)] if %i[focus blur].include?(name)
+        return [name] unless key.is_a?(String) && key.length > 1
+        return typed(Sequence.keys(name)) || [key] if Sequence.match?(name)
 
-        key
+        [name.is_a?(String) || Keys.name?(name) ? name : key]
       end
+
+      def typed(keys) = (keys if keys.all? { |key| key.is_a?(String) || Keys.name?(key) })
 
       def send_keys(keys)
         keys.each do |key|
@@ -157,6 +178,7 @@ module Kudamono
 
       def render
         @runtime.take_said.each { |canvas| @said.concat(canvas.text_rows) }
+        @notified.concat(app.kudamono.take_notifications)
         @canvas = @runtime.canvas
       end
     end

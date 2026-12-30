@@ -5,6 +5,7 @@ require_relative "error"
 require_relative "field"
 require_relative "help"
 require_relative "keys"
+require_relative "sequence"
 require_relative "state"
 require_relative "theme"
 require_relative "widgets/input_history"
@@ -41,6 +42,8 @@ module Kudamono
     # The identity of a widget the app gave no name; never equal to a name.
     Anonymous = Data.define(:site, :occurrence)
 
+    # The columns that a notification is cut to.
+    NOTIFICATION_COLUMNS = 200
     NEEDS_INLINE = "say needs an inline app: run(inline: true)"
 
     # What one app class declares, in one object so that the class's own instance
@@ -67,9 +70,13 @@ module Kudamono
     NAMES = SAME_BYTE.merge(CTRL_MARKS, space: " ").freeze
 
     # The key that `name`, as written in `on`, stands for: the parser gives typed
-    # characters as strings and every other key as a symbol.
+    # characters as strings and every other key as a symbol. A sequence of keys, such
+    # as "g g", is one frozen string.
     def self.binding_key(name)
       return name unless name.is_a?(String) || name.is_a?(Symbol) || name.is_a?(Numeric)
+
+      parts = name.is_a?(String) && Sequence.parts(composed(name))
+      return parts.map { |part| Sequence.written(binding_key(part)) }.join(" ").freeze if parts
 
       text = shifted(lower_control(composed(name.to_s)))
       return text if cluster?(text)
@@ -166,6 +173,8 @@ module Kudamono
     attr_accessor :hover
     # The text last copied, as UTF-8.
     attr_reader :copied
+    # What `progress` was last told: nil, true or a number from 0 to 1.
+    attr_reader :progress
     # `wake` ends the runtime's wait; it is nil when nothing is running.
     attr_writer :screen, :wake
     # :light or :dark.
@@ -202,6 +211,9 @@ module Kudamono
       @help_asked = false
       @copied = @unsent = nil
       @kill = Widgets::KillBuffer.new
+      # What `notify` was asked for and has not gone out.
+      @notifications = []
+      @progress = nil
       @memory = {}
       @used = Set.new
       # Where named lists are scrolled to, apart from the inputs' memory.
@@ -320,6 +332,22 @@ module Kudamono
       text = @unsent
       @unsent = nil
       text
+    end
+
+    def notify(text)
+      line = Width.clean(text.to_s).tr("\n", " ")
+      @notifications << Width.truncate(line, NOTIFICATION_COLUMNS).freeze
+    end
+
+    # What has been asked for since the last call.
+    def take_notifications = @notifications.shift(@notifications.size)
+
+    def progress=(value)
+      @progress = case value
+                  when nil, false then nil
+                  when true then true
+                  else fraction(value)
+                  end
     end
 
     def finish_run
@@ -512,6 +540,13 @@ module Kudamono
     end
 
     private
+
+    def fraction(value)
+      number = value.is_a?(Numeric) && value.real? && !(value.respond_to?(:nan?) && value.nan?)
+      return value.clamp(0, 1) if number
+
+      raise ArgumentError, "progress needs a number, true or nil, not #{value.inspect}"
+    end
 
     # A name may be bytes that its encoding doesn't allow, such as a file name, or
     # UTF-8 under the US-ASCII of the C locale.
