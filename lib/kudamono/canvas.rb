@@ -11,6 +11,9 @@ module Kudamono
     Cell = Data.define(:char, :style)
     PLAIN = Style.new
     BLANK = Cell.new(" ", PLAIN)
+    # Where the focused input has its cursor, the style of that cell without it, and the
+    # cell as it was written, which tells whether something has covered it since.
+    Cursor = Data.define(:x, :y, :style, :cell)
 
     # Cells by style, then character: shared so that diff can tell by identity that
     # most cells have not changed.
@@ -68,6 +71,29 @@ module Kudamono
       return write_narrow(x, y, text, style) if Width.narrow?(text)
 
       write_clusters(x, y, text, style)
+    end
+
+    # Writes the cell that shows the cursor, noting the style it had without one.
+    def write_cursor(x, y, text, style = PLAIN)
+      return write(x, y, text, style) unless drawing? && @clip.cover?(x, y)
+
+      bare = @rows[y][x].style
+      write(x, y, text, style)
+      shown = @rows[y][x]
+      # A cell of its own, as cells are shared.
+      @rows[y][x] = cell = Cell.new(shown.char, shown.style)
+      @cursor = Cursor.new(x, y, bare, cell)
+    end
+
+    # nil without one, or with something drawn over it.
+    def cursor
+      @cursor if @cursor && @rows[@cursor.y][@cursor.x].equal?(@cursor.cell)
+    end
+
+    # The canvas as it is painted where the terminal's own cursor stands for the one drawn.
+    def without_cursor
+      spot = cursor or return self
+      dup.tap { |canvas| canvas.restyle(spot.x, spot.y, spot.style) }
     end
 
     # The cells inside `rect` and the clip, for `clear` to put back.
@@ -261,6 +287,13 @@ module Kudamono
     protected
 
     attr_reader :rows
+
+    # Leaves the rows of the canvas that this one is a copy of as they are.
+    def restyle(x, y, style)
+      @rows = @rows.dup
+      @rows[y] = @rows[y].dup
+      @rows[y][x] = @rows[y][x].with(style: style)
+    end
 
     private
 

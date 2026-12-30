@@ -44,6 +44,77 @@ class PainterTest < Test::Unit::TestCase
   end
 end
 
+class CursorPainterTest < Test::Unit::TestCase
+  SYNC = "\e[?2026h"
+  DONE = "\e[?2026l"
+  SHOW = "\e[?25h"
+  HIDE = "\e[?25l"
+  SCREEN = Kudamono::Rect.new(0, 0, 4, 2)
+
+  def setup
+    @painter = Kudamono::Painter.new(inline: false, colours: :full)
+  end
+
+  def canvas(text, cursor: nil)
+    Kudamono::Canvas.new(4, 2).tap do |screen|
+      screen.write(0, 0, text)
+      next unless cursor
+
+      char = text[cursor[0]] || " "
+      screen.write_cursor(*cursor, cursor[1].zero? ? char : " ", Kudamono::Style.new(reverse: true))
+    end
+  end
+
+  def paint(screen) = @painter.paint(screen, SCREEN, "MODE")
+
+  test "the cursor is shown after the cells, whose own is not painted" do
+    out = paint(canvas("ab", cursor: [1, 0]))
+    assert_equal "MODE#{SYNC}#{canvas("ab").diff(nil)}\e[1;2H#{SHOW}#{DONE}", out
+  end
+
+  test "it is hidden while cells are painted and shown again" do
+    paint(canvas("a", cursor: [1, 0]))
+    out = paint(canvas("ab", cursor: [2, 0]))
+    assert_equal "#{SYNC}#{HIDE}#{canvas("ab").diff(canvas("a"))}\e[1;3H#{SHOW}#{DONE}", out
+  end
+
+  test "a cursor that only moved is only moved" do
+    paint(canvas("ab", cursor: [2, 0]))
+    assert_equal "#{SYNC}\e[1;1H#{DONE}", paint(canvas("ab", cursor: [0, 0]))
+    assert_equal "#{SYNC}\e[2;4H#{DONE}", paint(canvas("ab", cursor: [3, 1]))
+  end
+
+  test "nothing is written when neither the cells nor the cursor changed" do
+    paint(canvas("ab", cursor: [1, 0]))
+    assert_equal "", paint(canvas("ab", cursor: [1, 0]))
+  end
+
+  test "it appears and goes away without any cell changing" do
+    paint(canvas("ab"))
+    assert_equal "#{SYNC}\e[1;2H#{SHOW}#{DONE}", paint(canvas("ab", cursor: [1, 0]))
+    assert_equal "#{SYNC}#{HIDE}#{DONE}", paint(canvas("ab"))
+    assert_equal "", paint(canvas("ab"))
+  end
+
+  test "it is hidden when it goes away as cells change" do
+    paint(canvas("ab", cursor: [1, 0]))
+    assert_equal "#{SYNC}#{HIDE}#{canvas("c").diff(canvas("ab"))}#{DONE}", paint(canvas("c"))
+  end
+
+  test "after forget the mode has hidden it, so it is only shown" do
+    first = paint(canvas("ab", cursor: [1, 0]))
+    @painter.forget
+    assert_equal first, paint(canvas("ab", cursor: [1, 0]))
+  end
+
+  test "an inline paint leaves the cursor drawn in its cell" do
+    painter = Kudamono::Painter.new(inline: true, colours: :full)
+    out = painter.paint(canvas("ab", cursor: [1, 0]), SCREEN, "")
+    assert_include out, "\e[0;7mb"
+    assert_not_include out, SHOW
+  end
+end
+
 class InlinePainterTest < Test::Unit::TestCase
   def setup
     @painter = Kudamono::Painter.new(inline: true, colours: :full)

@@ -25,7 +25,6 @@ module Kudamono
         @first = 0
         # How many children a counted list has; nil for any other.
         @count = nil
-        raise ArgumentError, "scrollbar needs scroll: or scroll_to:" if scrollbar && !scrolls?
       end
 
       # Which of `count` children can be in sight on a screen of `rows` rows, each
@@ -51,7 +50,9 @@ module Kudamono
 
       private
 
-      def scrolls? = !@scroll_to.nil?
+      # Whether the children keep their real heights, however high the area is. One with
+      # a bar and no child to keep in sight, as with no selection, shows its top.
+      def overflows? = !!(@scroll_to || @scrollbar)
 
       def child_index(value)
         index = number(:scroll_to, value)
@@ -116,7 +117,7 @@ module Kudamono
         heights = heights_within(rect)
         # A gap as high as the area already hides the neighbours, and an endless one
         # would leave no number to draw at.
-        gap = @scroll_to ? [@gap, rect.height].min : @gap
+        gap = overflows? ? [@gap, rect.height].min : @gap
         offset = scroll(heights, rect.height, gap)
         measure(offset, heights, gap, rect.height)
         top = rect.y - offset
@@ -130,7 +131,7 @@ module Kudamono
       # so that it can scroll or close its border itself.
       def heights_within(rect)
         heights = share(rect.height, :height) { |child| height_of(child, rect.width) }
-        return limit_heights(heights, rect.height) unless @scroll_to
+        return limit_heights(heights, rect.height) unless overflows?
 
         # An endless height, the child's own or from inside it, means the visible area.
         heights.map { |height| height.finite? ? height : rect.height }

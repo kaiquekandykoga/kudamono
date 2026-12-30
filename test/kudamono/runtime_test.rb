@@ -1735,3 +1735,44 @@ class RuntimeSayTest < AppTestCase
     assert_equal %w[outer bye], run_inline(outer, [0, "e"], [0, "q"])[1].history
   end
 end
+
+class RuntimeCursorTest < AppTestCase
+  SHOW = "\e[?25h"
+  HIDE = "\e[?25l"
+
+  def writes(*steps, inline: false, &block)
+    terminal = RuntimeTest::FakeTerminal.new(*steps)
+    app = Kudamono.app(&block)
+    app.new.run(terminal: terminal, clock: -> { terminal.now }, inline: inline)
+    terminal.output.grep(String)
+  end
+
+  FIELD = proc do
+    state name: ""
+    on(:ctrl_t) { suspend { nil } }
+    view do
+      input :name
+      button("ok") {}
+    end
+  end
+
+  test "a full-screen run shows the terminal's cursor in the focused input, and hides it elsewhere" do
+    first, typed, left = writes([0, "a"], [0, "\t"], &FIELD)
+    assert first.end_with?("\e[1;1H#{SHOW}\e[?2026l"), first.inspect
+    assert typed.start_with?("\e[?2026h#{HIDE}"), typed.inspect
+    assert typed.end_with?("\e[1;2H#{SHOW}\e[?2026l"), typed.inspect
+    assert_include left, HIDE
+    assert_not_include left, SHOW
+  end
+
+  test "it is shown again after suspend, by a paint that begins with the mode" do
+    _, again = writes([0, "\x14"], &FIELD)
+    assert again.index(HIDE) < again.index(SHOW), again.inspect
+  end
+
+  test "an inline run keeps drawing its own" do
+    out = writes([0, "a"], inline: true, &FIELD).join
+    assert_not_include out, SHOW
+    assert_include out, "\e[0;7m"
+  end
+end
