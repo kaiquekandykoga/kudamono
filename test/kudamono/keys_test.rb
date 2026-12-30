@@ -143,6 +143,11 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [mouse(:click, 0, 0)] * 3, feed("\e[<4;1;1M\e[<8;1;1M\e[<16;1;1M")
   end
 
+  test "a press of the right or middle button is a click of its own, whatever is held" do
+    assert_equal [mouse(:right_click, 1, 2), mouse(:middle_click, 1, 2)], feed("\e[<2;2;3M\e[<1;2;3M")
+    assert_equal [mouse(:right_click, 0, 0), mouse(:middle_click, 0, 0)], feed("\e[<18;1;1M\e[<5;1;1M")
+  end
+
   test "motion with the left button is a drag and without a button a move, whatever is held" do
     assert_equal [mouse(:drag, 4, 1), mouse(:move, 0, 0)], feed("\e[<32;5;2M\e[<35;1;1M")
     assert_equal [mouse(:drag, 0, 0)] * 3, feed("\e[<36;1;1M\e[<40;1;1M\e[<48;1;1M")
@@ -150,7 +155,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "releases, other buttons and their motion, and a sideways wheel give no key" do
-    reports = %w[<0;1;1m <64;1;1m <1;1;1M <2;1;1M <3;1;1M <32;1;1m <35;1;1m <33;1;1M <34;1;1M
+    reports = %w[<0;1;1m <64;1;1m <1;1;1m <2;1;1m <3;1;1M <32;1;1m <35;1;1m <33;1;1M <34;1;1M
                  <66;1;1M <67;1;1M <96;1;1M <128;1;1M]
     assert_equal ["a"], feed("#{reports.map { |report| "\e[#{report}" }.join}a")
   end
@@ -172,7 +177,7 @@ class KeysTest < Test::Unit::TestCase
   end
 
   test "unknown sequences are consumed silently" do
-    assert_equal ["a"], feed("\e[99~\e[?1;2c\e[<2;1;1M\eOza")
+    assert_equal ["a"], feed("\e[99~\e[?1;2c\e[<3;1;1M\eOza")
   end
 
   test "a broken sequence does not swallow what follows" do
@@ -826,11 +831,16 @@ class KeysTest < Test::Unit::TestCase
     end
   end
 
-  test "focus reports are no keys" do
+  test "a bare CSI I or O says that the window has got or lost the focus" do
     [false, true].each do |kitty|
       parser = Kudamono::Keys.new(kitty: kitty)
-      assert_equal [], parser.feed("\e[I\e[O") + parser.flush
+      assert_equal [Kudamono::Keys::Window.new(true), Kudamono::Keys::Window.new(false)],
+                   parser.feed("\e[I\e[O") + parser.flush
     end
+  end
+
+  test "CSI O with parameters is no window report" do
+    assert_equal [], feed("\e[1;5O")
   end
 
   # What a terminal sends with flag 1 of the kitty protocol, and the bytes without it.
@@ -875,5 +885,16 @@ class KeysTest < Test::Unit::TestCase
   test "a bare CSI P is F1 under the kitty protocol and Delete otherwise" do
     assert_equal [:f1], kitty_keys("\e[P")
     assert_equal [:delete], feed("\e[P")
+  end
+
+  test "Shift+Enter and Ctrl+Enter as tmux sends them with modifyOtherKeys, in either form" do
+    assert_equal %i[shift_enter ctrl_enter], feed("\e[27;2;13~\e[27;5;13~")
+    assert_equal %i[shift_enter ctrl_enter], feed("\e[13;2u\e[13;5u")
+  end
+
+  test "a report of the terminal's colour scheme says whether the background is light" do
+    assert_equal [Kudamono::Keys::Background.new(false), Kudamono::Keys::Background.new(true)],
+                 feed("\e[?997;1n\e[?997;2n")
+    assert_equal [], feed("\e[?997;3n\e[?996;1n\e[0n")
   end
 end

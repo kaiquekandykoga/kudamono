@@ -40,6 +40,10 @@ class RuntimeTest < AppTestCase
     def leave_screen = @output << :left
     def mouse_off = @output << :mouse_off
     def stop_job = @output << :stopped
+    def notify(text) = @output << [:notify, text]
+    def progress=(value)
+      @output << [:progress, value]
+    end
 
     def suspend
       @output << :given
@@ -1145,6 +1149,107 @@ class RuntimeTest < AppTestCase
     app.run(terminal: terminal, clock: -> { 0.0 })
     assert_equal 1, terminal.output.size
     assert_not_include terminal.output.first, "\e]52"
+  end
+
+  test "notifications go out in order before the paint, also when the app has just quit" do
+    terminal = FakeTerminal.new([0, "n"], [0, "q"])
+    run_app(terminal) do
+      state seen: ""
+      on("n") do
+        notify "one"
+        notify "two"
+        state.seen = "n"
+      end
+      on("q") do
+        notify "three"
+        quit
+      end
+      view { label state.seen }
+    end
+    assert_equal [[:notify, "one"], [:notify, "two"]], terminal.output[1, 2]
+    assert_include terminal.output[3], "n"
+    assert_equal [:notify, "three"], terminal.output.last
+  end
+
+  test "a notification made before the run is not sent" do
+    app = Kudamono.app { view { label "x" } }.new
+    app.notify("before")
+    terminal = FakeTerminal.new
+    app.run(terminal: terminal, clock: -> { 0.0 })
+    assert_equal 1, terminal.output.size
+  end
+
+  def focus_modes(&declared)
+    terminal = FakeTerminal.new
+    app = Kudamono.app { view { label "x" } }
+    app.class_eval(&declared) if declared
+    Class.new(app).new.run(terminal: terminal, clock: -> { 0.0 })
+    terminal.modes
+  end
+
+  test "focus reports are asked for only by an app that binds them, or one it inherits from" do
+    assert_equal({ focus: true }, focus_modes { on(:focus) { nil } })
+    assert_equal({ focus: true }, focus_modes { on(:blur) { nil } })
+    assert_equal({}, focus_modes { on("f") { nil } })
+    assert_equal({}, focus_modes)
+  end
+
+  test "a window report read on its own in a paste is no part of it" do
+    terminal = FakeTerminal.new([0, "\e[200~ab"], [0.5, "\e[O"], [0.1, "\e[201~"])
+    app = run_app(terminal) do
+      state got: []
+      on(:blur) { state.got += [:blur] }
+      on(:paste) { |text| state.got += [text] }
+      view { label "x" }
+    end
+    assert_equal [:blur, "ab"], app.state.got
+  end
+
+  test "a run with colours for a background asks to be told when the scheme changes" do
+    terminal = FakeTerminal.new
+    run_app(terminal) do
+      theme :light, ink: :red
+      view { label "x" }
+    end
+    assert_equal({ scheme: true }, terminal.modes)
+  end
+
+  test "the view is drawn again in the new colours, also for a report alone in a paste" do
+    terminal = FakeTerminal.new([0, "\e[?997;2n"], [0, "\e[200~ab"], [0.5, "\e[?997;1n"], [0.1, "\e[201~"])
+    terminal.background = :dark
+    app = run_app(terminal) do
+      theme :light, ink: :red
+      theme :dark, ink: :green
+      state got: []
+      on(:paste) { |text| state.got += [text] }
+      view { label "a", fg: :ink }
+    end
+    assert_equal ["ab"], app.state.got
+    assert_equal %w[32 31 32], terminal.output.grep(String).join.scan(/\e\[0;(3[12])ma/).flatten
+  end
+
+  def reports(terminal) = terminal.output.grep(Array).map(&:last)
+
+  test "progress is told to the terminal with the paint, from the first one on, and not once quit" do
+    terminal = FakeTerminal.new([0, "a"], [0, "b"], [0, "q"])
+    run_app(terminal) do
+      state done: 0.1
+      on("a") { state.done = 0.5 }
+      on("b") { state.done = nil }
+      on("q") do
+        state.done = 1
+        quit
+      end
+      view do
+        progress state.done
+        label "x"
+      end
+    end
+    assert_equal [0.1, 0.5, nil], reports(terminal)
+  end
+
+  test "an app that never asks tells the terminal nothing" do
+    assert_equal [], reports(run_with)
   end
 
   def run_with(**options)
