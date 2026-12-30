@@ -9,10 +9,12 @@ Signup = Kudamono.app do
   on(change: %i[name password]) { state.message = "" }
   on(:esc) { quit }
 
+  def missing = "Name and password are required"
+
   def submit
     blank = [state.name, state.password].any? { |value| value.match?(/\A[[:space:]]*\z/) }
     name = state.name[/[^[:space:]](?:.*[^[:space:]])?/m]
-    state.message = blank ? "Name and password are required" : "Welcome, #{name}!"
+    state.message = blank ? missing : "Welcome, #{name}!"
   end
 
   def clear
@@ -32,7 +34,8 @@ Signup = Kudamono.app do
         button("Create account") { submit }
         button("Clear") { clear }
       end
-      label state.message
+      wrong = state.message == missing
+      label wrong ? [[state.message, { underline: :curly, underline_colour: :red }]] : state.message
     end
     label "tab: next  enter: press  esc: quit", wrap: false, dim: true
   end

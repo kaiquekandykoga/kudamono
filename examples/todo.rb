@@ -4,14 +4,17 @@ require_relative "../lib/kudamono"
 
 Todo = Kudamono.app do
   title "Todo"
-  state items: ["Buy fruit"], draft: "", selected: 0
+  # `done` says of each item, by its place, whether it is finished.
+  state items: ["Buy fruit"], done: [], draft: "", selected: 0
 
   on(:up) { choose state.selected - 1 }
   on(:down) { choose state.selected + 1 }
   on(:ctrl_d) do
     state.items.delete_at(state.selected)
+    state.done.delete_at(state.selected)
     choose state.selected
   end
+  on(:ctrl_t) { state.done[state.selected] = !state.done[state.selected] unless state.items.empty? }
   on(:esc) { quit }
 
   def choose(index)
@@ -35,14 +38,14 @@ Todo = Kudamono.app do
       end
       vertical name: :items, grow: 1, scroll_to: state.selected do
         state.items.each_with_index do |item, index|
-          label item, wrap: false, reverse: index == state.selected
+          label item, wrap: false, reverse: index == state.selected, strike: state.done[index] == true
         end
       end
     end
     horizontal gap: 2 do
       label "#{state.items.size} item#{"s" unless state.items.size == 1}", wrap: false, bold: true
       label "", grow: 1
-      label "up/down: select  ^d: delete  esc: quit", wrap: false, dim: true
+      label "up/down: select  ^t: done  ^d: delete  esc: quit", wrap: false, dim: true
     end
   end
 end
