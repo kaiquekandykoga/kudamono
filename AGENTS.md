@@ -77,10 +77,12 @@ other threads -> post { } -> App   | both mutate State
 
 A key with modifiers that nothing takes goes through that chain again as `Keys.plain`.
 A click goes to what the canvas has at that cell (`Canvas#at`), and then outwards.
+The first key of a sequence such as `"g g"` goes through the chain too; the next one goes to the sequences before all else.
 
 `Painter` compares each canvas with the last one and writes the difference: with absolute
 positions, or relative ones for an inline app, which doesn't know its row and so leaves the
-cursor on the first row of its region after every paint. What a run turns on in the
+cursor on the first row of its region after every paint. Only a full-screen app therefore shows the terminal's own cursor in
+the focused input; the canvas holds a drawn one for both. What a run turns on in the
 terminal is in `Terminal.mode`, and `Terminal.unmode` has to undo all of it.
 
 `say` builds widgets apart from the view, which the painter prints above an inline app. It has to

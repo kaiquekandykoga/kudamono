@@ -122,6 +122,8 @@ Every layout and widget takes colours and text styles:
 ```ruby
 label "Saved", fg: :green, bold: true
 label "3 errors", fg: "#ff5f5f", bg: :black
+label "Buy milk", strike: true
+label "recieve", underline: :curly, underline_colour: :red
 vertical(title: "Files", border: :round, fg: :cyan) { ... }
 ```
 
@@ -173,6 +175,13 @@ Enter runs a block:
 input :message, multiline: true, height: 5
 ```
 
+Up and Down bring back what was submitted before with `history: true`, and `suggest:` completes what is typed from a list,
+shown dim until Right takes it:
+
+```ruby
+input(:command, history: true, suggest: COMMANDS) { |line| execute line }
+```
+
 With `in:`, an `input` edits another object than the state, so there can be one for each record of a list. The focus and
 the cursor go with the object, also when the list is sorted:
 
@@ -214,6 +223,15 @@ anywhere, for example while an input has the focus, use the method `scroll`:
 
 ```ruby
 on(:page_up, :page_down) { |key| scroll :messages, key }
+```
+
+With `scrollbar: true`, a `vertical` shows where it is scrolled to. Lines that are too wide for the screen go in a
+`horizontal` with `scroll: true`, which takes the left and right arrows:
+
+```ruby
+horizontal name: :wide, scroll: true, grow: 1 do
+  vertical(name: :log, scroll: :end) { label state.log, wrap: false }
+end
 ```
 
 ## Panes with keys of their own
@@ -291,6 +309,14 @@ view do
 end
 ```
 
+Keys can also be pressed one after another, as in `on("g g")`. While a sequence waits, `help` returns only what can follow, so
+the same footer shows what to press next:
+
+```ruby
+on("g g", help: "top") { scroll :log, :home }
+on("g e", help: "end") { scroll :log, :end }
+```
+
 ## Timers
 
 `every` runs its block again and again, and with `if:` only while a condition holds:
@@ -331,6 +357,20 @@ threads or processes, so stop what you started when it returns.
 app = Counter.new
 Signal.trap("TERM") { app.post { quit } }
 app.run
+```
+
+When it takes long, `progress` shows how far it is on the tab or in the taskbar, and `notify` tells a user who has gone to
+another window that it is done. `on(:blur)` and `on(:focus)` say when they leave and come back:
+
+```ruby
+state away: false
+on(:blur) { state.away = true }
+on(:focus) { state.away = false }
+
+def built
+  progress nil
+  notify "Build finished" if state.away
+end
 ```
 
 ## Running other programs
@@ -388,6 +428,8 @@ To know which child of a layout was clicked, or to drag, bind `:click` and `:dra
 vertical(name: :files, keys: { click: ->(index) { choose(index) if index } }) { ... }
 horizontal(keys: { drag: ->(x, _) { state.split = x } }) { ... } # panes that can be resized
 ```
+
+`:double_click`, `:right_click` and `:middle_click` work like `:click`.
 
 With `mouse: :hover`, `hovered?` tells what the pointer is over:
 
