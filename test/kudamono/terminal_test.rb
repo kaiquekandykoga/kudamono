@@ -5,6 +5,7 @@ require "fcntl"
 require "io/console"
 require "io/wait"
 require "pty"
+require "rbconfig"
 require "stringio"
 
 class TerminalTest < Test::Unit::TestCase
@@ -273,6 +274,25 @@ class TerminalTest < Test::Unit::TestCase
     end
   end
 
+  # FreeBSD raises ENXIO, not EIO, once the other side of the terminal is closed.
+  test "writing does nothing whichever way a gone terminal fails" do
+    GONE.each do |error|
+      io = Object.new
+      io.define_singleton_method(:write) { |_| raise error }
+      assert_nothing_raised(error.name) { Kudamono::Terminal.new(input: io, output: io).write("x") }
+    end
+  end
+
+  test "read returns :eof whichever way a gone terminal fails" do
+    GONE.each do |error|
+      reader, writer = IO.pipe
+      writer << "x"
+      reader.define_singleton_method(:readpartial) { |*| raise error }
+      assert_equal :eof, Kudamono::Terminal.new(input: reader, output: StringIO.new).read(1), error.name
+      [reader, writer].each(&:close)
+    end
+  end
+
   test "reclaim puts the terminal back into raw mode" do
     @terminal.open do
       @slave.cooked!
@@ -452,19 +472,42 @@ class TerminalTest < Test::Unit::TestCase
     end
   end
 
+  # In a process group of its own, as TSTP to the group of the test run would stop
+  # whatever runs the suite. It is not the session leader's, so TSTP is still sent.
   test "stop_job goes on by itself when the job can't be stopped" do
-    reader, writer = IO.pipe
-    child = fork do
+    result = in_child do
+      Process.setpgid(0, 0)
+      heard = false
+      Signal.trap(:TSTP) { heard = true }
+      @terminal.stop_job
+      sent = heard
       Signal.trap(:TSTP, "IGNORE")
       @terminal.stop_job
-      writer << "on"
-      exit!
+      [sent, :on]
     end
-    writer.close
-    assert_equal "on", reader.read
-    Process.wait(child)
-  ensure
-    reader&.close
+    assert_equal "[true, :on]", result
+  end
+
+  # A caught TSTP is delivered on every system, also where the default stop is ignored.
+  test "stop_job sends nothing from the process group of the session leader" do
+    app = <<~'RUBY'
+      heard = false
+      Signal.trap(:TSTP) { heard = true }
+      own = proc {}
+      Signal.trap(:CONT, &own)
+      Kudamono::Terminal.new.stop_job
+      sleep 0.1
+      puts "heard=#{heard} kept=#{Signal.trap(:CONT, "DEFAULT") == own}."
+    RUBY
+    lib = File.expand_path("../../lib", __dir__)
+    PTY.spawn(RbConfig.ruby, "-I#{lib}", "-rkudamono", "-e", app) do |reader, _, pid|
+      out = +""
+      out << reader.readpartial(4096) while !out.include?(".\r\n") && reader.wait_readable(5)
+      assert_equal "heard=false kept=true.\r\n", out
+    ensure
+      Process.kill(:KILL, pid)
+      Process.wait(pid)
+    end
   end
 
   test "a run with a mouse reports clicks until it ends" do

@@ -10,6 +10,12 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - The documentation has moved out of the README into a guide, `doc/USAGE.md`, and a reference, `doc/REFERENCE.md`, which
   come with the gem.
 
+### Fixed
+
+- On FreeBSD, Ctrl+Z no longer stops an app for good when there is no shell with job control to bring it back, as in
+  `xterm -e app`. There it now does nothing but paint the screen again.
+- On FreeBSD, a terminal that is closed while the app runs no longer makes writing to it raise `Errno::ENXIO`.
+
 ## [0.5.4]
 
 ### Fixed

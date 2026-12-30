@@ -69,7 +69,8 @@ module Kudamono
     KEY_SIGNALS = %w[INT QUIT].freeze
     RUBY_HANDLERS = %w[DEFAULT SYSTEM_DEFAULT].freeze
     FALLBACK_SIZE = [80, 24].freeze
-    # What a terminal that is gone raises: EIO on Linux, and macOS the others too.
+    # What a terminal that is gone raises: EIO on Linux, ENXIO on FreeBSD, and macOS
+    # the others too.
     GONE = [Errno::EIO, Errno::ENOTTY, Errno::ENXIO, Errno::EBADF].freeze
 
     # Without `input:` or `output:`, `open` takes $stdin or $stdout, or the
@@ -160,17 +161,11 @@ module Kudamono
     # Stops the whole job, as Ctrl+Z does to a program in normal mode, and returns
     # when it goes on.
     def stop_job
-      continued = false
-      previous = Signal.trap(:CONT) do |number|
-        continued = true
-        previous.call(number) if previous.respond_to?(:call)
-      end
-      Process.kill(:TSTP, 0)
-      # The stop can come a moment after `kill` returns. Counting naps rather than
-      # time leaves out how long the job is stopped, and TSTP may be ignored.
-      STOP_NAPS.times { continued ? break : sleep(NAP) }
-    ensure
-      Signal.trap(:CONT, previous || "SYSTEM_DEFAULT")
+      # In the group of the session leader no shell can continue the job, and some
+      # systems, such as FreeBSD, would stop it for good.
+      return if Process.getsid == Process.getpgrp
+
+      stop_until_continued
     end
 
     # Back to the mode `open` set, after another run has left it.
@@ -216,7 +211,7 @@ module Kudamono
 
       woken = drain if ready.include?(@wakes)
       (read_input if ready.include?(@input)) || (:wake if woken)
-    rescue EOFError, Errno::EIO
+    rescue EOFError, *GONE
       :eof
     end
 
@@ -233,7 +228,7 @@ module Kudamono
       target = unconverted
       target.write(data)
       target.flush
-    rescue Errno::EIO
+    rescue *GONE
       nil
     end
 
@@ -242,6 +237,20 @@ module Kudamono
     end
 
     private
+
+    def stop_until_continued
+      continued = false
+      previous = Signal.trap(:CONT) do |number|
+        continued = true
+        previous.call(number) if previous.respond_to?(:call)
+      end
+      Process.kill(:TSTP, 0)
+      # The stop can come a moment after `kill` returns. Counting naps rather than
+      # time leaves out how long the job is stopped, and TSTP may be ignored.
+      STOP_NAPS.times { continued ? break : sleep(NAP) }
+    ensure
+      Signal.trap(:CONT, previous || "SYSTEM_DEFAULT")
+    end
 
     # Before the first `open`, what was given or else $stdout.
     def output = @output || $stdout
