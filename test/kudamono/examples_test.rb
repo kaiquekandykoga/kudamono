@@ -1615,6 +1615,57 @@ class ExamplesTest < AppTestCase
     assert screen.app.focused?(:password)
     assert_equal "", screen.state.message
   end
+
+  test "files goes to the top and the end of a pane with g g and g e" do
+    browsing do |screen|
+      screen.press("g e")
+      assert_equal "b.txt", selected_entry(screen)
+      screen.press("g g")
+      assert_equal "../", selected_entry(screen)
+      select(screen, "b.txt")
+      screen.press(:enter, "g e")
+      assert_equal 39, screen.state.line
+      screen.press("g g")
+      assert_equal 0, screen.state.line
+    end
+  end
+
+  test "files shows what can follow a g" do
+    browsing do |screen|
+      screen.press("g")
+      assert_equal "g g: top  g e: end", rows(screen).last[/g g.*/]
+      screen.press(:esc)
+      assert screen.running?
+    end
+  end
+
+  test "files opens with a double click what enter opens, and does it once" do
+    browsing do |screen, dir|
+      screen.double_click("src/")
+      assert_equal File.join(dir, "src"), screen.state.folder
+      screen.double_click("main.rb")
+      assert screen.app.focused?(:text)
+      screen.double_click("../")
+      assert_equal dir, screen.state.folder
+    end
+  end
+
+  test "files does nothing on a double click below the entries" do
+    browsing do |screen, dir|
+      screen.double_click(3, 8)
+      assert_equal dir, screen.state.folder
+      assert screen.app.focused?(:files)
+    end
+  end
+
+  test "files shows a scrollbar on a text that does not all fit" do
+    browsing do |screen|
+      select(screen, "a.txt")
+      assert_not_include screen.to_s, "┃"
+      select(screen, "b.txt")
+      assert_include screen.to_s, "┃"
+    end
+  end
 end
 
 class NewExamplesTest < AppTestCase
@@ -2202,5 +2253,126 @@ class NewExamplesTest < AppTestCase
     assert_include screen.to_s, "sorted by name"
     screen.state.items.first.name = "Z\xFF".dup.force_encoding(Encoding::UTF_8)
     assert_nothing_raised { screen.app.sorted? }
+  end
+
+  test "chat brings back what was sent with up" do
+    chatting do |screen|
+      %w[one two].each do |text|
+        screen.type(text)
+        screen.press(:enter)
+      end
+      screen.press(:up)
+      assert_equal "two", screen.state.draft
+      screen.press(:up)
+      assert_equal "one", screen.state.draft
+    end
+  end
+
+  test "chat shows a scrollbar once the messages do not all fit" do
+    chatting do |screen|
+      assert_not_include screen.to_s, "┃"
+      8.times do |n|
+        screen.type("message #{n}")
+        screen.press(:enter)
+      end
+      assert_include screen.to_s, "┃"
+    end
+  end
+
+  test "todo strikes through what ctrl+t marks as done, and keeps the mark with its item" do
+    screen = start(Todo, width: 50, height: 10)
+    screen.type("Milk")
+    screen.press(:enter, :ctrl_t)
+    assert screen.style_at("Milk").strike
+    assert_false screen.style_at("Buy fruit").strike
+    screen.press(:up, :ctrl_d)
+    assert screen.style_at("Milk").strike
+    screen.press(:ctrl_t)
+    assert_false screen.style_at("Milk").strike
+  end
+
+  test "todo marks nothing as done in an empty list" do
+    screen = start(Todo, width: 50, height: 10)
+    screen.press(:ctrl_d, :ctrl_t)
+    screen.type("Milk")
+    screen.press(:enter)
+    assert_false screen.style_at("Milk").strike
+  end
+
+  test "search shows a scrollbar when the fruit do not all fit" do
+    screen = start(Search, width: 40, height: 10)
+    assert_include screen.to_s, "┃"
+    screen.type("ap")
+    assert_not_include screen.to_s, "┃"
+  end
+
+  test "steps tells the terminal how far it is, and clears that at the end" do
+    stepping do |screen|
+      release = Thread::Queue.new
+      thread = screen.app.work([["Fetch", 1], ["Build", 2]]) { release.pop }
+      release << true
+      sleep 0.01 until screen.app.kudamono.posts.size >= 3
+      screen.deliver
+      assert_equal 0.5, screen.progress
+      release << true
+      thread.join
+      screen.deliver
+      assert_nil screen.progress
+    end
+  end
+
+  test "steps clears the progress when a step fails" do
+    stepping do |screen|
+      release = Thread::Queue.new
+      thread = screen.app.work([["Fetch", 1]]) { raise "no" if release.pop }
+      screen.deliver
+      assert_equal 0, screen.progress
+      release << true
+      thread.join
+      screen.deliver
+      assert_nil screen.progress
+    end
+  end
+
+  test "steps notifies when all are done, but not when one fails or there are none" do
+    stepping do |screen|
+      screen.app.work([["Fetch", 1], ["Build", 2]]) { nil }.join
+      screen.deliver
+      assert_equal ["All steps done"], screen.notified
+    end
+    stepping do |screen|
+      screen.app.work([["Fetch", 1]]) { raise "no" }.join
+      screen.deliver
+      assert_empty screen.notified
+    end
+    stepping do |screen|
+      screen.app.work([]).join
+      screen.deliver
+      assert_empty screen.notified
+    end
+  end
+
+  test "signup underlines the error, and not the welcome" do
+    screen = start(Signup, width: 50, height: 12)
+    screen.press(:tab, :enter)
+    look = screen.style_at("Name and password are required")
+    assert_equal [:curly, :red], [look.underline, look.underline_colour]
+    screen.press(:shift_tab)
+    screen.type("Ada")
+    screen.press(:tab)
+    screen.type("secret")
+    screen.press(:enter)
+    assert_false screen.style_at("Welcome").underline
+  end
+
+  test "output scrolls long lines sideways" do
+    screen = start(Output, width: 30, height: 6)
+    screen.app.receive("#{"a" * 30}END\n")
+    screen.deliver
+    assert_not_include screen.to_s, "END"
+    screen.press(:end)
+    assert_include screen.to_s, "END"
+    screen.press(:home)
+    assert_not_include screen.to_s, "END"
   end
 end

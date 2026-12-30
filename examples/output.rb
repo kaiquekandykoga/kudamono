@@ -29,10 +29,13 @@ Output = Kudamono.app do
   end
 
   view do
-    # Only the lines in sight are built, however many there are.
-    newest = state.lines.size - 1
-    vertical title: "Output", grow: 1, count: state.lines.size, scroll_to: newest do |index|
-      label expand_tabs(state.lines[index]), wrap: false
+    # Left and right scroll to the end of the long lines.
+    horizontal name: :across, scroll: true, title: "Output", grow: 1 do
+      # Only the lines in sight are built, however many there are.
+      newest = state.lines.size - 1
+      vertical count: state.lines.size, scroll_to: newest do |index|
+        label expand_tabs(state.lines[index]), wrap: false
+      end
     end
     label [state.note, state.pasted, "q to quit"].compact.join(" · "), dim: true, wrap: false
   end

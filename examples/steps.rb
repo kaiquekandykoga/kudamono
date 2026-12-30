@@ -45,8 +45,8 @@ Steps = Kudamono.app do
     state.done += 1
     return if state.done < state.total
 
-    state.working = false
-    quit
+    notify "All steps done"
+    stop_working
   end
 
   def abandon(name, error)
@@ -55,7 +55,12 @@ Steps = Kudamono.app do
     reason ||= error.class.to_s
     say [["✗ ", { fg: :red }], "#{name} ", [reason, { dim: true }]]
     state.failed = true
+    stop_working
+  end
+
+  def stop_working
     state.working = false
+    progress nil
     quit
   end
 
@@ -67,19 +72,21 @@ Steps = Kudamono.app do
     @worker&.join
   end
 
-  def progress(area)
+  def bar(area)
     filled = state.total.zero? ? 0 : area.width * state.done / state.total
     area.write(0, 0, "█" * filled, fg: :green)
     area.write(filled, 0, "░" * (area.width - filled), dim: true)
   end
 
   view do
+    # On the tab or in the taskbar, in terminals that can.
+    progress(state.done.fdiv(state.total)) if state.working
     horizontal gap: 1 do
       label "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"[state.frame % 10], fg: :cyan, width: 1
       label state.current, wrap: :ellipsis, grow: 1
     end
     horizontal gap: 1 do
-      draw(height: 1, grow: 1, &:progress)
+      draw(height: 1, grow: 1, &:bar)
       label "#{state.done}/#{state.total}"
     end
   end
