@@ -246,6 +246,56 @@ class SidewaysTest < AppTestCase
     assert_equal before, screen.to_s
   end
 
+  # A list far wider than the area, scrolled eight columns to the right.
+  def scrolled_log
+    app = Kudamono.app do
+      view do
+        horizontal(scroll: true, name: :w) do
+          vertical(scroll: true, scrollbar: true, name: :log) do
+            9.times { |i| label "#{i} #{LINE}", wrap: false }
+          end
+        end
+      end
+    end
+    start(app, width: 10, height: 3).tap { |screen| screen.scroll(0, 0, :right) }
+  end
+
+  test "a click in a wider widget does not move it" do
+    screen = scrolled_log
+    screen.click(3, 1)
+    assert_equal :log, screen.app.kudamono.focus
+    assert_equal "ghijklmnop", seen(screen)
+  end
+
+  test "dragging the scrollbar of a wider list does not move it" do
+    screen = scrolled_log
+    screen.scroll(0, 0, :right)
+    screen.scroll(0, 0, :right)
+    screen.scroll(0, 0, :right)
+    before = screen.to_s.split("\n")
+    assert_equal "┃", before.first[-1]
+    screen.drag([9, 0], [9, 2])
+    after = screen.to_s.split("\n")
+    assert_equal :log, screen.app.kudamono.focus
+    assert_equal "┃", after.last[-1]
+    assert_equal before.first[0, 5].sub("0", "6"), after.first[0, 5]
+  end
+
+  test "Tab to a wider widget that is partly in sight leaves it where it is" do
+    screen = scrolled_log
+    screen.press(:tab)
+    assert_equal :log, screen.app.kudamono.focus
+    assert_equal "ghijklmnop", seen(screen)
+  end
+
+  test "a click on a widget cut off at the edge does not move it" do
+    screen = row
+    screen.press(:right)
+    screen.click(0, 0)
+    assert_equal :a, screen.app.kudamono.focus
+    assert_equal "aa ][ bbbb", screen.to_s
+  end
+
   test "keys that move it are described by help only when they can" do
     app = Kudamono.app do
       on(:left, help: "back") { }

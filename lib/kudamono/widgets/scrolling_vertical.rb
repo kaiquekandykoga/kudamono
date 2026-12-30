@@ -122,8 +122,6 @@ module Kudamono
         state.push(above - @bar.above)
       end
 
-      def scrolls? = true
-
       # A position that a horizontal of this name left is of no use here.
       def state
         kept = @position[:scroll]

@@ -498,7 +498,7 @@ module Kudamono
       # Told apart from a selection around or next to it by the underline.
       def draw_cursor(canvas, column, row, rest)
         look = selected ? inverse.with(underline: !style.underline) : inverse
-        canvas.write(column, row, under_cursor(rest), look)
+        canvas.write_cursor(column, row, under_cursor(rest), look)
       end
 
       # A zero width glyph has no cell to show the cursor in.

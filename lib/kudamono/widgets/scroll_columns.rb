@@ -50,8 +50,9 @@ module Kudamono
       end
 
       # Moves as little as shows `columns`, from their start if they are more than `visible`.
+      # More than that with some of them in sight can't be shown any better.
       def show(columns, visible)
-        return @offset if columns.begin >= @offset && columns.end <= @offset + visible
+        return @offset if in_sight?(columns, visible)
 
         to = columns.begin < @offset || columns.size >= visible ? columns.begin : columns.end - visible
         @offset = to.clamp(0, @max)
@@ -88,6 +89,14 @@ module Kudamono
       end
 
       private
+
+      def in_sight?(columns, visible)
+        left = @offset
+        right = left + visible
+        return columns.begin < right && columns.end > left if columns.size > visible
+
+        columns.begin >= left && columns.end <= right
+      end
 
       def replay(moves, from, max)
         moves.reduce(from) do |here, move|

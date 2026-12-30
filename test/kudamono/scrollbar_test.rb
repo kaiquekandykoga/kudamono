@@ -96,13 +96,46 @@ class ScrollbarTest < AppTestCase
     assert_equal "│┃││", column(screen)
   end
 
-  test "it needs a list that scrolls" do
-    [{}, { scroll_to: nil }, { scrollbar: 1, scroll_to: 0 }].each do |options|
-      app = Kudamono.app do
-        view { vertical(scrollbar: true, **options) { label "a" } }
+  test "a list that nothing scrolls shows its top, as when the selection is none" do
+    [{}, { scroll_to: nil }].each do |options|
+      screen = start(width: 6, height: 2) do
+        view do
+          vertical(scrollbar: true, **options) { 4.times { |i| label "r#{i}" } }
+        end
       end
-      assert_raise(ArgumentError, options.inspect) { start(app) }
+      assert_equal ["r0   ┃", "r1   │"], screen.to_s.split("\n"), options.inspect
     end
+  end
+
+  test "a counted list that nothing scrolls shows its top too" do
+    screen = start(width: 6, height: 3) do
+      view do
+        vertical(count: 100, name: :list, scroll_to: nil, scrollbar: true) { |i| label "r#{i}" }
+      end
+    end
+    assert_equal ["r0   ┃", "r1   │", "r2   │"], screen.to_s.split("\n")
+  end
+
+  test "a list can lose its selection and get one again" do
+    screen = start(width: 6, height: 2) do
+      state selected: 3
+      on("n") { state.selected = state.selected ? nil : 3 }
+      view do
+        vertical(name: :list, scroll_to: state.selected, scrollbar: true) { 4.times { |i| label "r#{i}" } }
+      end
+    end
+    assert_equal ["r2   │", "r3   ┃"], screen.to_s.split("\n")
+    screen.press("n")
+    assert_equal ["r0   ┃", "r1   │"], screen.to_s.split("\n")
+    screen.press("n")
+    assert_equal ["r2   │", "r3   ┃"], screen.to_s.split("\n")
+  end
+
+  test "scrollbar is true or false" do
+    app = Kudamono.app do
+      view { vertical(scrollbar: 1) { label "a" } }
+    end
+    assert_raise(ArgumentError) { start(app) }
   end
 
   test "hidden, tiny and covered lists are drawn without trouble" do

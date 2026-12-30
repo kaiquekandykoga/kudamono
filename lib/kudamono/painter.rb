@@ -13,12 +13,16 @@ module Kudamono
     # terminal draws wider than expected must not wrap.
     NO_WRAP = "\e[?7l"
     WRAP = "\e[?7h"
+    SHOW_CURSOR = "\e[?25h"
+    HIDE_CURSOR = "\e[?25l"
 
     def initialize(inline:, colours:, underlines: false)
       @inline = inline
       # How the styles are written.
       @looks = { colours: colours, underlines: underlines }
       @last = @screen = nil
+      # The column and row of the terminal's cursor while it is shown.
+      @cursor = nil
     end
 
     def painted? = !@last.nil?
@@ -31,9 +35,9 @@ module Kudamono
     # Nothing if nothing changed. `mode` goes before the first paint, also the
     # first after `forget`. Inline, the rows `said` are printed above the region.
     def paint(canvas, screen, mode, said = [])
-      body = @inline ? inline(canvas, screen, said) : canvas.diff(previous(canvas, screen), **@looks)
+      body, shown = @inline ? [inline(canvas, screen, said), canvas] : full_screen(canvas, screen)
       prefix = mode unless @last
-      @last = canvas
+      @last = shown
       @screen = screen
       body.empty? ? body : "#{prefix}#{synchronized(body)}"
     end
@@ -49,6 +53,33 @@ module Kudamono
     def previous(canvas, screen)
       @last if @last && screen == @screen && canvas.width == @last.width && canvas.height == @last.height
     end
+
+    # Also gives the canvas as painted, to compare the next one with.
+    def full_screen(canvas, screen)
+      spot = canvas.cursor
+      shown = canvas.without_cursor
+      cells = shown.diff(previous(shown, screen), **@looks)
+      [with_cursor(cells, spot && [spot.x, spot.y]), shown]
+    end
+
+    # Hidden while cells are painted, for terminals without synchronized output. A
+    # paint of everything begins with the mode, which hides it too.
+    def with_cursor(cells, place)
+      before = (@cursor if @last)
+      @cursor = place
+      return move_cursor(before, place) if cells.empty?
+
+      "#{HIDE_CURSOR if before}#{cells}#{"#{move(place)}#{SHOW_CURSOR}" if place}"
+    end
+
+    def move_cursor(before, place)
+      return "" if place == before
+      return HIDE_CURSOR unless place
+
+      "#{move(place)}#{SHOW_CURSOR unless before}"
+    end
+
+    def move((x, y)) = "\e[#{y + 1};#{x + 1}H"
 
     # The region starts at the cursor's row, which is all that is known of where it is.
     def inline(canvas, screen, said)

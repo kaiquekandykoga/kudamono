@@ -20,6 +20,8 @@ module Kudamono
 
       def remembers_position? = true
 
+      def sideways? = true
+
       # Where it was left, kept by name. A second one of a name is given none, and
       # starts over with every build.
       def position=(position)

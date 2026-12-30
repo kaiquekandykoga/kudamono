@@ -678,9 +678,12 @@ module Kudamono
       count
     end
 
-    # A click in an input doesn't scroll the lists around it: what was clicked is in sight.
+    # A click doesn't scroll sideways, and one in an input no list around it: what was
+    # clicked is in sight.
     def focus_clicked(target)
-      lists_around(target.key).each { |list| list.note_focus(target.key) } if target.edit_mark
+      lists = lists_around(target.key)
+      lists = lists.select(&:sideways?) unless target.edit_mark
+      lists.each { |list| list.note_focus(target.key) }
       @context.focus_on(target.key)
     end
 
