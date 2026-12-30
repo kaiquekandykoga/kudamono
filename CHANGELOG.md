@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0]
+
 ### Added
 
 - `input` takes `history:`, to bring back what was submitted with Up and Down, and `suggest:`, to complete what is typed.
