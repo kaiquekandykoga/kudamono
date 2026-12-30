@@ -142,10 +142,10 @@ module Kudamono
 
     # The bytes of each row, to be printed on a line of its own from column 0, with
     # nothing at its end that wouldn't show and no look left on.
-    def printed(colours: :full)
+    def printed(colours: :full, underlines: false)
       @rows.each_with_index.map do |row, y|
         out = +""
-        pen = LinePen.new(out, colours)
+        pen = LinePen.new(out, colours, underlines)
         last = row.rindex { |cell| seen?(cell) }
         row.first(last + 1).each_with_index { |cell, x| pen.draw(x, y, cell) unless cell.char.empty? } if last
         pen.finish if last
@@ -157,10 +157,10 @@ module Kudamono
     # With `relative:` the cursor has to be on the first row of the canvas, is moved
     # only from there and ends up there again; a canvas with nothing to compare with
     # is then taken to go on a blank area, not on a screen to be cleared.
-    def diff(previous, colours: :full, relative: false)
+    def diff(previous, colours: :full, relative: false, underlines: false)
       full = previous.nil? || previous.width != width || previous.height != height
       out = +""
-      pen = (relative ? RelativePen : Pen).new(out, colours)
+      pen = (relative ? RelativePen : Pen).new(out, colours, underlines)
       old = full ? (Canvas.new(width, height) if relative) : previous
       draw_changes(old, pen)
       out.prepend("\e[0m\e[2J") if full && !relative
@@ -179,16 +179,17 @@ module Kudamono
         /[\u{1F300}-\u{1FAFF}&&\P{Age=9.0}]/
       )
 
-      def initialize(out, colours)
+      def initialize(out, colours, underlines)
         @out = out
         @colours = colours
+        @underlines = underlines
         @x = @y = @style = @link = nil
       end
 
       def draw(x, y, cell)
         move(x, y) unless x == @x && y == @y
         link(cell.style.link)
-        @out << cell.style.to_s(@colours) unless cell.style == @style
+        @out << cell.style.to_s(@colours, @underlines) unless cell.style == @style
         size = Width.of_cluster(cell.char)
         # Some terminals draw such a cluster in one column, which would leave the second
         # one as it was.
@@ -225,7 +226,7 @@ module Kudamono
     end
     # A pen for a canvas whose place on the screen is unknown.
     class RelativePen < Pen
-      def initialize(out, colours)
+      def initialize(out, colours, underlines)
         super
         @row = 0
       end
@@ -268,7 +269,7 @@ module Kudamono
       return true unless cell.char == " "
 
       style = cell.style
-      !!(style.bg || style.reverse || style.underline)
+      !!(style.bg || style.reverse || style.underline || style.strike)
     end
 
     # The row as one string, and the column of each cell by where it starts in it.

@@ -194,7 +194,8 @@ module Kudamono
     def hovered?(name, index = nil) = kudamono.hovered?(name, index)
 
     # Scrolls the `vertical` with `scroll:` called `name` by :up, :down, :page_up,
-    # :page_down, :home, :end or a number of rows, negative ones going up.
+    # :page_down, :home, :end or a number of rows, negative ones going up; or the
+    # `horizontal` by :left, :right, :home, :end or a number of columns.
     def scroll(name, by)
       kudamono.scroll(name, by)
       nil

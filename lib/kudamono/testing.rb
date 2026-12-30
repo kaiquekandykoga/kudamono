@@ -91,11 +91,11 @@ module Kudamono
       # Moves the pointer, without a button, to a place given as for `click`.
       def hover(x_or_text, y = nil) = send_keys([Keys::Mouse.new(:move, *cell(x_or_text, y))])
 
-      # Turns the wheel :up or :down at a place given as for `click`.
+      # Turns the wheel :up, :down, :left or :right at a place given as for `click`.
       def scroll(x_or_text, y_or_direction, direction = nil)
         y = y_or_direction
         y, direction = nil, y_or_direction if direction.nil?
-        raise ArgumentError, "can't scroll #{direction.inspect}" unless %i[up down].include?(direction)
+        raise ArgumentError, "can't scroll #{direction.inspect}" unless %i[up down left right].include?(direction)
 
         send_keys([Keys::Mouse.new(direction, *cell(x_or_text, y))])
       end

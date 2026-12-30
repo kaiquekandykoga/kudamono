@@ -347,6 +347,20 @@ class TerminalTest < Test::Unit::TestCase
     assert_equal :none, Kudamono::Terminal.new(env: { "TERM" => "foot", "NO_COLOR" => "1" }).colours
   end
 
+  test "styles of underlines are known to work only in some terminals" do
+    [{ "TERM" => "xterm-kitty" }, { "TERM" => "xterm-ghostty" }, { "TERM" => "foot" }, { "TERM" => "alacritty" },
+     { "TERM" => "wezterm" }, { "TERM_PROGRAM" => "iTerm.app" }, { "TERM_PROGRAM" => "vscode" },
+     { "TERM_PROGRAM" => "WezTerm" }, { "VTE_VERSION" => "7600" }, { "WT_SESSION" => "1" }].each do |env|
+      assert_true Kudamono::Terminal.new(env: env).underlines?, env.inspect
+    end
+    [{}, { "TERM" => "xterm-256color" }, { "TERM" => "linux" }, { "VTE_VERSION" => "" },
+     { "TERM" => "xterm-kitty", "TMUX" => "x" }, { "VTE_VERSION" => "7600", "STY" => "x" },
+     { "TERM" => "screen", "WT_SESSION" => "1" }, { "TERM" => "tmux-256color", "TERM_PROGRAM" => "vscode" }]
+      .each do |env|
+      assert_false Kudamono::Terminal.new(env: env).underlines?, env.inspect
+    end
+  end
+
   test "leave_screen goes back to the main screen" do
     @terminal.open do
       received

@@ -14,9 +14,10 @@ module Kudamono
     NO_WRAP = "\e[?7l"
     WRAP = "\e[?7h"
 
-    def initialize(inline:, colours:)
+    def initialize(inline:, colours:, underlines: false)
       @inline = inline
-      @colours = colours
+      # How the styles are written.
+      @looks = { colours: colours, underlines: underlines }
       @last = @screen = nil
     end
 
@@ -30,7 +31,7 @@ module Kudamono
     # Nothing if nothing changed. `mode` goes before the first paint, also the
     # first after `forget`. Inline, the rows `said` are printed above the region.
     def paint(canvas, screen, mode, said = [])
-      body = @inline ? inline(canvas, screen, said) : canvas.diff(previous(canvas, screen), colours: @colours)
+      body = @inline ? inline(canvas, screen, said) : canvas.diff(previous(canvas, screen), **@looks)
       prefix = mode unless @last
       @last = canvas
       @screen = screen
@@ -52,7 +53,7 @@ module Kudamono
     # The region starts at the cursor's row, which is all that is known of where it is.
     def inline(canvas, screen, said)
       shown = previous(canvas, screen) if said.empty?
-      cells = canvas.diff(shown, colours: @colours, relative: true)
+      cells = canvas.diff(shown, relative: true, **@looks)
       return cells.empty? ? cells : "#{NO_WRAP}#{cells}#{WRAP}" if shown
 
       "#{to_region(screen)}#{lines(said)}#{room(canvas.height)}#{NO_WRAP}#{cells}#{WRAP}"

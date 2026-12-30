@@ -97,6 +97,9 @@ module Kudamono
     # request, or take it for "restore cursor".
     KEYBOARD_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|alacritty|wezterm|rio)(?:-|\z)/
     KEYBOARD_PROGRAMS = %w[ghostty wezterm iterm.app warpterminal rio].freeze
+    # What names a terminal known to have styles and colours of underlines.
+    UNDERLINE_TERMS = /\A(?:xterm-)?(?:kitty|ghostty|foot|alacritty|wezterm)(?:-|\z)/
+    UNDERLINE_PROGRAMS = %w[kitty ghostty wezterm foot alacritty iterm.app vscode].freeze
     # How long `stop_job` waits to be stopped and to go on again.
     NAP = 0.01
     STOP_NAPS = 50
@@ -153,11 +156,20 @@ module Kudamono
     # Whether to ask for the keyboard protocol. A multiplexer is itself the terminal,
     # though the variables of the one around it are still set inside.
     def keyboard?
-      term = @env["TERM"].to_s
       return false if multiplexed?
+
+      term = @env["TERM"].to_s
 
       KEYBOARD_TERMS.match?(term) || set?("KITTY_WINDOW_ID") || set?("ALACRITTY_WINDOW_ID") ||
         KEYBOARD_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
+    end
+
+    # Whether underlines can be curly, dotted and so on, and have a colour of their own.
+    def underlines?
+      return false if multiplexed?
+
+      UNDERLINE_TERMS.match?(@env["TERM"].to_s) || set?("VTE_VERSION") || set?("WT_SESSION") ||
+        UNDERLINE_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
     end
 
     # What a run turned on, to be written again.

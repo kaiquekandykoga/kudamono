@@ -389,7 +389,7 @@ class TestingTest < AppTestCase
     assert_raise(ArgumentError) { ui.click(1) }
     assert_raise(ArgumentError) { ui.click("cd") }
     assert_raise(ArgumentError) { ui.scroll(0, 2, :up) }
-    assert_raise(ArgumentError) { ui.scroll("ab", :left) }
+    assert_raise(ArgumentError) { ui.scroll("ab", :sideways) }
     assert_raise(ArgumentError) { ui.scroll("ab") }
     assert_raise(ArgumentError) { ui.scroll(0, 0) }
   end

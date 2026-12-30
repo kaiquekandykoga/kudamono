@@ -420,12 +420,12 @@ module Kudamono
     # Leaves the move for the next draw. A list that the view has yet to show gets it
     # with the next build; a name that build lacks is ignored.
     def scroll(name, by)
-      unless by.is_a?(Integer) || Widgets::ScrollState::KEYS.include?(by)
-        raise ArgumentError, "can't scroll by #{by.inspect}"
-      end
-
       key = key_for(name)
       list = @positions[key]&.[](:scroll)
+      # One that isn't there yet may be of either kind.
+      kinds = list ? [list.class] : [Widgets::ScrollState, Widgets::ScrollColumns]
+      raise ArgumentError, "can't scroll by #{by.inspect}" unless kinds.any? { |kind| kind.move?(by) }
+
       list ? list.push(by) : (@waiting[key] ||= []) << by
     end
 
@@ -489,7 +489,7 @@ module Kudamono
       node.keys = key_actions(app, keys) unless keys.nil?
       node.position = position_of(node.key) if node.remembers_position?
       # Before a counted list works out which rows to build.
-      node.queue(@waiting.delete(node.key) || []) if node.is_a?(Widgets::ScrollingVertical)
+      node.queue(@waiting.delete(node.key) || []) if node.is_a?(Widgets::Scrolled)
       add(node)
       @containers.push(node)
       begin

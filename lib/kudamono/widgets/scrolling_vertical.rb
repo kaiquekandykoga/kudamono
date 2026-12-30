@@ -2,6 +2,7 @@
 
 require_relative "focus_spot"
 require_relative "scroll_state"
+require_relative "scrolled"
 require_relative "vertical"
 
 module Kudamono
@@ -9,6 +10,8 @@ module Kudamono
     # A named vertical that the user scrolls row by row. With `scroll: :end` it
     # follows the end of its content while left there.
     class ScrollingVertical < Vertical
+      include Scrolled
+
       # The rows that a turn of the wheel moves.
       WHEEL = 3
 
@@ -83,9 +86,49 @@ module Kudamono
       # Its own `keys:` see the wheel as the key, but it goes further than one.
       def wheel(pressed) = handle(pressed, pressed == :up ? -WHEEL : WHEEL)
 
+      # A press on the thumb of the bar takes hold of it, and one on the track goes a
+      # page that way.
+      def click(x, y)
+        @position[:held] = nil
+        return false unless @bar&.cover?(x, y)
+
+        cell = y - @bar.y - @bar.start
+        if cell.negative? || cell >= @bar.size
+          state.push(cell.negative? ? :page_up : :page_down)
+          @position[:held] = :track
+        else
+          @position[:held] = cell
+        end
+        true
+      end
+
+      # Moves the list so that the thumb held stays under the pointer.
+      def drag(_x, y)
+        held = @position[:held] or return false
+        drag_thumb(y - @bar.y - held) if @bar && held != :track
+        true
+      end
+
       private
 
-      def state = @position[:scroll] ||= ScrollState.new
+      # Nothing for where it is, as a cell of the track stands for several rows.
+      def drag_thumb(cell)
+        return if cell == @bar.start
+
+        above = @bar.above_at(cell)
+        return state.push(:home) if above.zero?
+        return state.push(:end) if above >= @bar.total - @bar.visible
+
+        state.push(above - @bar.above)
+      end
+
+      def scrolls? = true
+
+      # A position that a horizontal of this name left is of no use here.
+      def state
+        kept = @position[:scroll]
+        kept.is_a?(ScrollState) ? kept : (@position[:scroll] = ScrollState.new)
+      end
 
       def built = @first...(@first + children.size)
 
@@ -93,15 +136,18 @@ module Kudamono
 
       def near(index, count, rows) = [index - rows, 0].max...[index + rows + 1, count].min
 
-      def unbuilt_after = @count ? @count - built.end : 0
-
       def scroll(move) = (move.is_a?(Integer) || ScrollState::KEYS.include?(move)) && state.take(move)
 
       def draw_children(canvas, rect)
+        rect = beside_bar(rect)
+        return if rect.width.zero?
+
         heights = heights_within(rect)
         # As in any scrolling list, a gap as high as the area is as good as endless.
         gap = [@gap, rect.height].min
-        top = rect.y - offset_within(heights, gap, rect)
+        offset = offset_within(heights, gap, rect)
+        measure(offset, heights, gap, rect.height)
+        top = rect.y - offset
         placed(:height).zip(heights) do |child, height|
           child.render(canvas, Rect.new(rect.x, top, child.width_in(rect.width), height))
           top += height + gap

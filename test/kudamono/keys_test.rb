@@ -154,9 +154,13 @@ class KeysTest < Test::Unit::TestCase
     assert_equal [mouse(:move, 0, 0)] * 3, feed("\e[<39;1;1M\e[<43;1;1M\e[<51;1;1M")
   end
 
-  test "releases, other buttons and their motion, and a sideways wheel give no key" do
+  test "a sideways wheel is :left or :right" do
+    assert_equal [mouse(:left, 1, 2), mouse(:right, 1, 2)], feed("\e[<66;2;3M\e[<67;2;3M")
+  end
+
+  test "releases, other buttons and their motion give no key" do
     reports = %w[<0;1;1m <64;1;1m <1;1;1m <2;1;1m <3;1;1M <32;1;1m <35;1;1m <33;1;1M <34;1;1M
-                 <66;1;1M <67;1;1M <96;1;1M <128;1;1M]
+                 <98;1;1M <96;1;1M <128;1;1M]
     assert_equal ["a"], feed("#{reports.map { |report| "\e[#{report}" }.join}a")
   end
 

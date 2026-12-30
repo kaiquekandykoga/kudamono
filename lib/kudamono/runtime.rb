@@ -264,7 +264,7 @@ module Kudamono
         @context.suspender = method(:suspend)
         set_title(terminal)
         ask_background(terminal) if @context.asks_background?
-        @painter = Painter.new(inline: inline?, colours: terminal.colours)
+        @painter = Painter.new(inline: inline?, colours: terminal.colours, underlines: terminal.underlines?)
         resize(*terminal.size)
         paint(terminal)
         nil while running? && step(terminal, parser)
@@ -385,7 +385,9 @@ module Kudamono
       terminal.write(output) unless output.empty?
     end
 
-    def said_rows(terminal) = take_said.flat_map { |canvas| canvas.printed(colours: terminal.colours) }
+    def said_rows(terminal)
+      take_said.flat_map { |canvas| canvas.printed(colours: terminal.colours, underlines: terminal.underlines?) }
+    end
 
     # The screen may be anything after the block, so all of it is painted again.
     def suspend(&block)
@@ -466,7 +468,7 @@ module Kudamono
     def help_waits_for_draw?
       path = path_to_focus(@context.focus)
       # Which keys a list or a text of several lines takes depends on its size on the screen.
-      sized = path.any?(Widgets::ScrollingVertical) || path.any?(Widgets::MultilineInput)
+      sized = path.any?(Widgets::Scrolled) || path.any?(Widgets::MultilineInput)
       sized && !(@helps.empty? && path.all? { |widget| widget.descriptions.empty? })
     end
 
@@ -566,7 +568,7 @@ module Kudamono
       return if asked == @context.previous_focus || !held.include?(asked) || !@context.asked_for?(asked)
 
       node = @root.enum_for(:each).find { |widget| widget.key == asked }
-      @root.path_to(node).grep(Widgets::ScrollingVertical).each(&:forget_aside)
+      @root.path_to(node).grep(Widgets::Scrolled).each(&:forget_aside)
     end
 
     # Only what has just been covered: the rest is accounted for, or never was in reach.
@@ -622,6 +624,7 @@ module Kudamono
         @pending = nil
         other_click(pointer, event.action)
         true
+      when :left, :right then !!pointer&.pan(event.action)
       else
         wheel(pointer, event.action) if pointer
         true
@@ -857,12 +860,12 @@ module Kudamono
       build
     end
 
-    # The scrolling lists that the widget with that key is strictly inside.
+    # The scrolling layouts that the widget with that key is strictly inside.
     def lists_around(key) = rows_around(key).map(&:first)
 
-    # Each of those lists, outermost first, with its child that the widget is in.
+    # Each of those layouts, outermost first, with its child that the widget is in.
     def rows_around(key)
-      path_to_focus(key).each_cons(2).select { |widget, _| widget.is_a?(Widgets::ScrollingVertical) }
+      path_to_focus(key).each_cons(2).select { |widget, _| widget.is_a?(Widgets::Scrolled) }
     end
 
     # The first or last that can have focus inside the list of that name, for a
