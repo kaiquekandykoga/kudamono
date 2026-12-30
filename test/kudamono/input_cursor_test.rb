@@ -3,7 +3,7 @@
 require "test_helper"
 
 # Where the terminal's own cursor belongs, and what is under it.
-class InputCursorTest < Test::Unit::TestCase
+class InputTerminalCursorTest < Test::Unit::TestCase
   PLAIN = Kudamono::Style.new
   DIM = Kudamono::Style.new(dim: true)
   REVERSE = Kudamono::Style.new(reverse: true)

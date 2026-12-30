@@ -476,13 +476,13 @@ They are in `examples/`. In a clone of the repository, run one with `ruby -Ilib 
 | -------------- | ------------------------------------------------------------- |
 | `counter.rb`   | State, key bindings and buttons                               |
 | `signup.rb`    | A form: inputs aligned by a grid, buttons, moving focus       |
-| `todo.rb`      | A selectable, scrolling list made of labels                   |
+| `todo.rb`      | A selectable, scrolling list made of labels, with finished items struck through |
 | `search.rb`    | A list filtered as you type with `on(change:)`, and a dialog in an `overlay` |
 | `dashboard.rb` | Panels, progress bars, a table and a timer                    |
-| `output.rb`    | The output of a command as it arrives: `post`, `screen` and `on(:paste)` |
-| `files.rb`     | Two panes with a focus and keys of their own, long lists, the mouse, `suspend` and `copy` |
+| `output.rb`    | The output of a command as it arrives: `post`, `screen` and `on(:paste)`, with long lines that scroll sideways |
+| `files.rb`     | Two panes with a focus and keys of their own, long lists, key sequences, the mouse, `suspend` and `copy` |
 | `picker.rb`    | A fuzzy picker for pipes, drawn below the prompt: `ls \| ruby -Ilib examples/picker.rb` |
 | `chart.rb`     | Charts made with `draw`, a timer that can be paused, and a `theme` |
-| `chat.rb`      | Messages that scroll and stay at the end, a multiline input, and `after` |
+| `chat.rb`      | Messages that scroll and stay at the end, a multiline input with a history, and `after` |
 | `table.rb`     | A table to edit, with an input for each field of each record  |
-| `steps.rb`     | An inline app that prints each step it has finished above itself with `say` |
+| `steps.rb`     | An inline app that prints each step it has finished above itself with `say`, with `progress` and `notify` |
