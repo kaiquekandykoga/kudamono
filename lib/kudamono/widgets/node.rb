@@ -135,6 +135,9 @@ module Kudamono
       # is that of the click in `keys:`.
       def click_on(_child, _name = :click) = false
 
+      # Whether the cell is on a bar that takes the clicks, which then are no one else's.
+      def bar_at?(_x, _y) = false
+
       # Take a double and a triple click on the cell; false if they do nothing with it.
       def select_word(_x, _y) = false
       def select_line(_x, _y) = false

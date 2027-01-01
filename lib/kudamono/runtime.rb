@@ -60,6 +60,8 @@ module Kudamono
       @screen = nil
       # The name of the counted list around the focus, the innermost that has one.
       @list = nil
+      # The focus as last settled.
+      @settled = nil
       # The last press of the left button: its cell, its time and how many in a row.
       @last_press = nil
       # What the terminal was last told of the progress.
@@ -140,7 +142,7 @@ module Kudamono
       return window_changed(key.focused ? :focus : :blur) if key.is_a?(Keys::Window)
       return false unless running? && usable?(key)
 
-      changed = key.is_a?(Keys::Mouse) ? point(key) : (strike(key) || true)
+      changed = key.is_a?(Keys::Mouse) ? point(key) : (strike_apart(key) || true)
       refresh if changed && running?
       changed
     end
@@ -448,6 +450,9 @@ module Kudamono
       # Not sooner: an input can be missing just from an earlier build, which ran
       # with a focus that turned out not to be usable.
       @context.forget_unused
+      # What is typed after coming back is not part of the step from before.
+      @context.interrupt_history(@settled) unless @settled == focus
+      @settled = focus
       @focusables.find { |widget| widget.key == focus }&.focused = true
       show_sought(focus)
       @list = path_to_focus(focus).reverse_each.find { |widget| widget.counted? && widget.key }&.key
@@ -625,6 +630,12 @@ module Kudamono
     # The tree drawn once for the mouse, until it is built again.
     def marked = @marked ||= canvas(marking: true)
 
+    # Presses with a key or a paste between them are no double click.
+    def strike_apart(key)
+      forget_presses
+      strike(key)
+    end
+
     # A press, a drag, a move or a turn of the wheel, by what is under the pointer
     # now; false if nothing came of it.
     def point(event)
@@ -634,7 +645,9 @@ module Kudamono
       pointer = Pointer.at(@root, marked, event.x, event.y)
       case event.action
       when :move then hover(pointer)
-      when :drag then [hover(pointer), drag(event.x, event.y)].any?
+      when :drag
+        forget_presses unless @last_press&.first == [event.x, event.y]
+        [hover(pointer), drag(event.x, event.y)].any?
       when :click
         @pending = nil
         click(pointer, event)
@@ -643,8 +656,11 @@ module Kudamono
         @pending = nil
         other_click(pointer, event.action)
         true
-      when :left, :right then !!pointer&.pan(event.action)
+      when :left, :right
+        forget_presses
+        !!pointer&.pan(event.action)
       else
+        forget_presses
         wheel(pointer, event.action) if pointer
         true
       end

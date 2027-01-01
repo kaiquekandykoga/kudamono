@@ -86,11 +86,13 @@ module Kudamono
       # Its own `keys:` see the wheel as the key, but it goes further than one.
       def wheel(pressed) = handle(pressed, pressed == :up ? -WHEEL : WHEEL)
 
+      def bar_at?(x, y) = !!@bar&.cover?(x, y)
+
       # A press on the thumb of the bar takes hold of it, and one on the track goes a
       # page that way.
       def click(x, y)
         @position[:held] = nil
-        return false unless @bar&.cover?(x, y)
+        return false unless bar_at?(x, y)
 
         cell = y - @bar.y - @bar.start
         if cell.negative? || cell >= @bar.size

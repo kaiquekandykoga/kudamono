@@ -120,4 +120,39 @@ class ClickTest < AppTestCase
     ui.press(:right_click, :middle_click, :double_click)
     assert_equal [], ui.state.got
   end
+
+  def report(ui, *event) = ui.instance_variable_get(:@runtime).press(Kudamono::Keys::Mouse.new(*event))
+
+  test "the wheel, a drag elsewhere, a key or a paste between presses make the next one the first" do
+    between = {
+      wheel: ->(ui) { report(ui, :down, 2, 1) },
+      sideways: ->(ui) { report(ui, :left, 2, 1) },
+      drag: ->(ui) { report(ui, :drag, 4, 1) },
+      key: ->(ui) { ui.press(:esc) },
+      text: ->(ui) { ui.type("x") },
+      paste: ->(ui) { ui.paste("x") }
+    }
+    between.each do |name, event|
+      ui, log = words
+      send_press(ui)
+      event.call(ui)
+      send_press(ui)
+      assert_equal [], log, name.to_s
+    end
+  end
+
+  test "a move, a drag at the same cell, the window and the background, timers and posts don't" do
+    ui, log = words
+    send_press(ui)
+    report(ui, :move, 4, 1)
+    report(ui, :drag, 2, 1)
+    runtime = ui.instance_variable_get(:@runtime)
+    runtime.press(Kudamono::Keys::Window.new(false))
+    runtime.press(Kudamono::Keys::Background.new(true))
+    ui.app.post { nil }
+    ui.deliver
+    ui.advance(0.1)
+    send_press(ui)
+    assert_equal [:word], log.map(&:first)
+  end
 end

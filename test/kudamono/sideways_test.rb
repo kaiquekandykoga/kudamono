@@ -309,6 +309,40 @@ class SidewaysTest < AppTestCase
     assert_include screen.to_s, "scrol"
   end
 
+  test "a growing child with an endless minimum width is as wide as the visible area" do
+    children = [-> { label "x", grow: 1, min_width: Float::INFINITY },
+                -> { grid(columns: 1, grow: 1, min_width: Float::INFINITY) { label "x" } }]
+    children.each do |child|
+      screen = start(width: 6, height: 1) do
+        view do
+          horizontal(scroll: true, name: :x) do
+            instance_exec(&child)
+            label "q"
+          end
+        end
+      end
+      assert_equal "x", screen.to_s
+      screen.press(:end)
+      assert_equal "     q", screen.to_s
+    end
+  end
+
+  test "endless padding is drawn as it is in a plain horizontal" do
+    endless = Float::INFINITY
+    boxes = [-> { vertical(padding: endless) { label "x" } },
+             -> { vertical(padding: endless, border: :single, title: "t") { label "x" } },
+             -> { vertical { grid(columns: 1, padding: endless) { label "x" } } },
+             -> { horizontal(border: :single) { overlay(padding: endless) { label "x" } } }]
+    boxes.each_with_index do |box, index|
+      plain, scrolling = [false, true].map do |scroll|
+        start(width: 8, height: 3) do
+          view { horizontal(scroll: scroll, name: :h) { instance_exec(&box) } }
+        end.to_s
+      end
+      assert_equal plain, scrolling, index.to_s
+    end
+  end
+
   test "it is fine in an overlay, hidden, tiny and in another one" do
     [[1, 1], [3, 2], [12, 3]].each do |width, height|
       screen = start(width: width, height: height) do

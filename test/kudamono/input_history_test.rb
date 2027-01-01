@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "app_helper"
 
 class InputHistoryTest < Test::Unit::TestCase
   def setup
@@ -78,5 +79,62 @@ class InputHistoryTest < Test::Unit::TestCase
     history.clear
     assert_nil history.back(:now)
     assert_nil history.forward(:now)
+  end
+end
+
+class InputHistoryAppTest < AppTestCase
+  Note = Struct.new(:text)
+
+  private
+
+  # A name that goes on from one record to another.
+  def notes(*texts)
+    app = Kudamono.app do
+      state notes: texts.map { |text| Note.new(text.dup) }, at: 0
+      view { input :text, in: state.notes[state.at], name: :note }
+    end
+    start(app)
+  end
+
+  public
+
+  test "a named input that goes on to another record has the cursor at the end of its text" do
+    [%w[abc abc], %w[abc xyz]].each do |texts|
+      ui = notes(*texts)
+      ui.press(:home)
+      ui.state.at = 1
+      ui.deliver.type("X")
+      assert_equal "#{texts.last}X", ui.state.notes.last.text
+    end
+  end
+
+  test "the cursor stays while the record does" do
+    ui = notes("abc", "abc")
+    ui.press(:home).deliver.type("X")
+    assert_equal "Xabc", ui.state.notes.first.text
+  end
+
+  test "an edit after submitting is a step of its own" do
+    ui = start do
+      state line: ""
+      view { input(:line) { nil } }
+    end
+    ui.type("ab").press(:enter).type("cd").press(:ctrl_underscore)
+    assert_equal "ab", ui.state.line
+    assert_equal "", ui.press(:ctrl_underscore).state.line
+  end
+
+  test "an edit after the input has lost the focus is a step of its own" do
+    ui = start do
+      state line: ""
+      view do
+        input :line
+        button("go") { nil }
+      end
+    end
+    ui.type("ab").press(:tab, :shift_tab).type("cd").press(:ctrl_underscore)
+    assert_equal "ab", ui.state.line
+    assert_equal "abcd", ui.press(:ctrl_y).state.line
+    assert_equal "", ui.press(:ctrl_underscore, :ctrl_underscore).state.line
   end
 end

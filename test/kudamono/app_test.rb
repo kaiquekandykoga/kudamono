@@ -1439,6 +1439,22 @@ class AppTest < AppTestCase
     assert_equal [:up], ui.state.got
   end
 
+  test "what can be no key is refused by on, keys: and help:" do
+    [nil, true, Object.new].each do |wrong|
+      message = "#{wrong.inspect} is no key"
+      assert_raise_message(message) { Kudamono.app { on(wrong) { nil } } }
+      [{ keys: { wrong => -> {} } }, { help: { wrong => "x" } }].each do |options|
+        app = Kudamono.app { view { vertical(**options) { label "a" } } }
+        assert_raise_message(message) { Kudamono::Testing.start(app) }
+      end
+    end
+  end
+
+  test "a range that can't be counted is refused" do
+    error = assert_raise(ArgumentError) { Kudamono.app { on(0.5..2.5) { nil } } }
+    assert_equal "on can't take (0.5..2.5), which can't be counted", error.message
+  end
+
 end
 
 # every(..., if:)

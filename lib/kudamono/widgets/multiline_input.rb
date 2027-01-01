@@ -42,7 +42,8 @@ module Kudamono
       # The wheel only moves the cursor, where there is a row to move to.
       def wheel(key)
         take_over_changes
-        move_by_rows(ROWS[key], selecting: false)
+        step = ROWS[key]
+        row?(moving_rows.row_of(cursor) + step) && move_by_rows(step, selecting: false)
       end
 
       def cursor_row = rows(@drawn.width).row_of(cursor) - shown_first

@@ -42,7 +42,8 @@ Chat = Kudamono.app do
   def send_message(text)
     # Without the spaces around it, Unicode ones too; nil if that is all there is.
     message = text[/[^[:space:]](?:.*[^[:space:]])?/m]
-    return unless message
+    # The input has recorded what it submitted, even if blank, and Up is not to bring that back.
+    return state.sent.delete(text) unless message
 
     state.messages << ["You", message]
     state.draft = ""

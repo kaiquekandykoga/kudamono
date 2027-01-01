@@ -229,4 +229,49 @@ class ScrollbarTest < AppTestCase
     screen.drag([5, 9], [5, 0])
     assert_equal 0, top(screen)
   end
+
+  def clickable
+    app = Kudamono.app do
+      state got: []
+      view do
+        vertical(keys: { double_click: ->(i) { state.got << [:outer, i] } }) do
+          names = %i[click double_click right_click middle_click]
+          keys = names.to_h { |name| [name, ->(i) { state.got << [name, i] }] }
+          vertical(name: :list, scroll: true, scrollbar: true, keys: keys, height: 3) do
+            8.times { |i| label "r#{i}" }
+          end
+          button("other") { nil }
+        end
+      end
+    end
+    start(app, width: 6, height: 4)
+  end
+
+  test "no click of any kind on the bar runs the keys: of the list or around it" do
+    %i[click double_click right_click middle_click].each do |press|
+      ui = clickable
+      ui.public_send(press, 5, 2)
+      assert_equal [], ui.state.got, press.to_s
+    end
+  end
+
+  test "a right click on the bar still focuses the list, and a double click on a row still counts" do
+    ui = clickable
+    ui.press(:tab)
+    ui.right_click(5, 2)
+    assert ui.app.focused?(:list)
+    ui.double_click(0, 1)
+    assert_equal [[:click, 1], [:click, 1], [:double_click, 1]], ui.state.got
+  end
+
+  test "the bar of a list that doesn't scroll takes no clicks, so they go on" do
+    ui = start(width: 6, height: 2) do
+      state got: []
+      view do
+        vertical(scrollbar: true, keys: { right_click: ->(i) { state.got << i } }) { 4.times { |i| label "r#{i}" } }
+      end
+    end
+    ui.right_click(5, 0)
+    assert_equal [nil], ui.state.got
+  end
 end

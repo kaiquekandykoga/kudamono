@@ -265,7 +265,8 @@ module Kudamono
       end
 
       def content_width(max)
-        width = inner_width([max - frame, 0].max) + frame
+        # Endless both ways, as in a scrolling horizontal, would leave no number.
+        width = inner_width(frame < max ? max - frame : 0) + frame
         @title ? [width, Width.of(@title) + 4].max : width
       end
 

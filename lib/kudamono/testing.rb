@@ -151,6 +151,9 @@ module Kudamono
       # The keys pressed for `key`: several for a sequence. A string of several
       # characters that names no key stays as it is.
       def meant(key)
+        # An event as the parser gives it, rather than the name of a key.
+        return [key] if key.is_a?(Keys::Paste)
+
         name = Context.binding_key(key)
         return [Keys::Window.new(name == :focus)] if %i[focus blur].include?(name)
         return [name] unless key.is_a?(String) && key.length > 1

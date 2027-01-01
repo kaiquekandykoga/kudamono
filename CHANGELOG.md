@@ -25,6 +25,19 @@ and the project uses [Semantic Versioning](https://semver.org/).
 - A `horizontal` with `scroll: true` shows all of a wide character that the cursor is on. Before, it could be cut off.
 - It keeps the focused widget, or the cursor, in sight when the terminal gets narrower.
 - The chat example brings back with Up also what was sent while the messages had the focus.
+- The chat example no longer brings back blank lines, which it never sent.
+- A line of Chinese or Japanese text no longer ends with "〚", "﹙" and the like, nor starts with "〛", "〞", "﹐", "﹚" and the like.
+- It doesn't break between any currency sign, such as "₹" or "₿", and its amount, nor on either side of a straight quote.
+- A `horizontal` with `scroll: true` takes a growing child with an endless `min_width:`, and a layout with an endless
+  `padding:`. Before, both raised an error.
+- The wheel over a focused `input` with no more rows to show that way leaves the selection alone.
+- A double, right or middle click on the scrollbar of a list no longer runs the list's `:double_click`, `:right_click` or
+  `:middle_click`.
+- Two clicks with a turn of the wheel, a drag, a key or a paste between them are no double click.
+- `suggest:` finds suggestions whose accents are separate characters, as in file names on macOS.
+- `on`, `keys:` and `help:` raise an `ArgumentError` for what can't be a key, such as `nil`, and for a range of floats.
+- A named `input` that goes on to another object has its cursor at the end also when both texts are the same.
+- Undo in an `input` stops at Enter, and at where the focus was elsewhere. Before, one undo also removed what was typed earlier.
 
 ## [0.6.0]
 

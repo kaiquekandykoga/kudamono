@@ -613,4 +613,36 @@ class WidthCjkWrapTest < Test::Unit::TestCase
     end
     assert_equal ["約", "翰·", "史密", "斯"], W.wrap("約翰·史密斯", 4)
   end
+
+  test "a line does not end in an opening white square bracket or start with its closing one or quote" do
+    assert_equal ["漢", "〚漢〛", "漢〞"], W.unbreakable_parts("漢〚漢〛漢〞")
+  end
+
+  test "small forms stay with what they follow or open" do
+    "﹐﹑﹒﹔﹕﹖﹗﹚﹜﹞﹪".each_char { |mark| assert_false W.break_between?("字", mark), mark }
+    "﹙﹛﹝﹩".each_char { |mark| assert_false W.break_between?(mark, "字"), mark }
+  end
+
+  test "no line ends with any currency sign that goes before its amount" do
+    "₹₽₿₺₫₱\u20C1".each_char do |sign|
+      assert_false W.break_between?(sign, "五"), sign.dump
+      assert W.break_between?("は", sign), sign.dump
+    end
+    assert_equal ["漢", "₹五", "百"], W.unbreakable_parts("漢₹五百")
+  end
+
+  test "no line starts with a currency sign that goes after its amount" do
+    "₧₶₻₾\u20C0".each_char do |sign|
+      assert_false W.break_between?("百", sign), sign.dump
+      assert W.break_between?(sign, "五"), sign.dump
+    end
+  end
+
+  test "no line breaks on either side of a straight quote next to Chinese or Japanese" do
+    ["\"", "'"].each do |quote|
+      text = "漢#{quote}漢字#{quote}漢"
+      assert_equal ["漢#{quote}漢", "字#{quote}漢"], W.unbreakable_parts(text), quote
+    end
+    assert_equal ["say", "\"ab\"", "now"], W.wrap("say \"ab\" now", 4)
+  end
 end

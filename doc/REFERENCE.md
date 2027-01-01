@@ -341,6 +341,7 @@ its name. It looks the same with it, so show it yourself.
 - `:click` runs when the mouse is clicked on the layout. Its block gets the index of the child that was clicked, or `nil`
   if it was none.
 - `:double_click`, `:right_click` and `:middle_click` do the same. A double click runs `:click` twice too, before it.
+  None of the four runs for a click on the scrollbar of a list that scrolls.
 - `:drag` runs as the mouse is dragged, from a press on the layout until the button is let go. Its block gets the column
   and the row of the pointer, counted from the top left cell of the layout.
 
@@ -405,7 +406,8 @@ inline app draws one instead.
 **Selecting and undoing**: typing over a selection replaces it, and dragging with the mouse selects too, also past the
 edges of the input. Ctrl+C copies only while something is selected, and then ends the selection, so pressing it twice
 always quits. What a `mask:` hides is never copied. With nothing to undo or redo, those keys go on to your bindings. When
-the app changes the text itself, or a named input goes on to another object, there is nothing left to undo.
+the app changes the text itself, or a named input goes on to another object, there is nothing left to undo. One undo takes
+back what was typed in a row: Enter, and moving the cursor or the focus, start anew.
 
 See [Keys of the widgets](#keys-of-the-widgets) for all its keys.
 

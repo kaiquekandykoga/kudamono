@@ -701,7 +701,7 @@ class BoundInputTest < AppTestCase
 
   test "a selection does not carry over to another object under the same name" do
     ui = detail_form("abc", "abc").press(:end, :shift_home, :f1, "x")
-    assert_equal %w[abc xabc], texts(ui)
+    assert_equal %w[abc abcx], texts(ui)
   end
 
   test "an object that stays keeps its history, also when the list is sorted" do

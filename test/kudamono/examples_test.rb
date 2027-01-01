@@ -2396,4 +2396,18 @@ class NewExamplesTest < AppTestCase
       assert_equal "hi", screen.state.draft
     end
   end
+
+  test "chat keeps nothing of a blank draft for up to bring back" do
+    chatting do |screen|
+      screen.type("   ")
+      screen.press(:enter)
+      assert_equal [], screen.state.sent
+      screen.press(:ctrl_u)
+      screen.type("hi")
+      screen.press(:enter)
+      screen.paste("  \n ")
+      screen.press(:enter)
+      assert_equal ["hi"], screen.state.sent
+    end
+  end
 end

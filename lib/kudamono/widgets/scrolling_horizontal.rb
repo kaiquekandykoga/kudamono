@@ -68,7 +68,9 @@ module Kudamono
           width = width_of(child, Float::INFINITY)
           width.finite? ? [width, MAX_WIDTH].min : visible
         end
-        flex(parts, sizes, parts.map { |child| weight(child, :width) }, visible - gaps(parts), :width)
+        weights = parts.map { |child| weight(child, :width) }
+        # A minimum can still make a growing child endless.
+        flex(parts, sizes, weights, visible - gaps(parts), :width).map { |width| width.finite? ? width : visible }
       end
 
       def draw_children(canvas, rect)

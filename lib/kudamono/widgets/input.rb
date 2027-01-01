@@ -182,12 +182,24 @@ module Kudamono
 
         @suggestions.each do |suggestion|
           text = cleaned(suggestion).tr("\n", " ")
-          next unless text.start_with?(@value)
+          next unless composed(text).start_with?(typed)
 
           clusters = Width.clusters(text).to_a
-          return clusters.drop(@chars.size) if clusters.size > @chars.size && clusters.take(@chars.size) == @chars
+          return clusters.drop(@chars.size) if clusters.size > @chars.size && begins_as_typed?(clusters)
         end
         nil
+      end
+
+      # Typed keys come composed, but a suggestion, such as a file name, or the value
+      # may not be.
+      def composed(text) = text.ascii_only? ? text : text.unicode_normalize(:nfc)
+
+      def typed = @typed ||= composed(@value)
+
+      def typed_clusters = @typed_clusters ||= @chars.map { |char| composed(char) }
+
+      def begins_as_typed?(clusters)
+        typed_clusters.each_with_index.all? { |char, index| composed(clusters[index]) == char }
       end
 
       def accept(rest, amount)
@@ -201,7 +213,10 @@ module Kudamono
       # An entry of the app's as this input holds it.
       def fitted(entry) = cleaned(entry).tr("\n", " ")
 
-      def split_value(text) = @chars = Width.clusters(text).to_a
+      def split_value(text)
+        @typed = @typed_clusters = nil
+        @chars = Width.clusters(text).to_a
+      end
 
       def forget_cursor
         @memory.delete(:cursor)
@@ -414,6 +429,7 @@ module Kudamono
 
         @recall.add(@value.dup) { |newest| fitted(newest) == fitted(@value) } unless @mask
         @recall.stop
+        history.interrupt
         @on_enter.call(@value.dup)
         true
       end

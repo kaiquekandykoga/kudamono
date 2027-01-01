@@ -73,7 +73,9 @@ module Kudamono
     # characters as strings and every other key as a symbol. A sequence of keys, such
     # as "g g", is one frozen string.
     def self.binding_key(name)
-      return name unless name.is_a?(String) || name.is_a?(Symbol) || name.is_a?(Numeric)
+      unless name.is_a?(String) || name.is_a?(Symbol) || name.is_a?(Numeric)
+        raise ArgumentError, "#{name.inspect} is no key"
+      end
 
       parts = name.is_a?(String) && Sequence.parts(composed(name))
       return parts.map { |part| Sequence.written(binding_key(part)) }.join(" ").freeze if parts
@@ -124,6 +126,10 @@ module Kudamono
     def self.each_in_range(range, word, &block)
       refuse_endless(range, word) if range.end.nil? || range.end == Float::INFINITY
       raise ArgumentError, "#{word} can't take (#{range.inspect}), which has no beginning" if range.begin.nil?
+
+      unless range.begin.respond_to?(:succ)
+        raise ArgumentError, "#{word} can't take (#{range.inspect}), which can't be counted"
+      end
 
       (numbered(range) || range).each do |key|
         each_of(key, word, &block) unless LEFT_OUT_OF_RANGES.include?(lower_control(key.to_s).to_sym)
@@ -534,6 +540,12 @@ module Kudamono
       { key: id, **bound, memory: memory_of(id, edited), on_enter: on_enter, copy: method(:copy), kill: @kill }
     end
 
+    # Has the next edit of the input called `key` start a step of its own.
+    def interrupt_history(key)
+      memory = @memory[key]
+      Widgets::InputHistory.new(memory).interrupt if memory
+    end
+
     # Drops what is remembered about inputs and lists the latest build didn't have.
     def forget_unused
       @memory.select! { |key, _| @used.include?(key) }
@@ -601,7 +613,7 @@ module Kudamono
       if memory.key?(:edited) && memory[:edited] != edited
         Widgets::InputHistory.new(memory).clear
         Widgets::InputSelection.new(memory).clear
-        memory.delete(:recall)
+        %i[recall cursor first column].each { |name| memory.delete(name) }
       end
       memory[:edited] = edited
     end

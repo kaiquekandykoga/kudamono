@@ -67,6 +67,8 @@ module Kudamono
 
     # Runs the block for `name` in the `keys:` of the innermost layout that has one.
     def run_keys(name)
+      return false if @path.any? { |widget| widget.bar_at?(@x, @y) }
+
       @path.zip(@path.drop(1)).reverse_each.any? { |widget, child| widget.click_on(child, name) }
     end
   end

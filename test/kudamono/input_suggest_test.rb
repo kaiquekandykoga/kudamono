@@ -149,4 +149,29 @@ class InputSuggestTest < AppTestCase
       Kudamono::Widgets::MultilineInput.new(:line, state: { line: "" }, memory: {}, suggest: "a")
     end
   end
+
+  test "a decomposed suggestion matches typed text, which is composed" do
+    ui = suggesting(["cafe\u0301 noir"], "café")
+    assert_equal "café noir", row(ui)
+    assert_equal "café noir", ui.press(:end).state.line
+  end
+
+  test "a decomposed value matches a composed suggestion, and keeps its own form" do
+    app = Kudamono.app do
+      state line: "cafe\u0301"
+      view { input :line, suggest: "café noir" }
+    end
+    ui = start(app)
+    assert_equal "cafe\u0301 noir", row(ui)
+    assert_equal "cafe\u0301 noir", ui.press(:end).state.line
+  end
+
+  test "the rest that is accepted keeps the suggestion's own clusters" do
+    ui = suggesting(["cafe\u0301 ame\u0301ricain"], "café", :end)
+    assert_equal "café ame\u0301ricain", ui.state.line
+  end
+
+  test "an accent is not matched by its bare letter" do
+    assert_equal "cafe", row(suggesting(["cafe\u0301 noir"], "cafe"))
+  end
 end

@@ -374,6 +374,15 @@ class MultilineInputTest < AppTestCase
     ui.press(:up, :enter).type("z")
     assert_equal "a\nb", ui.state.body
   end
+  test "a turn of the wheel with no row that way leaves a selection alone" do
+    %i[up down].each do |way|
+      ui = editor("ab\ncd")
+      ui.press(way == :up ? %i[ctrl_home shift_right] : %i[ctrl_end shift_left])
+      ui.scroll(0, 0, way)
+      assert_equal way == :up ? "a" : "d", ui.press(:ctrl_c).copied, way.to_s
+    end
+  end
+
 end
 
 class MultilineSelectionTest < WidgetTestCase
