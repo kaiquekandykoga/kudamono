@@ -5,6 +5,8 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.1]
+
 ### Fixed
 
 - `help` leaves out a sequence such as `"g g"` that can never start, because `"g"` or another beginning of it is bound alone.
