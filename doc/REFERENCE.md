@@ -301,6 +301,9 @@ long labels `wrap: false`. While the focus is on it or inside it, it takes `:lef
 and `:end`; a key that can't scroll it further goes on, as in a `vertical`. The sideways wheel scrolls it too, and so does
 `scroll(:name, :right)`. Put a `vertical` with `scroll:` inside it to scroll both ways.
 
+As in a `vertical`, the widget that gets the focus and the cursor of an input are scrolled into sight, and stay there when the
+terminal gets narrower, unless you have scrolled away from them.
+
 ### grid
 
 `grid(columns:, rows: []) { }` puts its children in cells, left to right, then top to bottom.

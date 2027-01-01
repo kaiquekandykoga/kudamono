@@ -77,6 +77,12 @@ module Kudamono
 
       def cursor_column = Width.of((shown_first...cursor).map { |index| glyph(index) }.join)
 
+      # The wheel scrolls what is around it, rather than recalling over the draft.
+      def wheel(_key) = false
+
+      # The columns of the glyph that the cursor is on, as last drawn.
+      def cursor_width = Width.of(under_cursor(rest_of_row))
+
       def handle(key)
         take_over_changes
         key = ALIASES.fetch(key, key)
@@ -191,6 +197,9 @@ module Kudamono
 
       # What the value, and what goes into it, may hold.
       def cleaned(value) = Width.clean(value)
+
+      # An entry of the app's as this input holds it.
+      def fitted(entry) = cleaned(entry).tr("\n", " ")
 
       def split_value(text) = @chars = Width.clusters(text).to_a
 
@@ -394,8 +403,8 @@ module Kudamono
 
         entry = key == :up ? @recall.older(@value) : @recall.newer
         kept = @memory[:recall]
-        # An edit, which ends a recall, so this one is put back.
-        edit(cleaned(entry), "")
+        # The draft comes back as it was left. An edit ends a recall, so this one is put back.
+        edit(kept ? fitted(entry) : entry, "")
         @memory[:recall] = kept if kept
         true
       end
@@ -403,7 +412,7 @@ module Kudamono
       def submit
         return false unless @on_enter
 
-        @recall.add(@value.dup) { |newest| cleaned(newest) } unless @mask
+        @recall.add(@value.dup) { |newest| fitted(newest) == fitted(@value) } unless @mask
         @recall.stop
         @on_enter.call(@value.dup)
         true
@@ -455,7 +464,7 @@ module Kudamono
         draw_selection(canvas, rect, first) if selected
         column = rect.x + Width.of((first...cursor).map { |index| glyph(index) }.join)
         draw_ghost(canvas, rect, column)
-        draw_cursor(canvas, column, rect.y, rest_from(cursor))
+        draw_cursor(canvas, column, rect.y, rest_of_row)
       end
 
       def draw_ghost(canvas, rect, column)
@@ -464,6 +473,8 @@ module Kudamono
         room = rect.x + rect.width - column
         canvas.write(column, rect.y, Width.truncate(text.join, room), style.merge(dim: true))
       end
+
+      def rest_of_row = rest_from(cursor)
 
       # What is shown from `position` on, which after the text is the suggestion.
       def rest_from(position) = (ghost if position == @chars.size) || glyphs_from(position)

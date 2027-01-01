@@ -387,4 +387,61 @@ class SidewaysTest < AppTestCase
     screen.press(:end)
     assert_equal ["───┐", "   │", "───┘"], screen.to_s.split("\n")
   end
+
+  def cursor_in(text, multiline: false)
+    app = Kudamono.app do
+      state q: text
+      view { horizontal(name: :h, scroll: true) { input(:q, multiline: multiline) } }
+    end
+    screen = start(app, width: 8, height: 2)
+    screen.app.focus(:q)
+    screen.deliver
+    screen.press(:ctrl_home) if multiline
+    screen.press(:home, *[:right] * 7)
+  end
+
+  test "all of a wide character under the cursor of a wider input comes into sight" do
+    [false, true].each do |multiline|
+      screen = cursor_in("abcdef漢字漢字", multiline: multiline)
+      assert_equal "cdef漢字", seen(screen), multiline.to_s
+      assert screen.style_at("字").reverse, multiline.to_s
+    end
+  end
+
+  test "the end of a row of a wider input is a column wide, whatever is on the next row" do
+    screen = cursor_in("abcdefg\n漢字漢字漢字", multiline: true)
+    assert_equal "abcdefg", seen(screen).rstrip
+  end
+
+  def typing
+    app = Kudamono.app do
+      state q: "abcdefghijklmnopqrst"
+      view { horizontal(name: :h, scroll: true) { input(:q) } }
+    end
+    screen = start(app, width: 30, height: 1)
+    screen.app.focus(:q)
+    screen.deliver
+  end
+
+  test "the cursor in sight stays in sight when the terminal gets narrower" do
+    screen = typing.resize(12, 1)
+    assert_equal "jklmnopqrst", seen(screen).rstrip
+    assert screen.style_at(11, 0).reverse
+  end
+
+  test "a focused widget in sight stays in sight when the terminal gets narrower" do
+    screen = row.resize(40, 1)
+    screen.app.focus(:c)
+    screen.deliver.resize(10, 1)
+    assert_equal " ][ cccc ]", seen(screen)
+  end
+
+  test "a narrower terminal leaves what the user scrolled away from out of sight" do
+    screen = typing.resize(12, 1)
+    screen.scroll(0, 0, :left)
+    screen.scroll(0, 0, :left)
+    assert_equal "abcdefghijkl", seen(screen)
+    screen.resize(11, 1)
+    assert_equal "abcdefghijk", seen(screen)
+  end
 end

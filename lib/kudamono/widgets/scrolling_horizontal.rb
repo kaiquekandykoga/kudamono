@@ -84,13 +84,19 @@ module Kudamono
       end
 
       def offset_within(parts, sizes, gap, rect)
+        before = state.resized(rect.width)
         offset = state.settle([sizes.sum + between(sizes.size, gap) - rect.width, 0].max)
         index, widget = focused_inside(parts)
-        return offset unless state.changed?(widget&.key, widget&.edit_mark) && widget
+        changed = state.changed?(widget&.key, widget&.edit_mark)
+        return offset unless widget && (changed || before)
 
+        columns = columns_of(widget, parts[index], sizes[index], rect) or return offset
         left = sizes.take(index).sum + between(index + 1, gap)
-        columns = columns_of(widget, parts[index], sizes[index], rect)
-        columns ? state.show((left + columns.begin)...(left + columns.end), rect.width) : offset
+        columns = (left + columns.begin)...(left + columns.end)
+        # A narrower area must not lose what was in sight.
+        return offset unless changed || state.in_sight?(columns, before)
+
+        state.show(columns, rect.width)
       end
 
       # The focused widget below here and the place of the child it is in.
@@ -112,7 +118,7 @@ module Kudamono
         return area.x...(area.x + area.width) if !widget.edit_mark || area.width <= rect.width
 
         column = area.x + widget.cursor_column
-        column...(column + 1)
+        column...(column + widget.cursor_width)
       end
     end
   end

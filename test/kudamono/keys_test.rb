@@ -299,6 +299,32 @@ class KeysTest < Test::Unit::TestCase
     assert_false keys.pasting?
   end
 
+  test "a paste start marker cut by a pause is still one" do
+    ["\e[20", "\e[200", "\x9B20", "\x9B200"].each do |start|
+      feed(start)
+      assert_equal [], keys.flush, start.inspect
+      assert_equal [], keys.flush, start.inspect
+      rest = "\e[200~".byteslice((start.getbyte(0) == 0x1B ? start.bytesize : start.bytesize + 1)..)
+      assert_equal [paste("rm x\n")], feed("#{rest}rm x\n\e[201~"), start.inspect
+    end
+  end
+
+  test "a paste start marker can be cut by more than one pause" do
+    feed("\e[20")
+    keys.flush
+    assert_equal [], feed("0")
+    assert_equal [], keys.flush
+    assert_equal [paste("a")], feed("~a\e[201~")
+  end
+
+  test "the next key works after half a paste start marker that nothing went on" do
+    { "a" => ["a"], "~" => ["~"], "\e[A" => [:up], "\x03" => [:ctrl_c] }.each do |bytes, expected|
+      feed("\e[20")
+      keys.flush
+      assert_equal expected, feed(bytes), bytes.inspect
+    end
+  end
+
   test "flush ends an unfinished paste, and later bytes are keys again" do
     feed("\e[200~\e[Aq\r")
     assert_equal [paste("\e[Aq\n")], keys.flush

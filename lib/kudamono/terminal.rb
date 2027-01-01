@@ -143,7 +143,8 @@ module Kudamono
 
     # The answer comes with the input. The Linux console and dumb terminals have none.
     def ask_background
-      return if %w[linux dumb].include?(@env["TERM"])
+      # While lent out, the answer would go to the other program.
+      return if @suspended || %w[linux dumb].include?(@env["TERM"])
 
       write(BACKGROUND_QUERY)
       @asked_at = now
@@ -169,6 +170,7 @@ module Kudamono
       return false if multiplexed?
 
       UNDERLINE_TERMS.match?(@env["TERM"].to_s) || set?("VTE_VERSION") || set?("WT_SESSION") ||
+        set?("KITTY_WINDOW_ID") || set?("ALACRITTY_WINDOW_ID") ||
         UNDERLINE_PROGRAMS.include?(@env["TERM_PROGRAM"].to_s.downcase)
     end
 
@@ -330,7 +332,8 @@ module Kudamono
     def notifications?
       return false if multiplexed?
 
-      NOTIFYING_PROGRAMS.include?(@env["TERM_PROGRAM"]) || NOTIFYING_TERMS.match?(@env["TERM"].to_s)
+      NOTIFYING_PROGRAMS.include?(@env["TERM_PROGRAM"]) || NOTIFYING_TERMS.match?(@env["TERM"].to_s) ||
+        set?("KITTY_WINDOW_ID")
     end
 
     def keyboard_mode

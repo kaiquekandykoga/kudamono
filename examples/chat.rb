@@ -8,14 +8,15 @@ Chat = Kudamono.app do
   title "Chat"
   theme you: :cyan, mika: :magenta, muted: :bright_black
   # `waiting` counts the messages that Mika has yet to answer.
-  state messages: [["Mika", "Hi! What are you working on?"]], draft: "", waiting: 0
+  # `sent` is what Up brings back.
+  state messages: [["Mika", "Hi! What are you working on?"]], draft: "", sent: [], waiting: 0
 
   on(:esc, help: "quit") { quit }
   on(:page_up, :page_down, help: "scroll") { |key| scroll :messages, key }
   # What the draft doesn't have the focus to take, as after a click on the messages.
   on(:paste) { |text| write(text) }
   on { |key| write(key) if key.is_a?(String) }
-  on(:enter) { send_message(state.draft) }
+  on(:enter) { send_draft }
   on(:backspace) { erase }
 
   def erase
@@ -29,6 +30,13 @@ Chat = Kudamono.app do
   def write(text)
     state.draft += text
     focus :draft
+  end
+
+  # The input records what it submits itself; this does the same for a draft sent without it.
+  def send_draft
+    draft = state.draft
+    state.sent << draft.dup if draft.match?(/[^[:space:]]/) && draft != state.sent.last
+    send_message(draft)
   end
 
   def send_message(text)
@@ -69,7 +77,7 @@ Chat = Kudamono.app do
     end
     label state.waiting.positive? ? "Mika is typing…" : "", dim: true
     vertical border: :round, fg: :you do
-      input(:draft, multiline: true, height: 2, history: true, placeholder: "Say something") do |text|
+      input(:draft, multiline: true, height: 2, history: state.sent, placeholder: "Say something") do |text|
         send_message(text)
       end
     end

@@ -690,4 +690,25 @@ class PointerTest < AppTestCase
     ui.deliver.click(0, 0)
     assert_include ui.to_s, "far"
   end
+
+  test "the wheel over a focused input recalls nothing, and goes on to the bindings" do
+    ui = start(width: 20, height: 5) do
+      state got: [], line: "draft", text: "draft", sent: ["old"]
+      on(:up, :down) { |key| state.got << key }
+      view do
+        input :line, history: state.sent
+        input :text, multiline: true, history: state.sent
+      end
+    end
+    %i[line text].each do |name|
+      ui.app.focus(name)
+      ui.deliver
+      y = name == :line ? 0 : 1
+      ui.state.got = []
+      ui.scroll(0, y, :up)
+      ui.scroll(0, y, :down)
+      assert_equal %i[up down], ui.state.got, name.to_s
+      assert_equal "draft", ui.state[name], name.to_s
+    end
+  end
 end

@@ -186,6 +186,224 @@ class SequenceTest < AppTestCase
     assert_include ui.to_s, "g x:exit,a:add"
   end
 
+  def help_line(ui) = ui.app.help.map { |keys, text| "#{keys.join("/")}:#{text}" }.join(",")
+
+  test "help leaves out a sequence with a bound start, in the same table or further in" do
+    ui = start do
+      on("g") {}
+      on("g g", help: "never") {}
+      on("h h") {}
+      on("h h e", help: "never either") {}
+      on("h x", help: "fine") {}
+      view do
+        vertical(keys: { "a" => -> {}, "a a" => -> {} }, help: { "a a" => "own" }) do
+          vertical(keys: { "c c" => -> {} }) { button("b") {} }
+        end
+      end
+    end
+    assert_equal "h x:fine", help_line(ui)
+  end
+
+  test "an undescribed or inner binding hides an outer sequence, a dropped or outer one doesn't" do
+    ui = start do
+      on("g", help: "go") {}
+      on("d d", help: "dropped start") {}
+      on("d")
+      on("c c e", help: "never") {}
+      view do
+        vertical(keys: { "g x" => -> {} }, help: { "g x" => "inner" }) do
+          vertical(keys: { "c c" => -> {} }) { button("b") {} }
+        end
+      end
+    end
+    assert_equal "g x:inner,d d:dropped start", help_line(ui)
+  end
+
+  test "while waiting, help leaves out a sequence with a longer bound start" do
+    ui = start do
+      on("g g") {}
+      on("g g e", help: "never") {}
+      on("g x", help: "fine") {}
+      view { label "x" }
+    end
+    assert_equal "g x:fine", help_line(ui.press("g"))
+  end
+
+  # A sequence waits in a layer that a dialog then covers.
+  def covered(&extra)
+    app = Kudamono.app do
+      state dialog: false
+      on("x", help: "cut") {}
+      view do
+        overlay do
+          vertical(keys: { "g g" => -> {} }, help: { "g g" => "top" }) { button("under") {} }
+          button("ok") {} if state.dialog
+        end
+      end
+    end
+    app.class_eval(&extra) if extra
+    ui = start(app).press("g")
+    ui.state.dialog = true
+    ui.deliver
+  end
+
+  test "help is the normal one once nothing can continue the sequence pending" do
+    assert_equal "x:cut", help_line(covered)
+  end
+
+  test "help stays empty while an undescribed sequence can still go on" do
+    assert_equal "", help_line(covered { on("g y") {} })
+  end
+
+  test "pressing each sequence that help lists runs its block" do
+    app = Kudamono.app do
+      state got: []
+      on("g", help: "go") { state.got += ["go"] }
+      on("g g", help: "unreachable") { state.got += ["unreachable"] }
+      on("h h", help: "top") { state.got += ["top"] }
+      on("h h e", help: "unreachable too") { state.got += ["unreachable too"] }
+      view do
+        vertical(keys: { "z z" => -> { state.got += ["zz"] } }, help: { "z z" => "zz" }) { button("b") {} }
+      end
+    end
+    listed = start(app).app.help
+    assert_equal %w[zz go top], listed.map(&:last)
+    listed.each { |keys, text| assert_equal [text], start(app).press(keys.first).state.got }
+  end
+
+  test "help leaves out a binding that a longer sequence further in waits past" do
+    app = Kudamono.app do
+      state got: []
+      on("g g", help: "never") { state.got += ["app"] }
+      on("g h", help: "fine") { state.got += ["fine"] }
+      view do
+        vertical(keys: { "g g x" => -> { state.got += ["inner"] } }, help: { "g g x" => "inner" }) { button("b") {} }
+      end
+    end
+    assert_equal "g g x:inner,g h:fine", help_line(start(app))
+    assert_equal [], start(app).press("g", "g").state.got
+    assert_equal ["inner"], start(app).press("g g x").state.got
+    assert_equal ["fine"], start(app).press("g h").state.got
+  end
+
+  test "help leaves out an outer layout's sequence that an inner layout waits past" do
+    app = Kudamono.app do
+      state got: []
+      view do
+        vertical(name: :outer, keys: { "g g" => -> { state.got += ["outer"] } }, help: { "g g" => "outer" }) do
+          vertical(keys: { "g g x" => -> {} }) { button("in") {} }
+          button("beside") {}
+        end
+      end
+    end
+    inside = start(app).press(:tab)
+    assert_equal "", help_line(inside)
+    assert_equal [], inside.press("g", "g").state.got
+
+    # Not from outside the layout with the longer one: on the outer layout or beside.
+    [[], %i[tab tab]].each do |keys|
+      outside = start(app).press(keys)
+      assert_equal "g g:outer", help_line(outside)
+      assert_equal ["outer"], outside.press("g g").state.got
+    end
+  end
+
+  test "while waiting, help leaves out a sequence that an inner layout waits past" do
+    ui = start(width: 40) do
+      state got: []
+      on("g g", help: "never") { state.got += ["app"] }
+      on("g h", help: "fine") { state.got += ["fine"] }
+      view do
+        vertical(keys: { "g g" => -> {} }, help: { "g g" => "never either" }) do
+          vertical(keys: { "g g x" => -> { state.got += ["inner"] } }, help: { "g g x" => "inner" }) { button("b") {} }
+        end
+      end
+    end.press("g")
+    assert_equal "g g x:inner,g h:fine", help_line(ui)
+    assert_equal [], ui.press("g").state.got
+    assert_equal ["inner"], ui.press("x").state.got
+  end
+
+  test "help keeps a sequence when the longer one is in the same table or further out" do
+    app = Kudamono.app do
+      state got: []
+      on("g g", help: "app") { state.got += ["app"] }
+      on("g g y") {}
+      view do
+        vertical(keys: { "h h x" => -> {} }) do
+          vertical(keys: { "h h" => -> { state.got += ["own"] }, "h h y" => -> {} }, help: { "h h" => "own" }) do
+            button("b") {}
+          end
+        end
+      end
+    end
+    assert_equal "h h:own,g g:app", help_line(start(app))
+    assert_equal ["own"], start(app).press("h h").state.got
+    assert_equal ["app"], start(app).press("g g").state.got
+  end
+
+  # An inner layout binds "g g", described or not, and two further out describe it.
+  def shadowed(described)
+    Kudamono.app do
+      state got: []
+      on("g g", help: "app") { state.got += ["app"] }
+      on("g h", help: "fine") { state.got += ["fine"] }
+      view do
+        vertical(keys: { "g g" => -> {} }, help: { "g g" => "outer" }) do
+          inner = { keys: { "g g" => -> { state.got += ["inner"] } } }
+          inner[:help] = { "g g" => "inner" } if described
+          vertical(**inner) { button("b") {} }
+        end
+      end
+    end
+  end
+
+  test "help leaves out a sequence that something further in binds" do
+    { true => "g g:inner,g h:fine", false => "g h:fine" }.each do |described, listed|
+      assert_equal listed, help_line(start(shadowed(described), width: 40))
+      assert_equal ["inner"], start(shadowed(described)).press("g g").state.got
+    end
+  end
+
+  test "while waiting, help leaves out a sequence that something further in binds" do
+    { true => "g g:inner,g h:fine", false => "g h:fine" }.each do |described, listed|
+      ui = start(shadowed(described), width: 40).press("g")
+      assert_equal listed, help_line(ui)
+      assert_equal ["inner"], ui.press("g").state.got
+    end
+  end
+
+  # The wait of the inner layout gets past the start that the middle one binds.
+  def past(start_of)
+    Kudamono.app do
+      state got: []
+      on("#{start_of} e", help: "app") { state.got += ["app"] }
+      view do
+        vertical(keys: { start_of => -> { state.got += ["middle"] } }) do
+          vertical(keys: { "#{start_of} x" => -> {} }) { button("b") {} }
+        end
+      end
+    end
+  end
+
+  test "help lists a sequence whose bound start a wait further in gets past" do
+    ["g g", "g"].each do |start_of|
+      assert_equal "#{start_of} e:app", help_line(start(past(start_of)))
+      assert_equal ["app"], start(past(start_of)).press("#{start_of} e").state.got
+    end
+    # Not so when the start is bound further in than the wait.
+    assert_equal "", help_line(start do
+      on("g g e", help: "never") {}
+      view { vertical(keys: { "g g x" => -> {} }) { vertical(keys: { "g g" => -> {} }) { button("b") {} } } }
+    end)
+  end
+
+  test "while waiting, help lists a sequence whose bound start a wait further in gets past" do
+    ui = start(past("g g")).press("g")
+    assert_equal "g g e:app", help_line(ui)
+    assert_equal ["app"], ui.press("g", "e").state.got
+  end
+
   test "press takes a sequence, and still passes other texts on unchanged" do
     ui = start do
       state got: []

@@ -2375,4 +2375,25 @@ class NewExamplesTest < AppTestCase
     screen.press(:home)
     assert_not_include screen.to_s, "END"
   end
+
+  test "chat brings back a draft sent with enter while the messages have the focus" do
+    chatting do |screen|
+      send_from_messages = lambda do |text|
+        screen.type(text)
+        screen.click("Hi!")
+        screen.press(:enter)
+      end
+      screen.type("hi")
+      screen.press(:enter)
+      send_from_messages.call("hi")
+      send_from_messages.call("there")
+      send_from_messages.call("   ")
+      assert_equal %w[hi there], screen.state.sent
+      screen.app.focus(:draft)
+      screen.deliver.press(:ctrl_u, :up)
+      assert_equal "there", screen.state.draft
+      screen.press(:up)
+      assert_equal "hi", screen.state.draft
+    end
+  end
 end

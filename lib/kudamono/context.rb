@@ -355,6 +355,8 @@ module Kudamono
       @clock = @inline = nil
       @delays.clear
       @said.clear
+      # It goes away with the app, as the terminal has been told.
+      @progress = nil
     end
 
     # Undoes the quit that ended an earlier run; one made before the first run holds.

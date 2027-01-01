@@ -16,6 +16,8 @@ module Kudamono
         @offset = 0
         # The most columns that can be left of the area; nil before the first draw.
         @max = nil
+        # The width of the area at the last draw.
+        @visible = nil
         # The focused widget inside and its `edit_mark`, as at the last draw.
         @focus = @mark = nil
         # The one that had the focus before nothing inside had it.
@@ -41,6 +43,13 @@ module Kudamono
         replay([move], here, @max) != here
       end
 
+      # Takes note of the width of the area. If it is another than at the last draw, and no
+      # move waits, gives the columns that were in sight then; else nil. Call before `settle`.
+      def resized(visible)
+        last, @visible = @visible, visible
+        @offset...(@offset + last) if last && last != visible && @pending.empty?
+      end
+
       # The offset to draw at, of 0 to `max`.
       def settle(max)
         @offset = replay(@pending, @offset.clamp(0, max), max)
@@ -52,7 +61,7 @@ module Kudamono
       # Moves as little as shows `columns`, from their start if they are more than `visible`.
       # More than that with some of them in sight can't be shown any better.
       def show(columns, visible)
-        return @offset if in_sight?(columns, visible)
+        return @offset if in_sight?(columns, @offset...(@offset + visible))
 
         to = columns.begin < @offset || columns.size >= visible ? columns.begin : columns.end - visible
         @offset = to.clamp(0, @max)
@@ -88,15 +97,14 @@ module Kudamono
         @aside = nil
       end
 
-      private
+      # Of `columns` more than the `window` has, some are enough.
+      def in_sight?(columns, window)
+        return columns.begin < window.end && columns.end > window.begin if columns.size > window.size
 
-      def in_sight?(columns, visible)
-        left = @offset
-        right = left + visible
-        return columns.begin < right && columns.end > left if columns.size > visible
-
-        columns.begin >= left && columns.end <= right
+        columns.begin >= window.begin && columns.end <= window.end
       end
+
+      private
 
       def replay(moves, from, max)
         moves.reduce(from) do |here, move|

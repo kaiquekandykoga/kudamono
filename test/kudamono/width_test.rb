@@ -592,4 +592,25 @@ class WidthCjkWrapTest < Test::Unit::TestCase
     assert_equal ["Ruby", "「漢", "字」"], W.wrap("Ruby「漢字」", 6)
     assert_equal ["漢字！", "Go"], W.wrap("漢字！Go", 6)
   end
+
+  test "no line ends with a currency or number sign, away from its amount" do
+    "$＄£￡¥￥€￦₩№".each_char do |sign|
+      assert_false W.break_between?(sign, "五"), sign
+      assert W.break_between?("は", sign), sign
+    end
+    assert_equal ["値段は", "￥五百円"], W.wrap("値段は￥五百円", 8)
+  end
+
+  test "no line starts with a unit sign" do
+    "¢￠℉′″‱".each_char { |sign| assert_false W.break_between?("百", sign), sign }
+    assert_equal ["約", "百￠", "です"], W.wrap("約百￠です", 4)
+  end
+
+  test "no line starts with the interpunct of Chinese names" do
+    "\u00B7\u2027".each_char do |dot|
+      assert_false W.break_between?("翰", dot), dot.dump
+      assert W.break_between?(dot, "史"), dot.dump
+    end
+    assert_equal ["約", "翰·", "史密", "斯"], W.wrap("約翰·史密斯", 4)
+  end
 end

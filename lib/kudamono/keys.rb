@@ -103,6 +103,9 @@ module Kudamono
     # What a terminal puts around pasted text once asked to.
     PASTE_START = "\e[200~"
     PASTE_END = "\e[201~"
+    # As much of the start marker as is no key by itself.
+    HALF_PASTE_STARTS = ["\e[20", "\e[200"].freeze
+    private_constant :HALF_PASTE_STARTS
 
     # Text pasted into the terminal.
     Paste = Data.define(:text)
@@ -184,11 +187,14 @@ module Kudamono
       @searched = nil
       # The 8-bit introducer of the sequence being parsed, which is rewritten.
       @introducer = nil
+      # Whether the input paused inside a paste start marker, which is kept.
+      @stalled = false
       # The markers that can end the paste.
       @paste_ends = [PASTE_END.b]
     end
 
     def feed(bytes)
+      resume_stalled(bytes.b) if @stalled
       @buffer << bytes.b
       keys = []
       while (size, key = pasting? ? paste : parse)
@@ -217,6 +223,7 @@ module Kudamono
     def flush
       return [cut_paste] if pasting?
       return [] unless pending_escape?
+      return stall if HALF_PASTE_STARTS.include?(@buffer)
 
       pending = @buffer
       @buffer = +"".b
@@ -232,6 +239,24 @@ module Kudamono
     end
 
     private
+
+    # Keys aren't named by these bytes, so they wait, however long, for the rest.
+    def stall
+      @stalled = true
+      []
+    end
+
+    # Drops the half marker if `bytes` don't go on with it, so that they are read
+    # as they would be without it.
+    def resume_stalled(bytes)
+      @stalled = false
+      joined = @buffer + bytes
+      marker = PASTE_START.b
+      return if joined.start_with?(marker) || marker.start_with?(joined)
+
+      @buffer = +"".b
+      @introducer = nil
+    end
 
     # A character of several code points, such as a flag or a letter with its accent,
     # comes in one read and is one key.

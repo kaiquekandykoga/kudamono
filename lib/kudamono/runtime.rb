@@ -55,7 +55,7 @@ module Kudamono
       @catch_all = app.class.kudamono(:catch_all)
       @helps = app.class.kudamono(:helps)
       # Right for the first build too, unless a layout describes something.
-      @context.help = Help.usable([], @helps)
+      @context.help = Help.usable([], @helps, @bindings)
       @watcher = Watcher.new(app, app.class.kudamono(:watchers))
       @screen = nil
       # The name of the counted list around the focus, the innermost that has one.
@@ -102,6 +102,7 @@ module Kudamono
 
       @terminal.resume
       @context.redraw = true
+      ask_background_again
     end
 
     def next_due = scheduled.filter_map(&:due).min
@@ -394,6 +395,13 @@ module Kudamono
       @terminal.suspend(&block)
     ensure
       @context.redraw = true
+      ask_background_again
+    end
+
+    # A change of the theme is only reported while the reports are on, so one made
+    # while the terminal was away has to be asked about.
+    def ask_background_again
+      @terminal.ask_background if @context.asks_background?
     end
 
     # Ctrl+Z, which raw mode leaves to the app: stops it as it would any program.
@@ -472,7 +480,18 @@ module Kudamono
       sized && !(@helps.empty? && path.all? { |widget| widget.descriptions.empty? })
     end
 
-    def usable_help(focus) = Help.usable(path_to_focus(focus), @helps, @pending)
+    def usable_help(focus)
+      path = path_to_focus(focus)
+      Help.usable(path, @helps, @bindings, (@pending if goes_on?(path, @pending)))
+    end
+
+    # Whether a sequence that can be had from here follows what is pending. The focus
+    # may have moved to where none does, and then the next key only ends the wait.
+    def goes_on?(path, pending)
+      return false unless pending
+
+      path.grep(Widgets::Layout).any? { |layout| layout.begins?(pending) } || Sequence.begins?(@bindings, pending)
+    end
 
     def outdated_help? = @context.outdated_help?(usable_help(@context.focus))
 

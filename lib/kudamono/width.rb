@@ -95,9 +95,9 @@ module Kudamono
     # opens, nor next to a character that is there to prevent a break.
     GLUE = "\u00A0\u2007\u202F\u2060"
     # Iteration marks, halfwidth punctuation and small kana, units and the rarer brackets.
-    MARKS_AFTER = "ゝゞヽヾゕゖㇰ-ㇿ｡､･｣ｰｧ-ｯ〜～％%℃°‰〟｠〙〗‼⁇⁈⁉‥〻゠゛゜‐–/／\\-»›,.!?:;)\\]}"
+    MARKS_AFTER = "ゝゞヽヾゕゖㇰ-ㇿ｡､･｣ｰｧ-ｯ〜～％%℃℉°‰‱¢￠′″·‧〟｠〙〗‼⁇⁈⁉‥〻゠゛゜‐–/／\\-»›,.!?:;)\\]}"
     NOT_FIRST = /\A[、。，．・：；？！ー々）」』】〕〉》］｝’”…ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ#{MARKS_AFTER}#{GLUE}]/
-    NOT_LAST = /\A[（「『【〔〈《［｛‘“｢〝｟〘〖«‹(\[{#{GLUE}]/
+    NOT_LAST = /\A[$＄£￡¥￥€￦₩№（「『【〔〈《［｛‘“｢〝｟〘〖«‹(\[{#{GLUE}]/
     private_constant :FULLWIDTH_MARKS, :CJK, :GLUE, :MARKS_AFTER, :NOT_FIRST, :NOT_LAST
     # Widths of clusters longer than one byte, which are slow to work out.
     WIDTHS = {}

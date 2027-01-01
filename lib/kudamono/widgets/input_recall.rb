@@ -15,8 +15,9 @@ module Kudamono
         @limit = (LIMIT if source == true)
       end
 
+      # The block says whether the newest entry is the same as `value`.
       def add(value)
-        return if !@entries || value.empty? || (!@entries.empty? && yield(@entries.last) == value)
+        return if !@entries || value.empty? || (!@entries.empty? && yield(@entries.last))
 
         @entries << value
         @entries.shift if @limit && @entries.size > @limit

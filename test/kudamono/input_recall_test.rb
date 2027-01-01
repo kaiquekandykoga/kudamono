@@ -223,4 +223,22 @@ class InputRecallTest < AppTestCase
     ui.press(:enter)
     assert_equal [], ui.press(:left).app.help
   end
+
+  test "a line break in an entry of the app's is a space in a one-line input, not so in the draft" do
+    app = Kudamono.app do
+      state line: "dra", text: "", sent: ["a\nb"]
+      view do
+        input(:line, history: state.sent) { state.line = "" }
+        input :text, multiline: true, history: state.sent
+      end
+    end
+    ui = start(app)
+    assert_equal "a b", line(ui, :up)
+    assert_equal "dra", line(ui, :down)
+    ui.press(:up, :enter)
+    assert_equal ["a\nb"], ui.state.sent
+    ui.app.focus(:text)
+    ui.deliver.press(:up)
+    assert_equal "a\nb", ui.state.text
+  end
 end

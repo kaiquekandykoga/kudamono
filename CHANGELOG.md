@@ -5,6 +5,27 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `help` leaves out a sequence such as `"g g"` that can never start, because `"g"` or another beginning of it is bound alone.
+- `help` lists the usual keys again when the focus moves to where a sequence that was begun can't go on. Before, it was empty
+  until the next key.
+- `help` leaves out a sequence that never runs, because a layout further in binds it too or has a longer one that begins with it.
+- What `progress` shows goes away with the app. Before, it came back when the same instance was run again.
+- An app with a `theme :light` or `:dark` notices when the terminal's background has changed during a `suspend`, after
+  Ctrl+Z, or while another app ran inside it.
+- A paste whose first bytes arrive slowly stays in one piece. Before, it could be read as keys, with Enter for its line breaks.
+- `notify` shows a notification, and underlines have their styles and colours, in kitty also when `TERM` doesn't name it. The
+  underlines do in Alacritty too.
+- The wheel over a focused `input` with `history:` goes to the layouts and your bindings. Before, it replaced what was typed
+  with what was submitted earlier.
+- An `input` of one line brings back an entry of its `history:` that has line breaks with spaces in their place.
+- Chinese and Japanese text no longer breaks after a currency sign or "№", nor before "￠", "℉", "′" and the like, nor before
+  the "·" in a name.
+- A `horizontal` with `scroll: true` shows all of a wide character that the cursor is on. Before, it could be cut off.
+- It keeps the focused widget, or the cursor, in sight when the terminal gets narrower.
+- The chat example brings back with Up also what was sent while the messages had the focus.
+
 ## [0.6.0]
 
 ### Added

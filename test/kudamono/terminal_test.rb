@@ -361,6 +361,15 @@ class TerminalTest < Test::Unit::TestCase
     end
   end
 
+  test "a window id of kitty or alacritty says underlines have styles, but not inside a multiplexer" do
+    %w[KITTY_WINDOW_ID ALACRITTY_WINDOW_ID].each do |name|
+      env = { "TERM" => "xterm-256color", name => "1" }
+      assert_true Kudamono::Terminal.new(env: env).underlines?, name
+      assert_false Kudamono::Terminal.new(env: env.merge("STY" => "x")).underlines?, name
+      assert_false Kudamono::Terminal.new(env: env.merge(name => "")).underlines?, name
+    end
+  end
+
   test "leave_screen goes back to the main screen" do
     @terminal.open do
       received
@@ -685,6 +694,13 @@ class TerminalTest < Test::Unit::TestCase
     end
   end
 
+  test "kitty known by its window id shows notifications, but not inside a multiplexer" do
+    env = { "TERM" => "xterm-256color", "KITTY_WINDOW_ID" => "1" }
+    assert_equal "\e]9;done\a", notification(env, "done")
+    assert_equal "\a", notification(env.merge("TMUX" => "/tmp/tmux"), "done")
+    assert_equal "\a", notification(env.merge("KITTY_WINDOW_ID" => ""), "done")
+  end
+
   test "an empty notification is the bell, and a number is no command" do
     env = { "TERM_PROGRAM" => "ghostty" }
     assert_equal "\a", notification(env, "")
@@ -795,6 +811,18 @@ class TerminalTest < Test::Unit::TestCase
       terminal = terminal_with({ "TERM" => term })
       terminal.open { terminal.ask_background }
       assert_not_include received, QUESTION, term
+    end
+  end
+
+  test "the background is not asked for while the terminal is lent out" do
+    @terminal.open do
+      @terminal.suspend do
+        received
+        @terminal.ask_background
+        assert_not_include received, QUESTION
+      end
+      @terminal.ask_background
+      assert_include received, QUESTION
     end
   end
 

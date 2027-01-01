@@ -551,6 +551,12 @@ class RuntimeTest < AppTestCase
     app.state.got
   end
 
+  test "a paste start marker split into two slow reads still starts one, with an ordinary wait" do
+    terminal = FakeTerminal.new([0, "\e[20"], [0.5, nil], [0.5, nil], [0, "0~rm x\n\e[201~"])
+    assert_equal [["rm x\n", 1.0]], pastes_and_keys(terminal)
+    assert_equal [Kudamono::Runtime::IDLE] * 3, terminal.timeouts.drop(2)
+  end
+
   test "typed ctrl+c ends an unfinished paste at once and then quits" do
     terminal = FakeTerminal.new([0, "\e[200~ab\e[20"], [0.1, "\x03"], [0, "c"])
     app = run_app(terminal) do
@@ -1420,6 +1426,37 @@ class RuntimeTest < AppTestCase
     outer = shaded { on("e") { inner.new.run(terminal: second, clock: -> { 0.0 }) } }
     run_instance(outer.new, terminal)
     assert_equal ["37"], shades(second)
+  end
+
+  test "the background is asked for again once the terminal is taken back after suspend" do
+    terminal = run_shaded([0, "e"], [0, LIGHT]) { on("e") { suspend { nil } } }
+    assert_equal %i[asked given taken asked answered], terminal.output.grep(Symbol)
+    assert_equal %w[30 30 37], shades(terminal)
+  end
+
+  test "the background is asked for again after a stop by Ctrl+Z" do
+    omit "no job control" unless Signal.list.key?("TSTP")
+    terminal = run_shaded([0, :ctrl_z.then { "\x1a" }])
+    assert_equal %i[asked given stopped taken asked], terminal.output.grep(Symbol)
+  end
+
+  test "the background is asked for again after another app has had the terminal" do
+    inner = Kudamono.app { view { label "inner" } }
+    terminal = run_shaded([0, "e"]) { on("e") { inner.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 }) } }
+    assert_equal %i[asked resume asked], terminal.output.grep(Symbol)
+  end
+
+  test "an app without colours for a background asks nothing after suspend or another run" do
+    inner = Kudamono.app { view { label "inner" } }
+    terminal = FakeTerminal.new([0, "e"])
+    run_app(terminal) do
+      on("e") do
+        suspend { nil }
+        inner.new.run(terminal: FakeTerminal.new, clock: -> { 0.0 })
+      end
+      view { label "x" }
+    end
+    assert_not_include terminal.output, :asked
   end
 
   test "mouse: :hover opens the terminal with all motion, and other values are refused" do

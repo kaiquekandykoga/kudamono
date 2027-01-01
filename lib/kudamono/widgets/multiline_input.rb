@@ -39,6 +39,12 @@ module Kudamono
         handled
       end
 
+      # The wheel only moves the cursor, where there is a row to move to.
+      def wheel(key)
+        take_over_changes
+        move_by_rows(ROWS[key], selecting: false)
+      end
+
       def cursor_row = rows(@drawn.width).row_of(cursor) - shown_first
 
       def cursor_column = rows(@drawn.width).column(cursor)
@@ -118,6 +124,8 @@ module Kudamono
       # Tabs are part of the text, though drawn as one space.
       def cleaned(value) = Width.clean(value, tabs: true)
 
+      def fitted(entry) = cleaned(entry)
+
       def insert_cleaned(text, kind = nil) = insert(text, kind)
 
       def paste(text) = insert(text)
@@ -182,14 +190,19 @@ module Kudamono
 
       def draw_value(canvas, rect)
         layout = rows(rect.width)
-        cursor_row = layout.row_of(cursor)
         top = first_row(layout, rect.height)
         draw_rows(canvas, rect, layout, top)
         return unless focused
 
         draw_selection(canvas, rect, layout, top) if selected
-        rest = glyphs[cursor...layout.drawn(cursor_row).end]
-        draw_cursor(canvas, rect.x + layout.column(cursor), rect.y + cursor_row - top, rest)
+        y = rect.y + layout.row_of(cursor) - top
+        draw_cursor(canvas, rect.x + layout.column(cursor), y, rest_of_row)
+      end
+
+      # Only of its own row, not the start of the next.
+      def rest_of_row
+        layout = rows(@drawn.width)
+        glyphs[cursor...layout.drawn(layout.row_of(cursor)).end]
       end
 
       def first_row(layout, height)
